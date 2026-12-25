@@ -15,6 +15,27 @@ from .sarif import assessment_to_sarif
 
 _SSVC_RANK = {"TRACK": 1, "TRACK*": 2, "ATTEND": 3, "ACT": 4}
 
+_ASCII_LOGO_LINES = (
+    r"    /\      _   ",
+    r"   /  \   _| |_ ",
+    r"  / /\ \ |_   _|",
+    r" / ____ \  | |_ ",
+    r"/_/    \_\  \__|",
+)
+
+
+def render_startup_banner(width: int = 78) -> str:
+    """Render the centered Δt ASCII startup banner with Apache-2.0 AS-IS notice."""
+    logo = [line.center(width).rstrip() for line in _ASCII_LOGO_LINES]
+    meta = [
+        "",
+        "Observe | Orient | Decide | Act".center(width).rstrip(),
+        "Provided under the Apache-2.0 License by @ThatRetiredDude".center(width).rstrip(),
+        'Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF'.center(width).rstrip(),
+        "ANY KIND, express or implied, to the extent permitted by law.".center(width).rstrip(),
+    ]
+    return "\n".join(logo + meta)
+
 
 def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
     cv = res.carver_v
@@ -251,6 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_assess.add_argument("--json", action="store_true", help="Shortcut for --format json.")
     p_assess.add_argument("--sarif-out", default=None, help="Write SARIF v2.1.0 report to this file path in addition to stdout.")
+    p_assess.add_argument("--no-banner", action="store_true", help="Suppress the ASCII startup banner in text output.")
     p_assess.add_argument(
         "--fail-on",
         choices=["ACT", "ATTEND", "TRACK*", "TRACK"],
@@ -273,6 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_man.add_argument("--epss", type=float, default=None, help="Optional EPSS probability in [0.0, 1.0].")
     p_man.add_argument("--kev", action="store_true", help="Flag if listed in CISA KEV.")
     p_man.add_argument("--poc", action="store_true", help="Flag if a deterministic PoC exists.")
+    p_man.add_argument("--no-banner", action="store_true", help="Suppress the ASCII startup banner in text output.")
     p_man.add_argument("--json", action="store_true", help="Emit machine-readable JSON.")
 
     return parser
@@ -333,6 +356,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif fmt == "markdown":
             print(_render_markdown(assessment, mt_only=args.mt_only))
         else:
+            if not args.no_banner:
+                print(render_startup_banner())
             print(_render_text(assessment, mt_only=args.mt_only))
 
         if args.fail_on:
@@ -405,6 +430,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             }
             print(json.dumps(payload, indent=2, allow_nan=False))
         else:
+            if not args.no_banner:
+                print(render_startup_banner())
+                print("==============================================================================")
             print(f"Vector          : {score.vector_string}")
             print(f"Δt Margin       : {score.ooda.delta_t_human} (τ_A={score.ooda.tau_a_human} vs. τ_D={score.ooda.tau_d_human}, ρ={score.ooda.rho:.2f}x)")
             print(f"CARVER-V Total  : {score.raw_total}/30 ({score.normalized_index}/10.0)")

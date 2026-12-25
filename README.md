@@ -154,4 +154,6 @@ delta-t assess \
 
 - **Formal Draft Standard:** [`SPEC.md`](SPEC.md)
 - **JSON Schema (Draft 2020-12):** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
-- **License & Attribution:** [Apache License 2.0](LICENSE) — see [`NOTICE`](NOTICE) and [`CITATION.cff`](CITATION.cff) (FIRST.org CVSS v4.0 lookup tables in `src/delta_t/cvss4_tables.py` under BSD-2-Clause).
+- **License & Attribution:** [Apache License 2.0](LICENSE) — Copyright 2026 `@ThatRetiredDude`; see [`NOTICE`](NOTICE) and [`CITATION.cff`](CITATION.cff) (FIRST.org CVSS v4.0 lookup tables in `src/delta_t/cvss4_tables.py` under BSD-2-Clause).
+
+> **Disclaimer of Warranty (Apache-2.0 §7):** Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an **"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND**, either express or implied. See [`LICENSE`](LICENSE) for the specific language governing permissions and limitations under the License.

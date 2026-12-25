@@ -491,6 +491,42 @@ class TestCycle2SpecAuditRegressions(unittest.TestCase):
         self.assertIn("two different types of assholes. Legacy triage and warfighter", readme)
         self.assertIn("assets/delta-t-demo.png", readme)
 
+    def test_startup_banner_and_as_is_boilerplate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Default text output shows centered ASCII Δt banner + OODA + Apache-2.0 AS-IS notice
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli_main(["assess", "--repo", tmp, "--cwe", "CWE-89", "--cvss", "8.8", "--offline"])
+            self.assertEqual(rc, 0)
+            txt = buf.getvalue()
+            self.assertIn(r"/ ____ \  | |_", txt)
+            self.assertIn("Observe | Orient | Decide | Act", txt)
+            self.assertIn("Apache-2.0 License by @ThatRetiredDude", txt)
+            self.assertIn('"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF', txt)
+
+            # --no-banner suppresses banner in text output
+            buf_nb = io.StringIO()
+            with redirect_stdout(buf_nb):
+                rc_nb = cli_main(["assess", "--repo", tmp, "--cwe", "CWE-89", "--cvss", "8.8", "--offline", "--no-banner"])
+            self.assertEqual(rc_nb, 0)
+            self.assertNotIn("Observe | Orient | Decide | Act", buf_nb.getvalue())
+
+            # Machine-readable outputs (json, sarif, markdown) never include the ASCII banner
+            for fmt in ("json", "sarif", "markdown"):
+                mbuf = io.StringIO()
+                with redirect_stdout(mbuf):
+                    mrc = cli_main(["assess", "--repo", tmp, "--cwe", "CWE-89", "--cvss", "8.8", "--offline", "--format", fmt])
+                self.assertEqual(mrc, 0)
+                mout = mbuf.getvalue()
+                self.assertNotIn("Observe | Orient | Decide | Act", mout)
+                if fmt in ("json", "sarif"):
+                    json.loads(mout)
+
+        # Repo files carry official Apache-2.0 AS-IS boilerplate
+        for rel in ("LICENSE", "NOTICE", "README.md", "src/delta_t/__init__.py"):
+            content = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND", content, f"Missing AS-IS boilerplate in {rel}")
+
 
 if __name__ == "__main__":
     unittest.main()
