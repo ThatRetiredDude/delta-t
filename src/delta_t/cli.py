@@ -16,11 +16,11 @@ from .sarif import assessment_to_sarif
 _SSVC_RANK = {"TRACK": 1, "TRACK*": 2, "ATTEND": 3, "ACT": 4}
 
 _ASCII_LOGO_LINES = (
-    r"    /\      _   ",
-    r"   /  \   _| |_ ",
-    r"  / /\ \ |_   _|",
-    r" / ____ \  | |_ ",
-    r"/_/    \_\  \__|",
+    r"     /\       _   ",
+    r"    /  \    _| |_ ",
+    r"   / /\ \  |_   _|",
+    r"  / /__\ \   | |_ ",
+    r" /________\   \__|",
 )
 
 

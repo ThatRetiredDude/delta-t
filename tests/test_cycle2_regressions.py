@@ -499,7 +499,7 @@ class TestCycle2SpecAuditRegressions(unittest.TestCase):
                 rc = cli_main(["assess", "--repo", tmp, "--cwe", "CWE-89", "--cvss", "8.8", "--offline"])
             self.assertEqual(rc, 0)
             txt = buf.getvalue()
-            self.assertIn(r"/ ____ \  | |_", txt)
+            self.assertIn(r"/________\   \__|", txt)
             self.assertIn("Observe | Orient | Decide | Act", txt)
             self.assertIn("Apache-2.0 License by @ThatRetiredDude", txt)
             self.assertIn('"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF', txt)
