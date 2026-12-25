@@ -22,6 +22,8 @@ import json
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import urllib.error
+import urllib.request
 
 from ._version import __version__
 from .calculator import AutoAssessment, assess_vulnerability
@@ -507,6 +509,7 @@ def assess_batch_report(
     github_token: Optional[str] = None,
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
+    intel_mirror: Optional[str] = None,
     offline: bool = False,
     use_cache: bool = True,
 ) -> BatchAssessment:
@@ -542,15 +545,63 @@ def assess_batch_report(
 
     unique_findings = list(dedup.values())
 
-    # 3. Batch-fetch FIRST.org EPSS (100 CVEs/call) & load CISA KEV catalog ONCE
+    # 3. Batch-fetch via optional Cloudflare D1 mirror first, then FIRST.org EPSS & CISA KEV fallback
     all_cves = [rf.cve_id for rf in unique_findings if rf.cve_id]
-    epss_map = fetch_epss_batch(all_cves, offline=offline, use_cache=use_cache)
-    kev_index = load_kev_index(kev_file=kev_file, offline=offline, use_cache=use_cache)
+    epss_map: Dict[str, Tuple[float, Optional[float], Optional[str]]] = {}
+    kev_index: Dict[str, Dict[str, str]] = {}
+    mirror_adv: Dict[str, Dict[str, Any]] = {}
+    mirror_base = (intel_mirror or "").strip().rstrip("/")
+    if mirror_base and not offline and all_cves:
+        for i in range(0, len(all_cves), 200):
+            chunk = all_cves[i : i + 200]
+            try:
+                req = urllib.request.Request(
+                    f"{mirror_base}/api/v1/intel/batch",
+                    data=json.dumps({"cves": chunk}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    mresp = json.loads(resp.read().decode("utf-8"))
+                for cid, blk in (mresp.get("items") or {}).items():
+                    if not isinstance(blk, dict):
+                        continue
+                    if isinstance(blk.get("epss"), dict) and blk["epss"].get("epss") is not None:
+                        e_obj = blk["epss"]
+                        epss_map[cid] = (
+                            float(e_obj["epss"]),
+                            float(e_obj["percentile"]) if e_obj.get("percentile") is not None else None,
+                            str(e_obj.get("score_date") or "") or None,
+                        )
+                    if isinstance(blk.get("kev"), dict) and blk["kev"].get("cve_id"):
+                        k_obj = blk["kev"]
+                        kev_index[cid] = {
+                            "cveID": cid,
+                            "dateAdded": str(k_obj.get("date_added") or ""),
+                            "dueDate": str(k_obj.get("due_date") or ""),
+                            "knownRansomwareCampaignUse": str(k_obj.get("ransomware_use") or "Unknown"),
+                        }
+                    if isinstance(blk.get("advisory"), dict) and blk["advisory"].get("cvss_vector"):
+                        mirror_adv[cid] = blk["advisory"]
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
+                pass
+
+    remaining_cves = [c for c in all_cves if c not in epss_map]
+    if remaining_cves:
+        epss_map.update(fetch_epss_batch(remaining_cves, offline=offline, use_cache=use_cache))
+    if not kev_index:
+        kev_index = load_kev_index(kev_file=kev_file, offline=offline, use_cache=use_cache)
 
     assessments: List[AutoAssessment] = []
     skipped: List[str] = []
 
     for rf in unique_findings:
+        if rf.cve_id and rf.cve_id in mirror_adv:
+            ma = mirror_adv[rf.cve_id]
+            if not rf.cvss_input and ma.get("cvss_vector"):
+                rf.cvss_input = str(ma["cvss_vector"])
+            if not rf.cwe_ids and ma.get("cwe"):
+                rf.cwe_ids = [str(ma["cwe"])]
         epss_tuple = epss_map.get(rf.cve_id) if rf.cve_id else None
         kev_rec = kev_index.get(rf.cve_id) if rf.cve_id else None
         in_kev_flag = True if kev_rec is not None else (False if kev_index else None)
@@ -582,6 +633,7 @@ def assess_batch_report(
                 github_token=github_token,
                 nvd_api_key=nvd_api_key,
                 kev_file=kev_file,
+                intel_mirror=intel_mirror,
                 offline=offline,
                 use_cache=use_cache,
                 precollected_repo=repo_tel,

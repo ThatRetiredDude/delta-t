@@ -1,0 +1,47 @@
+// Cloudflare Worker configuration for Δt (delta-t) Companion Observatory, D1 Mirror & Private R2 Vault
+// Secrets (never stored here): set `VAULT_ACCESS_KEY` (and optional `GITHUB_TOKEN`) via `wrangler secret put`
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "delta-t",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-12-25",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "triggers": {
+    "crons": ["0 */6 * * *"]
+  },
+  "vars": {
+    "APP_VERSION": "0.3.0",
+    "REPO_URL": "https://github.com/ThatRetiredDude/delta-t"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "delta-t-intel",
+      "database_id": "0a7da801-c467-4bfb-bafc-b2f3447747d4"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "VAULT_BUCKET",
+      "bucket_name": "delta-t-vault"
+    }
+  ],
+  "analytics_engine_datasets": [
+    {
+      "binding": "TELEMETRY",
+      "dataset": "delta_t_telemetry"
+    }
+  ]
+}

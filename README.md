@@ -164,6 +164,20 @@ delta-t batch \
 delta-t assess --repo . --vrt idor --exposure internet --mission-tier prod
 ```
 
+### 6. Optional Cloudflare Edge Companion (`D1` + Private `R2` Vault + Dynamic Badges)
+`delta-t` ships as a **100% standalone zero-dependency CLI & GitHub Action** with **zero default phone-home**. For teams wanting sub-10ms edge threat-intel lookups, browser-based OODA triage, dynamic README badges, and encrypted private artifact archiving, see [`cloudflare-companion/`](cloudflare-companion/README.md):
+
+- **Live Observatory & Edge API:** `https://delta-t.phrdgjz6zd.workers.dev`
+- **Dynamic SVG Tempo Badges:** `https://delta-t.phrdgjz6zd.workers.dev/badge/<owner>/<repo>/<CVE>.svg`
+- **Opt-In Edge D1 Mirror (KEV + EPSS + Advisories in 1 Round-Trip):**
+  ```bash
+  delta-t assess \
+    --repo vercel/next.js \
+    --cve CVE-2025-29927 \
+    --intel-mirror https://delta-t.phrdgjz6zd.workers.dev
+  ```
+- **Private R2 Vault (`/api/v1/vault/*`):** Public `r2.dev` access disabled; gated by constant-time SHA-256 `timingSafeEqual` Bearer key verification for signed SARIF/calibration bundles.
+
 ---
 
 ## Documentation & Standards

@@ -206,6 +206,7 @@ def assess_vulnerability(
     github_token: Optional[str] = None,
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
+    intel_mirror: Optional[str] = None,
     offline: bool = False,
     use_cache: bool = True,
     precollected_repo: Optional[RepoTelemetry] = None,
@@ -235,6 +236,7 @@ def assess_vulnerability(
             github_token=github_token,
             nvd_api_key=nvd_api_key,
             kev_file=kev_file,
+            intel_mirror=intel_mirror,
             offline=offline,
             use_cache=use_cache,
         )

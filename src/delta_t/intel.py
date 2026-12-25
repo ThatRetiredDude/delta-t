@@ -586,13 +586,15 @@ def enrich_advisory(
     github_token: Optional[str] = None,
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
+    intel_mirror: Optional[str] = None,
     offline: bool = False,
     use_cache: bool = True,
 ) -> AdvisoryIntel:
-    """Enrich a CVE and/or GHSA from GHSA, NVD v2, FIRST EPSS, and CISA KEV."""
+    """Enrich a CVE and/or GHSA from optional Cloudflare D1 mirror, GHSA, NVD v2, FIRST EPSS, and CISA KEV."""
     intel = AdvisoryIntel()
     token = github_token or os.environ.get("GITHUB_TOKEN")
     nvd_key = nvd_api_key or os.environ.get("NVD_API_KEY")
+    mirror = (intel_mirror or os.environ.get("DELTA_T_INTEL_MIRROR") or "").strip().rstrip("/") or None
 
     if cve:
         norm_cve = cve.strip().upper()
@@ -605,6 +607,62 @@ def enrich_advisory(
         if not re.fullmatch(r"GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}", norm_ghsa, re.I):
             raise ValueError(f"Invalid GHSA identifier: {ghsa!r} (expected GHSA-xxxx-xxxx-xxxx)")
         intel.ghsa_id = norm_ghsa.lower().replace("ghsa-", "GHSA-")
+
+    # 0. Optional Cloudflare D1 Edge Mirror (fast single-call lookup; zero default phone-home)
+    if mirror and not offline and (intel.cve_id or intel.ghsa_id):
+        lookup_id = intel.cve_id or intel.ghsa_id or ""
+        mdata = _http_get_json(
+            f"{mirror}/api/v1/intel/{urllib.parse.quote(lookup_id)}",
+            cache_key=f"mirror_{lookup_id}",
+            ttl_seconds=1800,
+            offline=offline,
+            use_cache=use_cache,
+            timeout=6,
+        )
+        if isinstance(mdata, dict):
+            m_adv = mdata.get("advisory")
+            m_epss = mdata.get("epss")
+            m_kev = mdata.get("kev")
+            if isinstance(m_adv, dict) and m_adv.get("cvss_vector"):
+                intel.cve_id = intel.cve_id or (str(m_adv["cve_id"]).upper() if m_adv.get("cve_id") else None)
+                intel.ghsa_id = intel.ghsa_id or (str(m_adv["ghsa_id"]) if m_adv.get("ghsa_id") else None)
+                intel.cvss_vector = str(m_adv["cvss_vector"])
+                intel.cvss_version = str(m_adv.get("cvss_version") or "3.1")
+                sc_val = m_adv.get("base_score") if m_adv.get("base_score") is not None else m_adv.get("cvss_score")
+                if sc_val is not None:
+                    try:
+                        intel.cvss_score = float(sc_val)
+                    except (TypeError, ValueError):
+                        pass
+                intel.cvss_source = "delta-t-d1-mirror"
+                if m_adv.get("cwe"):
+                    intel.cwes.append(str(m_adv["cwe"]).upper())
+                for cid in m_adv.get("cwe_ids") or []:
+                    norm_c = str(cid).upper()
+                    if norm_c not in intel.cwes:
+                        intel.cwes.append(norm_c)
+                if m_adv.get("summary"):
+                    intel.summary = str(m_adv["summary"])[:280]
+                intel.sources_consulted.append("delta-t-d1-mirror")
+            if isinstance(m_epss, dict) and m_epss.get("epss") is not None:
+                try:
+                    intel.epss = float(m_epss["epss"])
+                    intel.epss_percentile = float(m_epss["percentile"]) if m_epss.get("percentile") is not None else None
+                    intel.epss_date = str(m_epss.get("score_date") or "") or None
+                    if "delta-t-d1-mirror" not in intel.sources_consulted:
+                        intel.sources_consulted.append("delta-t-d1-mirror")
+                except (TypeError, ValueError):
+                    pass
+            if isinstance(m_kev, dict) and m_kev.get("cve_id"):
+                intel.in_kev = True
+                intel.kev_date_added = str(m_kev.get("date_added") or "")
+                intel.kev_due_date = str(m_kev.get("due_date") or "")
+                intel.kev_ransomware = str(m_kev.get("ransomware_use") or "Unknown")
+                if "delta-t-d1-mirror" not in intel.sources_consulted:
+                    intel.sources_consulted.append("delta-t-d1-mirror")
+            # Short-circuit upstream NVD/FIRST/CISA round-trips when mirror answered completely
+            if intel.cvss_vector and intel.cwes and (intel.epss is not None or not intel.cve_id):
+                return intel
 
     # 1. GitHub Advisory Database
     if intel.ghsa_id:

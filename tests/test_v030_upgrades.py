@@ -383,6 +383,76 @@ class TestV030Upgrades(unittest.TestCase):
             self.assertEqual(proc.returncode, 2)
             self.assertTrue((root / "action-batch.sarif").is_file())
 
+    def test_opt_in_intel_mirror_and_zero_default_phone_home(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("def handle():\n    return 'ok'\n", encoding="utf-8")
+
+            called_urls: list[str] = []
+
+            class _FakeResp:
+                def __init__(self, payload: dict) -> None:
+                    self._raw = json.dumps(payload).encode("utf-8")
+
+                def read(self) -> bytes:
+                    return self._raw
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+            def _fake_urlopen(req, timeout=12):
+                url = req.full_url if hasattr(req, "full_url") else str(req)
+                called_urls.append(url)
+                if "/api/v1/intel/CVE-2025-29927" in url:
+                    return _FakeResp({
+                        "id": "CVE-2025-29927",
+                        "advisory": {
+                            "id": "CVE-2025-29927",
+                            "cve_id": "CVE-2025-29927",
+                            "ghsa_id": "GHSA-f82v-jwr5-mffw",
+                            "summary": "Next.js middleware auth bypass",
+                            "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+                            "cvss_score": 9.1,
+                            "cwe_ids": ["CWE-287"],
+                            "has_poc": 1,
+                        },
+                        "kev": {"cve_id": "CVE-2025-29927", "ransomware_use": "Unknown"},
+                        "epss": {"epss": 0.9142},
+                    })
+                return _FakeResp({"ok": True})
+
+            # 1. Default invocation (no --intel-mirror, no --telemetry): zero calls to Cloudflare mirror
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                a_default = assess_vulnerability(
+                    repo_target=tmp,
+                    cwe="CWE-287",
+                    cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+                    offline=True,
+                )
+            self.assertEqual(called_urls, [])
+            self.assertEqual(a_default.cwe.cwe_id, "CWE-287")
+
+            # 2. Explicit --intel-mirror resolves advisory + KEV + EPSS in a single edge round-trip
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                a_mirror = assess_vulnerability(
+                    repo_target=tmp,
+                    cve="CVE-2025-29927",
+                    intel_mirror="https://mirror.example.test",
+                    use_cache=False,
+                )
+            self.assertTrue(any("https://mirror.example.test/api/v1/intel/CVE-2025-29927" in u for u in called_urls))
+            self.assertFalse(any("/api/v1/telemetry" in u for u in called_urls))
+            assert a_mirror.advisory is not None
+            self.assertEqual(a_mirror.advisory.cvss_source, "delta-t-d1-mirror")
+            self.assertIn("delta-t-d1-mirror", a_mirror.advisory.sources_consulted)
+            self.assertTrue(a_mirror.advisory.in_kev)
+            self.assertAlmostEqual(a_mirror.advisory.epss or 0.0, 0.9142, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

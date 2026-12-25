@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import sys
 from typing import List, Optional
+import urllib.error
+import urllib.request
 
 from ._version import __version__
 from .batch import BatchAssessment, assess_batch_report
@@ -334,6 +336,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="CVSS version prefix used only when --mt-overlay-mode=compat with a numeric-only CBS input (default: 3.1).",
     )
     p_assess.add_argument("--kev-file", default=None, help="Path to local CISA KEV JSON catalog (for air-gapped enclaves).")
+    p_assess.add_argument(
+        "--intel-mirror",
+        default=None,
+        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://delta-t.phrdgjz6zd.workers.dev) for sub-10ms KEV/EPSS/advisory lookup.",
+    )
+    p_assess.add_argument(
+        "--telemetry",
+        action="store_true",
+        help="Opt-in ONLY: emit anonymous zero-PII CWE/MT calibration event to --intel-mirror (disabled by default).",
+    )
     p_assess.add_argument("--offline", action="store_true", help="Air-gapped mode: disable all outbound network requests.")
     p_assess.add_argument("--no-cache", action="store_true", help="Bypass local ~/.cache/delta-t enrichment cache.")
     p_assess.add_argument("--mt-only", action="store_true", help="Output only the standalone Mitigation Tempo (MT) overlay.")
@@ -381,6 +393,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--mt-overlay-mode", choices=["hybrid", "prefix", "compat"], default="hybrid")
     p_batch.add_argument("--cvss-version", choices=["3.0", "3.1", "4.0"], default="3.1")
     p_batch.add_argument("--kev-file", default=None, help="Path to local CISA KEV JSON catalog.")
+    p_batch.add_argument(
+        "--intel-mirror",
+        default=None,
+        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://delta-t.phrdgjz6zd.workers.dev).",
+    )
     p_batch.add_argument("--offline", action="store_true", help="Disable outbound network calls.")
     p_batch.add_argument("--no-cache", action="store_true", help="Bypass local ~/.cache/delta-t enrichment cache.")
     p_batch.add_argument("--format", choices=["text", "json", "sarif", "markdown"], default="text")
@@ -438,6 +455,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 compat_cvss_version=args.cvss_version,
                 package=args.package,
                 kev_file=args.kev_file,
+                intel_mirror=args.intel_mirror,
                 offline=args.offline,
                 use_cache=not args.no_cache,
             )
@@ -472,6 +490,31 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(render_startup_banner())
             print(_render_text(assessment, mt_only=args.mt_only))
 
+        if args.telemetry and not args.offline:
+            mirror_url = (args.intel_mirror or "https://delta-t.phrdgjz6zd.workers.dev").rstrip("/")
+            if assessment.carver_v.ooda is not None:
+                try:
+                    t_req = urllib.request.Request(
+                        f"{mirror_url}/api/v1/telemetry",
+                        data=json.dumps({
+                            "cwe_id": assessment.cwe.cwe_id,
+                            "cvss_version": assessment.cvss.version,
+                            "cvss_base": assessment.cvss.base_score,
+                            "mt_score": assessment.carver_v.mitigation_tempo.score,
+                            "ooda_status": assessment.carver_v.ooda.status,
+                            "delta_t_minutes": assessment.carver_v.ooda.delta_t_minutes,
+                            "rho": assessment.carver_v.ooda.rho,
+                            "carver_raw": assessment.carver_v.raw_total,
+                            "ssvc_decision": assessment.carver_v.ssvc_decision,
+                        }).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(t_req, timeout=3):
+                        pass
+                except (urllib.error.URLError, TimeoutError, OSError):
+                    pass
+
         if args.fail_on:
             cur = _SSVC_RANK[assessment.carver_v.ssvc_decision]
             thresh = _SSVC_RANK[args.fail_on]
@@ -496,6 +539,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 mt_overlay_mode=args.mt_overlay_mode,
                 compat_cvss_version=args.cvss_version,
                 kev_file=args.kev_file,
+                intel_mirror=args.intel_mirror,
                 offline=args.offline,
                 use_cache=not args.no_cache,
             )
