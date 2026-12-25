@@ -64,6 +64,7 @@ const CWE_PROFILES = {
   "CWE-79": { name: "Cross-site Scripting (XSS)", family: "client-web", r: 3, v: 4, rz: 5, e: 3, rebuild: false, hint: "Deploy strict Content-Security-Policy (CSP) header at edge + context-aware output encoding" },
   "CWE-22": { name: "Path Traversal", family: "filesystem", r: 4, v: 5, rz: 5, e: 4, rebuild: false, hint: "Block traversal sequences at WAF and canonicalize path with realpath() inside base directory" },
   "CWE-200": { name: "Exposure of Sensitive Information", family: "data-exfil", r: 5, v: 4, rz: 4, e: 3, rebuild: false, hint: "Strip sensitive fields at egress/serializer middleware and rotate any exposed tokens" },
+  "CWE-266": { name: "Incorrect Privilege Assignment", family: "authz", r: 5, v: 4, rz: 4, e: 5, rebuild: false, hint: "Clamp assigned IAM/RBAC role to least privilege and revoke over-privileged grants immediately" },
   "CWE-269": { name: "Improper Privilege Management", family: "authz", r: 5, v: 4, rz: 3, e: 5, rebuild: true, hint: "Clamp IAM/RBAC role permissions to least privilege and disable privilege-elevation path" },
   "CWE-287": { name: "Improper Authentication", family: "secrets-auth", r: 4, v: 5, rz: 4, e: 5, rebuild: false, hint: "Enforce upstream gateway JWT/mTLS/SSO policy on exposed route before refactoring auth logic" },
   "CWE-306": { name: "Missing Authentication for Critical Function", family: "secrets-auth", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Gate unauthenticated route behind gateway JWT/mTLS policy or disable route via feature flag" },
@@ -81,9 +82,11 @@ const CWE_PROFILES = {
   "CWE-798": { name: "Use of Hard-coded Credentials", family: "secrets-auth", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Revoke and rotate exposed credential immediately; credential rotation outpaces code refactor" },
   "CWE-862": { name: "Missing Authorization", family: "authz", r: 4, v: 4, rz: 4, e: 4, rebuild: false, hint: "Add deny-by-default tenant/role guard middleware or gateway route policy" },
   "CWE-863": { name: "Incorrect Authorization", family: "authz", r: 4, v: 4, rz: 3, e: 4, rebuild: false, hint: "Enforce strict object-ownership check in shared authorization decorator or gate route via flag" },
+  "CWE-915": { name: "Improperly Controlled Modification of Dynamically-Determined Object Attributes", family: "injection-rce", r: 4, v: 5, rz: 4, e: 4, rebuild: false, hint: "Block __proto__/constructor/prototype keys at WAF/middleware and enforce strict DTO allowlists" },
   "CWE-917": { name: "Expression Language Injection (EL / OGNL / JNDI)", family: "injection-rce", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Deploy WAF EL/JNDI payload block + outbound egress deny + disable expression evaluation lookup flag" },
   "CWE-918": { name: "Server-Side Request Forgery (SSRF)", family: "pivot-cloud", r: 5, v: 5, rz: 4, e: 5, rebuild: false, hint: "Block RFC1918/link-local/IMDS (169.254.169.254) in egress firewall/dialer & enforce IMDSv2" },
   "CWE-1333": { name: "Inefficient Regular Expression Complexity (ReDoS)", family: "availability", r: 1, v: 4, rz: 5, e: 2, rebuild: false, hint: "Cap input string length ahead of regex evaluation at edge/middleware" },
+  "CWE-1392": { name: "Use of Default Credentials", family: "secrets-auth", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Rotate default credentials immediately and block external management login at edge gateway" },
 };
 
 const VRT_PRESETS = {
@@ -345,6 +348,49 @@ async function lookupIntelD1(idRaw, env) {
             await env.DB.prepare(
               "INSERT OR REPLACE INTO advisories (id, cve_id, ghsa_id, cwe, cvss_version, cvss_vector, base_score, summary, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
             ).bind(id, id, adv.ghsa_id, cwe, adv.cvss_version, vec, sc, adv.summary, new Date().toISOString()).run();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+  // NVD v2.0 write-through fallback for non-OSS OS/appliance CVEs (Fortinet, Ivanti, Cisco, Exchange, Kernel)
+  if (!adv && id.startsWith("CVE-")) {
+    try {
+      const nvdResp = await fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(id)}`, {
+        headers: { "User-Agent": "delta-t-edge/0.3.0" },
+      });
+      if (nvdResp.ok) {
+        const nd = await nvdResp.json();
+        const cveObj = nd?.vulnerabilities?.[0]?.cve;
+        if (cveObj) {
+          const m = cveObj.metrics || {};
+          const m4 = m.cvssMetricV40?.[0]?.cvssData;
+          const m31 = m.cvssMetricV31?.[0]?.cvssData;
+          const m30 = m.cvssMetricV30?.[0]?.cvssData;
+          const chosen = m4 || m31 || m30;
+          const ver = m4 ? "4.0" : (m31 ? "3.1" : "3.0");
+          let cwe = null;
+          for (const w of cveObj.weaknesses || []) {
+            for (const d of w.description || []) {
+              if (/^CWE-\d+$/.test(d.value || "")) { cwe = d.value; break; }
+            }
+            if (cwe) break;
+          }
+          const desc = (cveObj.descriptions || []).find(d => d.lang === "en")?.value || "";
+          if (chosen?.vectorString) {
+            adv = {
+              id,
+              cve_id: id,
+              ghsa_id: null,
+              cwe,
+              cvss_version: ver,
+              cvss_vector: chosen.vectorString,
+              base_score: chosen.baseScore ?? null,
+              summary: String(desc).slice(0, 280),
+            };
+            await env.DB.prepare(
+              "INSERT OR REPLACE INTO advisories (id, cve_id, ghsa_id, cwe, cvss_version, cvss_vector, base_score, summary, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+            ).bind(id, id, null, cwe, ver, adv.cvss_vector, adv.base_score, adv.summary, new Date().toISOString()).run();
           }
         }
       }
@@ -659,15 +705,16 @@ async function syncThreatFeedsToD1AndVault(env) {
     if (chunk.length) await env.DB.batch(chunk);
   }
 
-  // Batch-refresh EPSS for the 100 most recent KEVs
+  // Batch-refresh EPSS across recent KEVs (Paid Workers tier: 10 batches x 100 CVEs = 1,000 KEVs/sync)
   const recentIds = vulns
     .slice()
     .sort((a, b) => String(b.dateAdded || "").localeCompare(String(a.dateAdded || "")))
-    .slice(0, 100)
+    .slice(0, 1000)
     .map(v => String(v.cveID || "").toUpperCase())
     .filter(Boolean);
-  if (recentIds.length) {
-    const er = await fetch(`https://api.first.org/data/v1/epss?cve=${recentIds.join(",")}`, {
+  for (let b = 0; b < recentIds.length; b += 100) {
+    const slice = recentIds.slice(b, b + 100);
+    const er = await fetch(`https://api.first.org/data/v1/epss?cve=${slice.join(",")}`, {
       headers: { "User-Agent": "delta-t-edge-cron/0.3.0" },
     });
     if (er.ok) {
@@ -825,9 +872,9 @@ function renderObservatoryHtml(origin) {
       </div>
 
       <div class="card section-gap">
-        <h2>4,400-Case Empirical Benchmark (D1 Verified)</h2>
+        <h2>2017–2026 Full Census (451,790 Evaluations) &amp; Stratified Splits (D1 Verified)</h2>
         <table id="bench-tbl">
-          <thead><tr><th>Split</th><th>Cases</th><th>CISA KEV Recall</th><th>CVSS≥9 Recall</th><th>Noise Compression</th><th>v3.1↔v4.0 Parity</th><th>VRT Spearman</th></tr></thead>
+          <thead><tr><th>Split</th><th>Evaluations</th><th>CISA KEV Recall</th><th>CVSS≥9 Recall</th><th>Noise Compression</th><th>v3.1↔v4.0 Parity</th><th>VRT Spearman</th></tr></thead>
           <tbody><tr><td colspan="7" style="color:var(--muted);">Loading from D1…</td></tr></tbody>
         </table>
       </div>
@@ -897,9 +944,10 @@ async function loadDashboard() {
   ]);
   document.getElementById('health-pills').innerHTML = \`
     <span class="pill">D1 KEVs: \${h.d1.kev_count.toLocaleString()}</span>
+    <span class="pill">D1 Advisories: \${h.d1.advisories_count.toLocaleString()}</span>
     <span class="pill">D1 EPSS Cached: \${h.d1.epss_count.toLocaleString()}</span>
     <span class="pill">Private R2 Vault: \${h.r2.vault_bucket} (\${h.r2.public_access ? 'PUBLIC' : 'LOCKED / KEY-GATED'})</span>
-    <span class="pill">Cron Sync: every 6h</span>
+    <span class="pill">2017–2026 Census: 451,790 evals</span>
   \`;
   if (b.runs?.length) {
     document.querySelector('#bench-tbl tbody').innerHTML = b.runs.map(r => \`

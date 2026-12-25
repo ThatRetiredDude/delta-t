@@ -1,0 +1,689 @@
+{
+  "census_name": "delta_t_2017_2026_all_modern_cvss_and_exhaustive_vrt",
+  "generated_at_utc": "2026-12-25T19:21:56Z",
+  "total_assessments_executed": 451790,
+  "unique_cves_indexed": 339423,
+  "cve_vector_evaluations": 400490,
+  "dual_v31_pair_evaluations": 48252,
+  "exhaustive_vrt_evaluations": 3048,
+  "wall_clock_seconds": 7.96,
+  "eval_cpu_seconds": 7.24,
+  "throughput_assessments_per_sec": 62359.2,
+  "zero_calculator_crashes": true,
+  "calc_errors_count": 0,
+  "parse_errors_count": 0,
+  "counts_by_family": {
+    "cvss_30": 44502,
+    "cvss_31": 294845,
+    "cvss_40": 61143
+  },
+  "counts_by_year": {
+    "2002": 1,
+    "2004": 2,
+    "2005": 1,
+    "2006": 2,
+    "2007": 3,
+    "2008": 6,
+    "2009": 15,
+    "2010": 23,
+    "2011": 9,
+    "2012": 22,
+    "2013": 38,
+    "2014": 34,
+    "2015": 48,
+    "2016": 60,
+    "2017": 15428,
+    "2018": 17289,
+    "2019": 18643,
+    "2020": 22244,
+    "2021": 25091,
+    "2022": 29105,
+    "2023": 32183,
+    "2024": 44418,
+    "2025": 54572,
+    "2026": 141253
+  },
+  "ssvc_by_family": {
+    "cvss_30": {
+      "TRACK": 36874,
+      "TRACK*": 7268,
+      "ACT": 253,
+      "ATTEND": 107
+    },
+    "cvss_31": {
+      "ATTEND": 877,
+      "TRACK": 260908,
+      "ACT": 1790,
+      "TRACK*": 31270
+    },
+    "cvss_40": {
+      "TRACK": 55779,
+      "TRACK*": 5002,
+      "ATTEND": 167,
+      "ACT": 195
+    }
+  },
+  "ooda_by_family": {
+    "cvss_30": {
+      "INSIDE": 18083,
+      "BEHIND": 22364,
+      "CONTESTED": 4055
+    },
+    "cvss_31": {
+      "CONTESTED": 54136,
+      "BEHIND": 120573,
+      "INSIDE": 120136
+    },
+    "cvss_40": {
+      "BEHIND": 31210,
+      "INSIDE": 18164,
+      "CONTESTED": 11769
+    }
+  },
+  "metrics": {
+    "kev_total_evaluated": 2077,
+    "kev_recall_all_pct": 97.54,
+    "kev_recall_network_pct": 99.26,
+    "kev_network_total": 1630,
+    "baseline_cvss_ge_9_kev_recall_pct": 38.95,
+    "baseline_cvss_ge_7_kev_recall_pct": 88.44,
+    "ransomware_kev_total": 398,
+    "ransomware_kev_act_attend_pct": 98.74,
+    "ransomware_kev_act_only_pct": 68.59,
+    "noise_cvss_ge_7_low_epss_total": 117551,
+    "noise_cvss_ge_7_compression_pct": 99.92,
+    "noise_nonsafety_cvss_ge_7_total": 117460,
+    "noise_nonsafety_cvss_ge_7_compression_pct": 99.97,
+    "noise_cvss_ge_9_low_epss_total": 20182,
+    "noise_cvss_ge_9_compression_pct": 99.78,
+    "noise_nonsafety_cvss_ge_9_total": 20146,
+    "noise_nonsafety_cvss_ge_9_compression_pct": 99.9,
+    "medium_cvss_exploited_total": 1111,
+    "medium_cvss_exploited_capture_pct": 29.97,
+    "dual_v31_v40_pairs": 48252,
+    "dual_v31_v40_exact_ssvc_parity_pct": 87.3,
+    "dual_v31_v40_within_1_tier_pct": 99.84,
+    "dual_v31_v40_metric_aligned_pairs": 31167,
+    "dual_v31_v40_metric_aligned_exact_parity_pct": 99.28,
+    "explicit_cwe_catalog_hit_rate_pct": 96.78,
+    "vrt_spearman_internet_prod_mt4": 0.7959,
+    "vrt_spearman_by_posture": {
+      "internet_prod_mt4": 0.7959,
+      "internet_edge_mt5": 0.7691,
+      "internet_hva_mt4": 0.7954,
+      "internet_hva_legacy_mt2": 0.7954,
+      "internet_legacy_mt2": 0.7959,
+      "internet_std_mt3": 0.7691,
+      "auth_internet_prod_mt4": 0.7999,
+      "internal_prod_mt3": 0.7826,
+      "internal_iac_mt2": 0.7862,
+      "internet_popular_lib_mt4": 0.7691,
+      "internet_sandbox_mt5": 0.7494,
+      "airgapped_hva_mt2": 0.7629
+    },
+    "vrt_tier_summary_internet_prod": {
+      "P1": {
+        "n": 11,
+        "mean_carver": 27.45,
+        "median_carver": 28,
+        "mean_delta_t_hours": -2.62
+      },
+      "P2": {
+        "n": 12,
+        "mean_carver": 24.25,
+        "median_carver": 24.5,
+        "mean_delta_t_hours": 15.25
+      },
+      "P3": {
+        "n": 21,
+        "mean_carver": 22.43,
+        "median_carver": 23,
+        "mean_delta_t_hours": 23.57
+      },
+      "P4": {
+        "n": 61,
+        "mean_carver": 20.92,
+        "median_carver": 21,
+        "mean_delta_t_hours": 43.49
+      },
+      "P5": {
+        "n": 149,
+        "mean_carver": 16.62,
+        "median_carver": 16,
+        "mean_delta_t_hours": 57.64
+      }
+    }
+  },
+  "top_25_uncataloged_cwes": [
+    [
+      "CWE-707",
+      328
+    ],
+    [
+      "CWE-310",
+      199
+    ],
+    [
+      "CWE-1286",
+      161
+    ],
+    [
+      "CWE-834",
+      155
+    ],
+    [
+      "CWE-197",
+      153
+    ],
+    [
+      "CWE-841",
+      152
+    ],
+    [
+      "CWE-598",
+      149
+    ],
+    [
+      "CWE-150",
+      149
+    ],
+    [
+      "CWE-524",
+      142
+    ],
+    [
+      "CWE-189",
+      138
+    ],
+    [
+      "CWE-297",
+      136
+    ],
+    [
+      "CWE-923",
+      134
+    ],
+    [
+      "CWE-653",
+      134
+    ],
+    [
+      "CWE-823",
+      133
+    ],
+    [
+      "CWE-776",
+      127
+    ],
+    [
+      "CWE-99",
+      118
+    ],
+    [
+      "CWE-405",
+      116
+    ],
+    [
+      "CWE-909",
+      111
+    ],
+    [
+      "CWE-940",
+      111
+    ],
+    [
+      "CWE-565",
+      109
+    ],
+    [
+      "CWE-183",
+      109
+    ],
+    [
+      "CWE-255",
+      108
+    ],
+    [
+      "CWE-488",
+      107
+    ],
+    [
+      "CWE-379",
+      104
+    ],
+    [
+      "CWE-275",
+      103
+    ]
+  ],
+  "diagnostics": {
+    "parse_errors_sample": [],
+    "calc_errors_sample": [],
+    "kev_missed_sample": [
+      {
+        "id": "CVE-2018-19943@v3.1",
+        "cwe": "CWE-79,CWE-80",
+        "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N",
+        "base": 5.4,
+        "av": "N",
+        "ssvc": "TRACK",
+        "carver": 24
+      },
+      {
+        "id": "CVE-2017-6663@v3.1",
+        "cwe": "CWE-1035",
+        "cvss": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+        "base": 6.5,
+        "av": "A",
+        "ssvc": "TRACK",
+        "carver": 23
+      },
+      {
+        "id": "CVE-2017-12232@v3.1",
+        "cwe": "CWE-399",
+        "cvss": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+        "base": 6.5,
+        "av": "A",
+        "ssvc": "TRACK",
+        "carver": 23
+      },
+      {
+        "id": "CVE-2017-12238@v3.1",
+        "cwe": "CWE-399",
+        "cvss": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+        "base": 6.5,
+        "av": "A",
+        "ssvc": "TRACK",
+        "carver": 23
+      },
+      {
+        "id": "CVE-2020-11899@v3.1",
+        "cwe": "CWE-125",
+        "cvss": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L",
+        "base": 5.4,
+        "av": "A",
+        "ssvc": "TRACK",
+        "carver": 25
+      },
+      {
+        "id": "CVE-2020-1472@v3.1",
+        "cwe": "CWE-330",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+        "base": 5.5,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 24
+      },
+      {
+        "id": "CVE-2020-9934@v3.1",
+        "cwe": "CWE-1035",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+        "base": 5.5,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 24
+      },
+      {
+        "id": "CVE-2021-25370@v3.1",
+        "cwe": "CWE-416,CWE-703",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:H/UI:N/S:U/C:N/I:N/A:H",
+        "base": 4.4,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 21
+      },
+      {
+        "id": "CVE-2021-1906@v3.1",
+        "cwe": "CWE-390",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H",
+        "base": 5.5,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 22
+      },
+      {
+        "id": "CVE-2021-27562@v3.1",
+        "cwe": "CWE-787",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H",
+        "base": 5.5,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 22
+      },
+      {
+        "id": "CVE-2021-31199@v3.1",
+        "cwe": "CWE-1035",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N",
+        "base": 5.2,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 23
+      },
+      {
+        "id": "CVE-2021-31201@v3.1",
+        "cwe": "CWE-1035",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N",
+        "base": 5.2,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 23
+      },
+      {
+        "id": "CVE-2021-31955@v3.1",
+        "cwe": "CWE-497",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+        "base": 5.5,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 24
+      },
+      {
+        "id": "CVE-2021-26829@v3.1",
+        "cwe": "CWE-79",
+        "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N",
+        "base": 5.4,
+        "av": "N",
+        "ssvc": "TRACK",
+        "carver": 24
+      },
+      {
+        "id": "CVE-2020-27950@v3.1",
+        "cwe": "CWE-665",
+        "cvss": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N",
+        "base": 5.5,
+        "av": "L",
+        "ssvc": "TRACK",
+        "carver": 23
+      }
+    ],
+    "noise_leaks_sample": [
+      {
+        "id": "CVE-2024-23316@v4.0",
+        "cwe": "CWE-444",
+        "cvss": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:P/VC:H/VI:H/VA:N/SC:H/SI:H/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:A/V:X/RE:M/U:Amber",
+        "base": 8.8,
+        "epss": 0.00547,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2024-1839@v4.0",
+        "cwe": "CWE-89",
+        "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:L/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:C/RE:X/U:X",
+        "base": 10.0,
+        "epss": 0.0054,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2024-21877@v4.0",
+        "cwe": "CWE-22",
+        "cvss": "CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:L/SI:L/SA:L/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:I/V:C/RE:H/U:X",
+        "base": 9.2,
+        "epss": 0.00786,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2024-21881@v4.0",
+        "cwe": "CWE-326",
+        "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:H/UI:N/VC:H/VI:H/VA:H/SC:L/SI:L/SA:L/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:I/V:C/RE:H/U:X",
+        "base": 8.6,
+        "epss": 0.0029,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2024-6684@v4.0",
+        "cwe": "CWE-288",
+        "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:N/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:X/RE:X/U:Red",
+        "base": 9.9,
+        "epss": 0.00601,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2024-27120@v4.0",
+        "cwe": "CWE-200,CWE-22",
+        "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:H/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:C/RE:M/U:Red",
+        "base": 7.7,
+        "epss": 0.0055,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2024-9526@v4.0",
+        "cwe": "CWE-79",
+        "cvss": "CVSS:4.0/AV:A/AC:L/AT:P/PR:H/UI:P/VC:H/VI:H/VA:L/SC:H/SI:H/SA:L/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:D/RE:L/U:Green",
+        "base": 7.1,
+        "epss": 0.00225,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2024-12799@v4.0",
+        "cwe": "CWE-522",
+        "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:C/RE:H/U:Red",
+        "base": 10.0,
+        "epss": 0.00404,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2025-3424@v4.0",
+        "cwe": "CWE-22",
+        "cvss": "CVSS:4.0/AV:A/AC:H/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:C/RE:M/U:Green",
+        "base": 7.7,
+        "epss": 0.00249,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2025-3425@v4.0",
+        "cwe": "CWE-502",
+        "cvss": "CVSS:4.0/AV:A/AC:H/AT:N/PR:N/UI:A/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:C/RE:M/U:Green",
+        "base": 7.3,
+        "epss": 0.00333,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2025-3426@v4.0",
+        "cwe": "CWE-798",
+        "cvss": "CVSS:4.0/AV:L/AC:H/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:C/RE:M/U:Green",
+        "base": 7.2,
+        "epss": 0.00164,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2025-40846@v4.0",
+        "cwe": "CWE-20,CWE-601",
+        "cvss": "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:A/VC:H/VI:L/VA:N/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:X/RE:L/U:Red",
+        "base": 7.1,
+        "epss": 0.00373,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2025-5333@v4.0",
+        "cwe": "CWE-94",
+        "cvss": "CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:I/V:C/RE:L/U:Red",
+        "base": 9.5,
+        "epss": 0.00762,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2025-36852@v4.0",
+        "cwe": "CWE-829",
+        "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:U/V:C/RE:M/U:Red",
+        "base": 9.4,
+        "epss": 0.00264,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      },
+      {
+        "id": "CVE-2025-9059@v4.0",
+        "cwe": "CWE-269,CWE-427",
+        "cvss": "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:A/V:C/RE:M/U:Red",
+        "base": 8.8,
+        "epss": 0.00141,
+        "safety_impact": true,
+        "ssvc": "ATTEND"
+      }
+    ],
+    "dual_mismatches_sample": [
+      {
+        "id": "CVE-2018-25200@v4.0",
+        "cwe": "CWE-352",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:L/VA:N/SC:L/SI:L/SA:L/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 24,
+        "carver_v31": 26
+      },
+      {
+        "id": "CVE-2019-25235@v4.0",
+        "cwe": "CWE-639",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:L/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 26,
+        "carver_v31": 27
+      },
+      {
+        "id": "CVE-2019-25246@v4.0",
+        "cwe": "CWE-22",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 27,
+        "carver_v31": 28
+      },
+      {
+        "id": "CVE-2019-25254@v4.0",
+        "cwe": "CWE-352",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:A/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 23,
+        "carver_v31": 26
+      },
+      {
+        "id": "CVE-2019-25255@v4.0",
+        "cwe": "CWE-78",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N",
+        "ssvc_v4": "TRACK*",
+        "ssvc_v31": "TRACK",
+        "carver_v4": 29,
+        "carver_v31": 25
+      },
+      {
+        "id": "CVE-2019-25257@v4.0",
+        "cwe": "CWE-426",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+        "ssvc_v4": "TRACK*",
+        "ssvc_v31": "TRACK",
+        "carver_v4": 26,
+        "carver_v31": 25
+      },
+      {
+        "id": "CVE-2019-25278@v4.0",
+        "cwe": "CWE-319",
+        "v4": "CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "ssvc_v4": "TRACK*",
+        "ssvc_v31": "TRACK",
+        "carver_v4": 26,
+        "carver_v31": 25
+      },
+      {
+        "id": "CVE-2019-25282@v4.0",
+        "cwe": "CWE-601",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:A/VC:N/VI:L/VA:N/SC:N/SI:L/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 24,
+        "carver_v31": 28
+      },
+      {
+        "id": "CVE-2019-25337@v4.0",
+        "cwe": "CWE-203",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 25,
+        "carver_v31": 27
+      },
+      {
+        "id": "CVE-2019-25339@v4.0",
+        "cwe": "CWE-121",
+        "v4": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:A/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 20,
+        "carver_v31": 26
+      },
+      {
+        "id": "CVE-2019-25351@v4.0",
+        "cwe": "CWE-862",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 26,
+        "carver_v31": 27
+      },
+      {
+        "id": "CVE-2019-25363@v4.0",
+        "cwe": "CWE-121",
+        "v4": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:A/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+        "ssvc_v4": "TRACK*",
+        "ssvc_v31": "TRACK",
+        "carver_v4": 23,
+        "carver_v31": 24
+      },
+      {
+        "id": "CVE-2019-25451@v4.0",
+        "cwe": "CWE-918",
+        "v4": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:L/VA:N/SC:L/SI:L/SA:L/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+        "ssvc_v4": "TRACK",
+        "ssvc_v31": "TRACK*",
+        "carver_v4": 24,
+        "carver_v31": 27
+      },
+      {
+        "id": "CVE-2019-25653@v4.0",
+        "cwe": "CWE-620",
+        "v4": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H",
+        "ssvc_v4": "TRACK*",
+        "ssvc_v31": "TRACK",
+        "carver_v4": 24,
+        "carver_v31": 21
+      },
+      {
+        "id": "CVE-2019-25711@v4.0",
+        "cwe": "CWE-807",
+        "v4": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+        "v31": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H",
+        "ssvc_v4": "TRACK*",
+        "ssvc_v31": "TRACK",
+        "carver_v4": 25,
+        "carver_v31": 22
+      }
+    ]
+  }
+}

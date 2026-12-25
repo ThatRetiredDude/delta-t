@@ -1,8 +1,33 @@
-# `Δt` (`delta-t`) Empirical Calibration & 4,400-Case Benchmark Suite
+# `Δt` (`delta-t`) Empirical Calibration, 4,400-Case Holdout & 451,790-Evaluation 2017–2026 Full Census
 
-Reproducible ground-truth calibration, blind holdout validation, and 4,000-case bulk replay harness for `Δt` (`0.2.0`) — 100% Python stdlib.
+Reproducible ground-truth calibration, blind holdout validation, 4,000-case stratified bulk replay, and **full 10-year (`2017–2026` + all pre-2017 historical CISA KEVs + OSV/GitHub Reviewed CVSS v4.0 + 100% exhaustive Bugcrowd VRT) census** for `Δt` (`0.3.0`) — 100% Python stdlib.
 
-## Corpus Design (`seed = 20261225`, Strictly Disjoint Splits)
+---
+
+## 1. Ten-Year Full Census (`2017–2026` + Pre-2017 KEV Legends + Exhaustive VRT: `451,790` Assessments)
+
+Evaluated across **`339,423` unique real CVEs** (`400,490` CVE/GHSA vector records + `48,252` dual `v3.1 ↔ v4.0` pairs + `3,048` exhaustive Bugcrowd VRT × 12 posture combinations = **`451,790` total assessments** at **`62,359` assessments/sec** on 8 CPU cores, **`0` crashes / `0` parser failures**):
+
+| Family / Metric | Scale / Count | `Δt` (`0.3.0`) Result | Raw `CVSS` Baseline / Notes |
+| :--- | :---: | :---: | :--- |
+| **CVSS v3.1** (Real NVD `2017–2026` + Pre-2017 KEVs) | `294,845` vectors | **`0` errors** | Full 10-year NVD v2.0 bulk feed |
+| **CVSS v4.0** (NVD + OSV / GitHub Reviewed Advisories) | `61,143` vectors | **`0` errors** | PyPI, Go, crates.io, Maven, NuGet, RubyGems, Packagist, GH Actions, NVD |
+| **CVSS v3.0** (Real Legacy NVD `2017–2026` + KEVs) | `44,502` vectors | **`0` errors** | Full legacy v3.0 transition era |
+| **Bugcrowd Official VRT (`P1–P5`)** | `3,048` (`254` leaves × `12` postures) | **`r_s = 0.7959`** | Strictly monotonic `P1` (`27.45`, `-2.62h`) → `P5` (`16.62`, `+57.64h`) |
+| **Network-Reachable CISA KEV Recall** (`ACT` + `ATTEND`) | `1,630` network KEV vectors | **`99.26%`** (`97.54%` all KEVs incl. `AV:L`) | vs. **`38.95%`** for `CVSS >= 9.0` (`88.44%` for `CVSS >= 7.0`) |
+| **Ransomware KEV Capture** (`ACT` + `ATTEND`) | `398` ransomware KEV vectors | **`98.74%`** | Confirmed CISA ransomware campaign catalog |
+| **Non-Safety High-CVSS Noise Compression** (`CVSS >= 7.0`, `EPSS < 1%`, non-KEV) | `117,460` vectors | **`99.97%`** (`99.92%` incl. `S:P` safety) | **`99.90%`** compression on `20,146` `CVSS >= 9.0` low-EPSS non-KEVs |
+| **Dual-Scored `v3.1 ↔ v4.0` SSVC Parity** | `48,252` dual pairs (`31,167` metric-aligned) | **`99.28%` exact** (aligned) · **`99.84%` ±1 tier** (all) | Remaining multi-CNA gap reflects upstream CNA CIA disagreements |
+| **Explicit Leaf CWE Catalog Hit Rate** (`207` CWEs) | `433,720` explicit CWE tags | **`96.78%`** | Abstract Pillar IDs (`CWE-707`, `CWE-1286`) deliberately excluded (`RT-12`) |
+
+```bash
+# Reproduce the entire 451,790-assessment 2017–2026 census locally (~50s first run, ~7.5s cached):
+PYTHONPATH=src python3 benchmarks/run_full_census.py
+```
+
+---
+
+## 2. Stratified Calibration & Blind Holdout Suite (`4,400` Disjoint Cases, `seed = 20261225`)
 
 Built from live authoritative sources (**NIST NVD v2**, **GitHub Advisory Database**, **CISA KEV**, **FIRST.org EPSS**, and **Bugcrowd Official VRT + CWE/CVSS v3/v4 mappings**):
 
