@@ -104,6 +104,10 @@ delta-t assess \
   --offline
 ```
 
+<p align="center">
+  <img src="assets/delta-t-offline.png" alt="delta-t offline air-gapped CVSS v4.0 assessment" width="900">
+</p>
+
 ### 3. Standalone `MT` Overlay (and Optional Full SARIF Export)
 ```bash
 # Trim stdout (text / json / markdown) to the standalone MT overlay:
@@ -123,6 +127,10 @@ delta-t assess \
 ```
 *(Note: `--mt-only` trims text, JSON, and Markdown stdout to the standalone `MT` overlay; `--sarif-out` always emits a complete SARIF v2.1.0 report.)*
 
+<p align="center">
+  <img src="assets/delta-t-mt-only.png" alt="delta-t standalone MT overlay with numeric CBS" width="900">
+</p>
+
 ### 4. Reusable GitHub Action
 ```yaml
 - uses: ThatRetiredDude/delta-t@main
@@ -135,6 +143,10 @@ delta-t assess \
     sarif-file: "delta-t.sarif"
     fail-on-ssvc: "ACT"
 ```
+
+<p align="center">
+  <img src="assets/delta-t-ci-gate.png" alt="delta-t GitHub Action PR summary, SARIF v2.1.0, and CI policy gate" width="900">
+</p>
 
 ---
 
