@@ -13,6 +13,13 @@ import urllib.request
 from ._version import __version__
 from .batch import BatchAssessment, assess_batch_report
 from .calculator import AutoAssessment, assess_vulnerability
+from .fusion import (
+    FusionLedger,
+    FusionRunResult,
+    IngestResult,
+    parse_advisory_markdown,
+    render_red_escalation_banner,
+)
 from .model import evaluate_manual
 from .sarif import assessment_to_sarif, assessments_to_sarif
 
@@ -252,6 +259,169 @@ def _render_batch_markdown(batch: BatchAssessment) -> str:
     return "\n".join(rows)
 
 
+def _render_ingest_text(ing: IngestResult, *, stripped_lines: int = 0, use_color: bool = True) -> str:
+    rep = ing.v1_report
+    cv = rep["carver_v"]
+    dt = rep["delta_t"]
+    cvss = rep["inputs"]["cvss"]
+    cwe = rep["inputs"]["cwe"]
+    h = ing.hierarchy
+    ref_str = f" (ref={ing.external_ref})" if ing.external_ref else ""
+    lines = [
+        "==============================================================================",
+        f" Δt FUSION CENTER :: INGESTED {ing.submission_id}:v1{ref_str}",
+        "==============================================================================",
+        f" Scope     : company={h.company} | app={h.app} | repo={h.repo} | surface={h.surface}",
+        f" Roles     : {', '.join(ing.chain_roles)} ({cwe['id']} — {cwe['name']})",
+        f" v1 Score  : CVSS={cvss['effective_score']:.1f} | CARVER-V={cv['raw_total']}/30 | SSVC={cv['gov_cisa_ssvc_decision']} | OODA={dt['status']} (Δt={dt['delta_t_human']})",
+        f" Vector    : {cv['vector']}",
+    ]
+    if stripped_lines > 0:
+        lines.append(f" BlindMode : Stripped {stripped_lines} pre-written exploit-chain line(s) prior to ingestion")
+    if ing.fuse_threshold > 0 and not ing.auto_fusion:
+        lines.append(f" Queue     : {ing.pending_in_scope}/{ing.fuse_threshold} pending submissions before auto-fusion")
+    lines.append("==============================================================================")
+    if ing.auto_fusion:
+        lines.append(_render_fusion_text(ing.auto_fusion, use_color=use_color))
+    return "\n".join(lines)
+
+
+def _render_ingest_markdown(ing: IngestResult, *, stripped_lines: int = 0) -> str:
+    rep = ing.v1_report
+    cv = rep["carver_v"]
+    dt = rep["delta_t"]
+    cvss = rep["inputs"]["cvss"]
+    h = ing.hierarchy
+    lines = [
+        f"### Δt Fusion Center — Ingested `{ing.submission_id}:v1`",
+        f"- **Scope:** `{h.company}` → `{h.app}` → `{h.repo}` → `{h.surface}`",
+        f"- **Chain Roles:** `{', '.join(ing.chain_roles)}`",
+        f"- **v1 Baseline:** CVSS `{cvss['effective_score']:.1f}` | CARVER-V `{cv['raw_total']}/30` | SSVC **`{cv['gov_cisa_ssvc_decision']}`** | OODA `{dt['status']}` (`Δt={dt['delta_t_human']}`)",
+    ]
+    if stripped_lines > 0:
+        lines.append(f"- **Blind Mode:** Stripped `{stripped_lines}` pre-written chain lines")
+    if ing.auto_fusion:
+        lines.append("")
+        lines.append(_render_fusion_markdown(ing.auto_fusion))
+    return "\n".join(lines)
+
+
+def _render_fusion_text(res: FusionRunResult, *, use_color: bool = True) -> str:
+    lines = [
+        "==============================================================================",
+        f" Δt FUSION CENTER :: BATCH CHAIN SYNTHESIS [{res.scope_level}={res.scope_value}]",
+        "==============================================================================",
+        f" Submissions Inspected : {res.submissions_inspected}",
+        f" Candidate Chains      : {res.candidate_chains_found}",
+        f" New Chains Committed  : {res.verified_chains_committed}",
+        f" v2+ Report Rewrites   : {len(res.revisions_written)} ({len(res.escalations)} risk escalations)",
+        "==============================================================================",
+    ]
+    if res.escalations:
+        lines.append(render_red_escalation_banner(res.escalations, use_color=use_color))
+    if res.notes:
+        for n in res.notes:
+            lines.append(f" [note] {n}")
+    return "\n".join(lines)
+
+
+def _render_fusion_markdown(res: FusionRunResult) -> str:
+    lines = [
+        f"### Δt Fusion Pass (`{res.scope_level}={res.scope_value}`)",
+        f"- **Inspected:** `{res.submissions_inspected}` submissions | **Candidate Chains:** `{res.candidate_chains_found}` | **Committed:** `{res.verified_chains_committed}` | **Escalated (`v2+`):** `{len(res.escalations)}`",
+    ]
+    if res.escalations:
+        lines.extend([
+            "",
+            "> [!CAUTION]",
+            f"> **EXPLOIT CHAIN RISK ESCALATION:** `{len(res.escalations)}` report(s) automatically rewritten to `v2+` due to worsened compound risk.",
+            "",
+            "| Submission | Revision | Chain ID | Partners | CVSS (`v1 → v2`) | CARVER-V (`v1 → v2`) | SSVC (`v1 → v2`) | OODA (`v1 → v2`) |",
+            "| :--- | :---: | :--- | :--- | :---: | :---: | :---: | :---: |",
+        ])
+        for ev in res.escalations:
+            lines.append(
+                f"| **`{ev.submission_id}`** | `v{ev.old_version} → v{ev.new_version}` | `{ev.chain_id}` | "
+                f"`{', '.join(ev.chained_with)}` | `{ev.old_cvss:.1f} → {ev.new_cvss:.1f}` | "
+                f"`{ev.old_carver}/30 → {ev.new_carver}/30` | **`{ev.old_ssvc} → {ev.new_ssvc}`** | "
+                f"`{ev.old_ooda} → {ev.new_ooda}` |"
+            )
+    return "\n".join(lines)
+
+
+def _render_ledger_text(snap: dict, *, use_color: bool = True) -> str:
+    red = "\033[1;31m" if use_color else ""
+    rst = "\033[0m" if use_color else ""
+    lines = [
+        "==============================================================================",
+        f" Δt FUSION CENTER LEDGER :: {snap['db_path']}",
+        f" Submissions: {snap['total_submissions']} | Escalated (v2+): {snap['escalated_submissions']} | Active Chains: {snap['total_chains']}",
+        "==============================================================================",
+    ]
+    for s in snap["submissions"]:
+        ver = s["current_version"]
+        v1 = s["v1"]
+        act = s["active"]
+        ref = f" ({s['external_ref']})" if s.get("external_ref") and s["external_ref"] != s["submission_id"] else ""
+        if ver > 1:
+            lines.append(
+                f" {red}[ESCALATED v1->v{ver}] {s['submission_id']}{ref}{rst} :: {s['repo']} ({s['cwe']}) "
+                f"roles={','.join(s['chain_roles'])}"
+            )
+            lines.append(
+                f"   {red}CVSS {v1['cvss']:.1f}->{act['cvss']:.1f} | "
+                f"CARVER-V {v1['carver_raw']}/30->{act['carver_raw']}/30 | "
+                f"SSVC {v1['ssvc']}->{act['ssvc']} | "
+                f"OODA {v1['ooda']}->{act['ooda']} "
+                f"[{act['chain_id']} w/ {','.join(act['chained_with'])}]{rst}"
+            )
+        else:
+            lines.append(
+                f" [v1] {s['submission_id']}{ref} :: {s['repo']} ({s['cwe']}) "
+                f"CVSS={act['cvss']:.1f} | CARVER-V={act['carver_raw']}/30 | SSVC={act['ssvc']} | OODA={act['ooda']}"
+            )
+        if "revisions" in s:
+            for rv in s["revisions"]:
+                lines.append(
+                    f"      - {rv['revision_id']} [{rv['status']}] CVSS={rv['cvss_score']:.1f} "
+                    f"CARVER-V={rv['carver_raw']}/30 SSVC={rv['ssvc_decision']} "
+                    + (f"superseded_by={rv['superseded_by']}" if rv["superseded_by"] else "")
+                )
+    if snap["chains"]:
+        lines.append("------------------------------------------------------------------------------")
+        lines.append(" DISCOVERED EXPLOIT CHAINS:")
+        for c in snap["chains"]:
+            lines.append(
+                f"  * {c['chain_id']} [{c['rule_id']} | {c['verification_mode']}] "
+                f"{c['upstream_id']} ──► {c['downstream_id']} => {c['compound_cvss_vector']} ({c['compound_cvss_score']:.1f})"
+            )
+    lines.append("==============================================================================")
+    return "\n".join(lines)
+
+
+def _render_ledger_markdown(snap: dict) -> str:
+    lines = [
+        "### Δt Fusion Center Ledger",
+        f"- **Total Submissions:** `{snap['total_submissions']}` | **Escalated (`v2+`):** `{snap['escalated_submissions']}` | **Chains:** `{snap['total_chains']}`",
+        "",
+        "| ID | Rev | Target Repo | CWE | Roles | CVSS | CARVER-V | SSVC | Chain |",
+        "| :--- | :---: | :--- | :--- | :--- | :---: | :---: | :---: | :--- |",
+    ]
+    for s in snap["submissions"]:
+        ver = s["current_version"]
+        v1 = s["v1"]
+        act = s["active"]
+        cvss_s = f"`{v1['cvss']:.1f} → {act['cvss']:.1f}`" if ver > 1 else f"`{act['cvss']:.1f}`"
+        carv_s = f"`{v1['carver_raw']} → {act['carver_raw']}/30`" if ver > 1 else f"`{act['carver_raw']}/30`"
+        ssvc_s = f"**`{v1['ssvc']} → {act['ssvc']}`**" if ver > 1 else f"`{act['ssvc']}`"
+        ch_s = f"`{act['chain_id']}` (`+{','.join(act['chained_with'])}`)" if act["chain_id"] else "—"
+        lines.append(
+            f"| `{s['submission_id']}` | `v{ver}` | `{s['repo']}` | `{s['cwe']}` | "
+            f"`{','.join(s['chain_roles'])}` | {cvss_s} | {carv_s} | {ssvc_s} | {ch_s} |"
+        )
+    return "\n".join(lines)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="delta-t",
@@ -424,6 +594,117 @@ def build_parser() -> argparse.ArgumentParser:
     p_man.add_argument("--poc", action="store_true", help="Flag if a deterministic PoC exists.")
     p_man.add_argument("--no-banner", action="store_true", help="Suppress the ASCII startup banner in text output.")
     p_man.add_argument("--json", action="store_true", help="Emit machine-readable JSON.")
+
+    # 4. `ingest` (Δt Fusion Center)
+    p_ing = sub.add_parser(
+        "ingest",
+        help="Ingest a finding into the local Δt Fusion Center SQLite ledger, auto-chaining every N submissions.",
+    )
+    p_ing.add_argument("--db", default=None, help="Path to local Fusion Center SQLite DB (default: ~/.local/share/delta-t/fusion.db).")
+    p_ing.add_argument("--from-advisory", default=None, help="Optional path to a Markdown vulnerability advisory to parse.")
+    p_ing.add_argument(
+        "--strip-chains",
+        action="store_true",
+        help="Strip any pre-written Exploit Chain / Compound Impact sections when parsing --from-advisory (blind triage mode).",
+    )
+    p_ing.add_argument("--repo", default=None, help="Target repo ('owner/repo', URL, or local directory path; inferred from --from-advisory if omitted).")
+    p_ing.add_argument("--path", dest="subpath", default=None, help="Optional monorepo subpath.")
+    p_ing.add_argument("--id", dest="submission_id", default=None, help="Custom submission ID (e.g. 'SUB-0001' or 'M1').")
+    p_ing.add_argument("--external-ref", default=None, help="External bug-bounty / ticket / PR reference ID.")
+    p_ing.add_argument("--company", default=None, help="Company / org scope override (auto-normalized from repo/URL if omitted).")
+    p_ing.add_argument("--app", default=None, help="Application / program scope override (for cross-repo app fusion).")
+    p_ing.add_argument("--surface", default=None, help="URL endpoint, file path, or component surface.")
+    p_ing.add_argument("--title", default=None, help="Short vulnerability title.")
+    p_ing.add_argument("--summary", default=None, help="Submission technical summary / description.")
+    p_ing.add_argument("--cve", default=None, help="Optional CVE ID.")
+    p_ing.add_argument("--ghsa", default=None, help="Optional GHSA ID.")
+    p_ing.add_argument("--vrt", default=None, help="Optional Bugcrowd VRT priority ('P1'..'P5') or alias.")
+    p_ing.add_argument("--cwe", default=None, help="CWE identifier(s), e.g. 'CWE-918' or 'CWE-22,CWE-59'.")
+    p_ing.add_argument("--cvss", default=None, help="CVSS v3.0/v3.1/v4.0 vector string or numeric Base Score.")
+    p_ing.add_argument("--asset-type", choices=["auto", "service", "library", "infra", "cli"], default="auto")
+    p_ing.add_argument("--exposure", choices=["auto", "internet", "auth-internet", "internal", "airgapped"], default="auto")
+    p_ing.add_argument("--mission-tier", choices=["auto", "hvasset", "prod", "internal", "sandbox"], default="auto")
+    p_ing.add_argument("--data", choices=["auto", "secrets-pii", "regulated", "standard", "public"], default="auto")
+    p_ing.add_argument("--epss", type=float, default=None)
+    p_ing.add_argument("--kev", action="store_true", default=None)
+    p_ing.add_argument("--poc", action="store_true", default=None)
+    p_ing.add_argument("--waf", action="store_true", default=None)
+    p_ing.add_argument("--offline", action="store_true", help="Disable all outbound enrichment calls.")
+    p_ing.add_argument(
+        "--fuse-every",
+        type=int,
+        default=5,
+        help="Automatically trigger chain fusion after every N submissions in --fuse-scope (0 = manual only, 1 = real-time; default: 5).",
+    )
+    p_ing.add_argument(
+        "--fuse-scope",
+        choices=["surface", "repo", "app", "company"],
+        default="repo",
+        help="Hierarchy level for automatic every-N chain fusion (default: repo).",
+    )
+    p_ing.add_argument(
+        "--llm",
+        choices=["none", "auto", "anthropic", "openai", "gemini", "ollama"],
+        default="none",
+        help="Optional BYO-API Pass-2 AI chain verifier (default: none — zero data leaves machine unless opted in).",
+    )
+    p_ing.add_argument("--llm-model", default=None, help="Optional model override for --llm.")
+    p_ing.add_argument("--report-dir", default=None, help="Optional directory to write immutable .v1.json and rewritten .v2.json reports.")
+    p_ing.add_argument("--notify-webhook", default=None, help="Optional webhook URL (Slack/Discord/generic) for v2 escalation alerts.")
+    p_ing.add_argument("--fail-on-escalation", action="store_true", help="Exit with code 3 if auto-fusion rewrites a report to v2+ with worsened risk.")
+    p_ing.add_argument("--color", choices=["auto", "always", "never"], default="always", help="ANSI color control for bold red escalation alerts.")
+    p_ing.add_argument("--format", choices=["text", "json", "markdown"], default="text")
+    p_ing.add_argument("--json", action="store_true", help="Shortcut for --format json.")
+    p_ing.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner.")
+
+    # 5. `fuse` (Δt Fusion Center batch chain synthesis)
+    p_fuse = sub.add_parser(
+        "fuse",
+        help="Run Two-Pass Exploit Chain Fusion across stored submissions, rewrite v2 reports, and fire bold red alerts.",
+    )
+    p_fuse.add_argument("--db", default=None, help="Path to local Fusion Center SQLite DB.")
+    p_fuse.add_argument(
+        "--scope-level",
+        choices=["surface", "repo", "app", "company"],
+        default="repo",
+        help="Target scope hierarchy level (default: repo).",
+    )
+    p_fuse.add_argument(
+        "--scope",
+        dest="scope_value",
+        default=None,
+        help="Target scope value (e.g. 'anthropics/scone-bench' or 'openai'); omit to fuse all repos in DB.",
+    )
+    p_fuse.add_argument(
+        "--llm",
+        choices=["none", "auto", "anthropic", "openai", "gemini", "ollama"],
+        default="none",
+        help="Optional BYO-API Pass-2 AI chain verifier (default: none).",
+    )
+    p_fuse.add_argument("--llm-model", default=None, help="Optional model override for --llm.")
+    p_fuse.add_argument("--report-dir", default=None, help="Optional directory to write rewritten .v2.json reports.")
+    p_fuse.add_argument("--notify-webhook", default=None, help="Optional webhook URL for v2 escalation alerts.")
+    p_fuse.add_argument("--fail-on-escalation", action="store_true", help="Exit with code 3 if any report escalates to v2+.")
+    p_fuse.add_argument("--color", choices=["auto", "always", "never"], default="always")
+    p_fuse.add_argument("--format", choices=["text", "json", "markdown"], default="text")
+    p_fuse.add_argument("--json", action="store_true", help="Shortcut for --format json.")
+    p_fuse.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner.")
+
+    # 6. `ledger` (Δt Fusion Center inspection)
+    p_led = sub.add_parser(
+        "ledger",
+        help="Inspect stored Fusion Center submissions, v1->v2+ revision diffs, and discovered exploit chains.",
+    )
+    p_led.add_argument("--db", default=None, help="Path to local Fusion Center SQLite DB.")
+    p_led.add_argument("--company", default=None, help="Filter by company / org slug.")
+    p_led.add_argument("--app", default=None, help="Filter by app / program slug.")
+    p_led.add_argument("--repo", default=None, help="Filter by repo ('owner/repo' or host).")
+    p_led.add_argument("--id", dest="submission_id", default=None, help="Inspect full revision audit history for one submission ID.")
+    p_led.add_argument("--escalated-only", action="store_true", help="Show only submissions rewritten to v2+ via exploit chaining.")
+    p_led.add_argument("--color", choices=["auto", "always", "never"], default="always")
+    p_led.add_argument("--format", choices=["text", "json", "markdown"], default="text")
+    p_led.add_argument("--json", action="store_true", help="Shortcut for --format json.")
+    p_led.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner.")
 
     return parser
 
@@ -652,6 +933,144 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"Dispatch        : {score.operational_dispatch}")
             print(f"Target SLA      : {score.bod_22_01_sla}")
             print(f"OODA Loop       : {score.ooda_advantage}")
+        return 0
+
+    if args.command == "ingest":
+        repo_target = args.repo
+        cwe_in = args.cwe
+        cvss_in = args.cvss
+        vrt_in = args.vrt
+        title_in = args.title
+        summary_in = args.summary
+        ext_ref = args.external_ref
+        surface_in = args.surface
+        stripped_lines = 0
+
+        if args.from_advisory:
+            try:
+                doc = parse_advisory_markdown(args.from_advisory, strip_chains=args.strip_chains)
+            except OSError as exc:
+                print(f"delta-t error: unable to read advisory {args.from_advisory!r}: {exc}", file=sys.stderr)
+                return 1
+            stripped_lines = doc.stripped_chain_lines
+            repo_target = repo_target or doc.repo_url
+            cwe_in = cwe_in or doc.cwe
+            cvss_in = cvss_in or doc.cvss
+            vrt_in = vrt_in or doc.vrt
+            title_in = title_in or doc.title
+            summary_in = summary_in or doc.summary
+            ext_ref = ext_ref or doc.external_ref
+            surface_in = surface_in or doc.surface
+
+        if not repo_target:
+            print("delta-t error: --repo is required (or pass --from-advisory containing an Affected Repository URL).", file=sys.stderr)
+            return 1
+
+        use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in __import__("os").environ)
+        try:
+            with FusionLedger(args.db) as ledger:
+                ing = ledger.ingest_submission(
+                    repo_target=repo_target,
+                    cwe=cwe_in,
+                    cvss=cvss_in,
+                    cve=args.cve,
+                    ghsa=args.ghsa,
+                    vrt=vrt_in,
+                    title=title_in,
+                    summary=summary_in,
+                    submission_id=args.submission_id,
+                    external_ref=ext_ref,
+                    company=args.company,
+                    app=args.app,
+                    surface=surface_in,
+                    subpath=args.subpath,
+                    asset_type=args.asset_type,
+                    exposure=args.exposure,
+                    mission_tier=args.mission_tier,
+                    data_sensitivity=args.data,
+                    epss=args.epss,
+                    in_kev=True if args.kev else None,
+                    has_poc=True if args.poc else None,
+                    has_waf_or_flag=True if args.waf else None,
+                    offline=args.offline,
+                    fuse_every=max(0, args.fuse_every),
+                    fuse_scope=args.fuse_scope,
+                    llm_provider=args.llm,
+                    llm_model=args.llm_model,
+                    report_dir=args.report_dir,
+                    notify_webhook=args.notify_webhook,
+                )
+        except ValueError as exc:
+            print(f"delta-t error: {exc}", file=sys.stderr)
+            return 1
+
+        fmt = "json" if args.json else args.format
+        if fmt == "json":
+            payload = ing.to_dict()
+            if args.from_advisory:
+                payload["stripped_chain_lines"] = stripped_lines
+            print(json.dumps(payload, indent=2, allow_nan=False))
+        elif fmt == "markdown":
+            print(_render_ingest_markdown(ing, stripped_lines=stripped_lines))
+        else:
+            if not args.no_banner:
+                print(render_startup_banner())
+            print(_render_ingest_text(ing, stripped_lines=stripped_lines, use_color=use_color))
+
+        if args.fail_on_escalation and ing.auto_fusion and ing.auto_fusion.escalations:
+            return 3
+        return 0
+
+    if args.command == "fuse":
+        use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in __import__("os").environ)
+        try:
+            with FusionLedger(args.db) as ledger:
+                f_res = ledger.run_fusion(
+                    scope_level=args.scope_level,
+                    scope_value=args.scope_value,
+                    llm_provider=args.llm,
+                    llm_model=args.llm_model,
+                    report_dir=args.report_dir,
+                    notify_webhook=args.notify_webhook,
+                )
+        except ValueError as exc:
+            print(f"delta-t error: {exc}", file=sys.stderr)
+            return 1
+
+        fmt = "json" if args.json else args.format
+        if fmt == "json":
+            print(json.dumps(f_res.to_dict(), indent=2, allow_nan=False))
+        elif fmt == "markdown":
+            print(_render_fusion_markdown(f_res))
+        else:
+            if not args.no_banner:
+                print(render_startup_banner())
+            print(_render_fusion_text(f_res, use_color=use_color))
+
+        if args.fail_on_escalation and f_res.escalations:
+            return 3
+        return 0
+
+    if args.command == "ledger":
+        use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in __import__("os").environ)
+        with FusionLedger(args.db) as ledger:
+            snap = ledger.query_ledger(
+                company=args.company,
+                app=args.app,
+                repo=args.repo,
+                submission_id=args.submission_id,
+                escalated_only=args.escalated_only,
+            )
+
+        fmt = "json" if args.json else args.format
+        if fmt == "json":
+            print(json.dumps(snap, indent=2, allow_nan=False))
+        elif fmt == "markdown":
+            print(_render_ledger_markdown(snap))
+        else:
+            if not args.no_banner:
+                print(render_startup_banner())
+            print(_render_ledger_text(snap, use_color=use_color))
         return 0
 
     return 1

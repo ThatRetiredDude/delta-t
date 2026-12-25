@@ -164,7 +164,30 @@ delta-t batch \
 delta-t assess --repo . --vrt idor --exposure internet --mission-tier prod
 ```
 
-### 6. Optional Cloudflare Edge Companion (`D1` + Private `R2` Vault + Dynamic Badges)
+### 6. Local-First Δt Fusion Center (Exploit-Chain Discovery, BYO-API Verifier & `v2` Escalation Alerts)
+Store incoming bug-bounty or AppSec submissions locally in SQLite (`~/.local/share/delta-t/fusion.db`, organized by **`company → app → repo → surface`**), automatically cross-check every `N` submissions for multi-finding exploit chains (`ENTRY_PIVOT`, `GUARD_BYPASS`, `CREDENTIAL_LEAK`, `TERMINAL_SINK`), rewrite affected prior reports from `v1 → v2` with full audit-trail diffs, and trigger a **bold red escalation alert** whenever chaining worsens `CVSS`, `CARVER-V`, `CISA SSVC`, or `Δt`:
+
+```bash
+# Ingest individual findings (auto-fuses every N=5 submissions per repo/app/company/surface):
+delta-t ingest \
+  --repo owner/payments-api \
+  --company acme-corp \
+  --app checkout \
+  --surface /v1/webhook/preview \
+  --cwe CWE-918 \
+  --cvss "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:L/SI:N/SA:N" \
+  --fuse-every 5 \
+  --report-dir ./reports
+
+# Run on-demand Two-Pass Chain Fusion (Pass 1: offline CWE catalyst graph;
+# Pass 2: optional BYO-API verifier via ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / OLLAMA_HOST):
+delta-t fuse --scope owner/payments-api --llm auto --fail-on-escalation
+
+# Inspect stored submissions, v1 -> v2 revision history, and active exploit chains:
+delta-t ledger --repo owner/payments-api
+```
+
+### 7. Optional Cloudflare Edge Companion (`D1` + Private `R2` Vault + Dynamic Badges)
 `delta-t` ships as a **100% standalone zero-dependency CLI & GitHub Action** with **zero default phone-home**. For teams wanting sub-10ms edge threat-intel lookups, browser-based OODA triage, dynamic README badges, and encrypted private artifact archiving, see [`cloudflare-companion/`](cloudflare-companion/README.md):
 
 - **Live Observatory & All-Time Historical Ledger (`1999–2026`, `428,094` CVEs & VRTs Scored):** `https://delta-t.phrdgjz6zd.workers.dev` — sub-5ms `FTS5` full-text search comparing Legacy CVSS against `Δt` (`Prod MT:4` vs `Federal HVA / Legacy MT:2`) across 28 years of vulnerability history (**Hall of Infamy**, **`551` Silent Killers** where `CVSS < 7.0` was actively exploited, **`8,146` Paper Tigers** where `CVSS 9.0–10.0` compressed to `TRACK`, and all **`254` Bugcrowd VRT** classes).
