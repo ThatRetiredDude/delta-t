@@ -527,6 +527,33 @@ class TestCycle2SpecAuditRegressions(unittest.TestCase):
             content = (REPO_ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND", content, f"Missing AS-IS boilerplate in {rel}")
 
+    def test_zero_and_low_cia_cvss_calibration_monotonicity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Bugcrowd VRT P5 informational vector (base_score == 0.0) clamps R=1, V=1, E=1
+            p5 = assess_vulnerability(
+                repo_target=tmp,
+                cwe="CWE-287",
+                cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+                exposure="internet",
+                mission_tier="prod",
+                offline=True,
+            )
+            self.assertEqual(p5.cvss.base_score, 0.0)
+            self.assertEqual(p5.carver_v.recuperability, 1)
+            self.assertEqual(p5.carver_v.vulnerability, 1)
+            self.assertEqual(p5.carver_v.effect, 1)
+
+            # Bugcrowd VRT P4 low-CIA vector strictly outranks P5 informational vector on same repo
+            p4 = assess_vulnerability(
+                repo_target=tmp,
+                cwe="CWE-287",
+                cvss="CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:N/A:N",
+                exposure="internet",
+                mission_tier="prod",
+                offline=True,
+            )
+            self.assertGreater(p4.carver_v.raw_total, p5.carver_v.raw_total)
+
 
 if __name__ == "__main__":
     unittest.main()

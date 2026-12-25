@@ -1,0 +1,188 @@
+{
+  "total_cases": 4000,
+  "elapsed_sec": 74.57,
+  "cases_per_sec": 53.6,
+  "kev_evaluation": {
+    "kev_total": 302,
+    "delta_t_act_attend_recall": 98.01,
+    "delta_t_act_only_pct": 65.89,
+    "raw_cvss_ge_9_recall": 37.09,
+    "raw_cvss_ge_7_recall": 92.72
+  },
+  "noise_compression": {
+    "high_cvss_low_epss_total": 786,
+    "downgraded_to_track_pct": 100.0,
+    "still_urgent_pct": 0.0
+  },
+  "medium_cvss_exploited_capture": {
+    "total": 25,
+    "delta_t_urgent_act_attend_pct": 56.0,
+    "delta_t_elevated_ge_track_star_pct": 56.0,
+    "raw_cvss_ge_7_recall": 0.0
+  },
+  "cross_version_v31_v40_parity": {
+    "paired_advisories": 263,
+    "exact_ssvc_match_pct": 100.0,
+    "within_1_tier_pct": 100.0,
+    "mean_abs_carver_diff": 0.186
+  },
+  "bugcrowd_vrt_monotonicity": {
+    "evaluated_n": 100,
+    "spearman_carver_vs_vrt": 0.8519,
+    "spearman_ssvc_vs_vrt": 0.6172,
+    "by_tier": {
+      "P1": {
+        "n": 20,
+        "mean_cvss": 9.12,
+        "mean_carver": 26.15,
+        "median_carver": 25.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": -2.3,
+        "ssvc": {
+          "TRACK*": 16,
+          "TRACK": 4
+        }
+      },
+      "P2": {
+        "n": 20,
+        "mean_cvss": 8.32,
+        "mean_carver": 24.4,
+        "median_carver": 24.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": 22.6,
+        "ssvc": {
+          "TRACK": 20
+        }
+      },
+      "P3": {
+        "n": 20,
+        "mean_cvss": 6.7,
+        "mean_carver": 21,
+        "median_carver": 21.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": 33.1,
+        "ssvc": {
+          "TRACK": 20
+        }
+      },
+      "P4": {
+        "n": 20,
+        "mean_cvss": 5.4,
+        "mean_carver": 19.2,
+        "median_carver": 19.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": 49.4,
+        "ssvc": {
+          "TRACK": 20
+        }
+      },
+      "P5": {
+        "n": 20,
+        "mean_cvss": 0.48,
+        "mean_carver": 15.5,
+        "median_carver": 15.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": 56.0,
+        "ssvc": {
+          "TRACK": 20
+        }
+      }
+    },
+    "context_override_check": {
+      "hva_mt2_p2_idor": {
+        "carver": 29,
+        "ssvc": "ATTEND",
+        "delta_t_min": -14304.8
+      },
+      "sandbox_mt5_p1_sqli": {
+        "carver": 21,
+        "ssvc": "TRACK",
+        "delta_t_min": 136.2
+      },
+      "hva_p2_outranks_sandbox_p1": true
+    }
+  },
+  "per_family": {
+    "cvss_31": {
+      "n": 1000,
+      "mean_cvss": 7.2,
+      "mean_carver": 23.65,
+      "ssvc_counts": {
+        "TRACK": 651,
+        "TRACK*": 67,
+        "ACT": 193,
+        "ATTEND": 89
+      },
+      "ooda_counts": {
+        "INSIDE": 353,
+        "BEHIND": 547,
+        "CONTESTED": 100
+      },
+      "kev_n": 285,
+      "kev_recall_act_attend": 0.9789,
+      "kev_recall_cvss9": 0.3649,
+      "high_cvss_low_epss_n": 142,
+      "noise_compression_pct": 1.0
+    },
+    "cvss_40": {
+      "n": 1000,
+      "mean_cvss": 7.25,
+      "mean_carver": 21.65,
+      "ssvc_counts": {
+        "TRACK": 998,
+        "TRACK*": 2
+      },
+      "ooda_counts": {
+        "INSIDE": 547,
+        "BEHIND": 227,
+        "CONTESTED": 226
+      },
+      "kev_n": 0,
+      "kev_recall_act_attend": null,
+      "kev_recall_cvss9": null,
+      "high_cvss_low_epss_n": 573,
+      "noise_compression_pct": 1.0
+    },
+    "cvss_30": {
+      "n": 1000,
+      "mean_cvss": 7.1,
+      "mean_carver": 22.59,
+      "ssvc_counts": {
+        "TRACK": 836,
+        "TRACK*": 144,
+        "ACT": 11,
+        "ATTEND": 9
+      },
+      "ooda_counts": {
+        "BEHIND": 480,
+        "INSIDE": 410,
+        "CONTESTED": 110
+      },
+      "kev_n": 17,
+      "kev_recall_act_attend": 1.0,
+      "kev_recall_cvss9": 0.4706,
+      "high_cvss_low_epss_n": 71,
+      "noise_compression_pct": 1.0
+    },
+    "bugcrowd_vrt": {
+      "n": 1000,
+      "mean_cvss": 5.81,
+      "mean_carver": 20.43,
+      "ssvc_counts": {
+        "TRACK": 710,
+        "TRACK*": 209,
+        "ATTEND": 81
+      },
+      "ooda_counts": {
+        "INSIDE": 500,
+        "BEHIND": 313,
+        "CONTESTED": 187
+      },
+      "kev_n": 0,
+      "kev_recall_act_attend": null,
+      "kev_recall_cvss9": null,
+      "high_cvss_low_epss_n": 97,
+      "noise_compression_pct": 0.9897
+    }
+  }
+}

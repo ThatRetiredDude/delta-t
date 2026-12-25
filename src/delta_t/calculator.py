@@ -405,6 +405,21 @@ def assess_vulnerability(
     r_score = cwe_prof.recuperability_floor
     _log("R_recuperability", "R-CWE", f"{cwe_prof.cwe_id} ({cwe_prof.name}) irreversibility floor", f"base={r_score}", "cwe")
 
+    zero_impact_cvss = (
+        cvss_parsed.metrics_known
+        and cvss_parsed.base_score == 0.0
+        and not cvss_parsed.safety_impact
+    )
+    low_only_impact_cvss = (
+        cvss_parsed.metrics_known
+        and cvss_parsed.base_score > 0.0
+        and cvss_parsed.conf_impact != "H"
+        and cvss_parsed.integ_impact != "H"
+        and cvss_parsed.avail_impact != "H"
+        and not cvss_parsed.subsequent_high
+        and not cvss_parsed.safety_impact
+        and not (effective_kev or cvss_parsed.exploit_maturity == "A")
+    )
     avail_only_cvss = (
         cvss_parsed.metrics_known
         and cvss_parsed.avail_impact == "H"
@@ -412,7 +427,10 @@ def assess_vulnerability(
         and cvss_parsed.integ_impact == "N"
     )
     if cvss_parsed.metrics_known:
-        if cvss_parsed.conf_impact == "H" and cvss_parsed.integ_impact == "H":
+        if zero_impact_cvss:
+            r_score = 1
+            _log("R_recuperability", "R-CVSS-ZERO", "Zero CVSS CIA / subsequent-system impact (informational / no state loss)", "set=1", "cvss")
+        elif cvss_parsed.conf_impact == "H" and cvss_parsed.integ_impact == "H":
             r_score = max(r_score, 5)
             _log("R_recuperability", "R-CVSS-CIH", "High Confidentiality + High Integrity loss (irreversible state/data burn)", "floor=5", "cvss")
         elif cvss_parsed.conf_impact == "H":
@@ -421,6 +439,12 @@ def assess_vulnerability(
         elif avail_only_cvss:
             r_score = min(r_score, 2)
             _log("R_recuperability", "R-CVSS-AVAIL", "Availability-only impact (stateless restart / rate-limit recovery)", "cap=2", "cvss")
+        elif low_only_impact_cvss and cvss_parsed.conf_impact == "N" and r_score > 2:
+            r_score = 2
+            _log("R_recuperability", "R-CVSS-LOW-NOCONF", "Low non-confidentiality CVSS impact (no data exfiltration)", "cap=2", "cvss")
+        elif low_only_impact_cvss and r_score > 3:
+            r_score = 3
+            _log("R_recuperability", "R-CVSS-LOW-CIA", "Low-only CVSS CIA metrics constrain baseline irreversibility", "cap=3", "cvss")
     else:
         _log("R_recuperability", "R-CBS-PRESERVE", "Numeric-only CBS preserves CWE recuperability without fabricating CIA", "no-change", "invariant")
 
@@ -435,7 +459,13 @@ def assess_vulnerability(
         r_score = min(r_score, 2)
         _log("R_recuperability", "R-CVSS4-RA", "CVSS 4.0 Recovery=Automatic (R:A)", "cap=2", "cvss4")
 
-    if data_sensitivity == "secrets-pii" and not cwe_prof.is_availability_only and not avail_only_cvss:
+    if (
+        data_sensitivity == "secrets-pii"
+        and not cwe_prof.is_availability_only
+        and not avail_only_cvss
+        and not zero_impact_cvss
+        and not (cvss_parsed.metrics_known and cvss_parsed.conf_impact == "N" and cvss_parsed.integ_impact == "N")
+    ):
         r_score = 5
         _log("R_recuperability", "R-DATA-PII", "Secrets/PII compromise requires full credential/identity rotation", "set=5", "context")
 
@@ -474,11 +504,21 @@ def assess_vulnerability(
             v_score -= 1
             _log("V_vulnerability", "V-EPSS-LOW", f"Very low EPSS exploitation probability ({effective_epss:.4f})", "-1", "first-epss")
 
+    if zero_impact_cvss and not (effective_kev or effective_poc or cvss_parsed.exploit_maturity in ("A", "P")):
+        v_score = 1
+        _log("V_vulnerability", "V-CVSS-ZERO", "Zero CVSS exploitable CIA impact (base_score=0.0)", "set=1", "cvss")
+
     v_score = _clamp(v_score)
 
     # --- 5. EFFECT / BLAST RADIUS (E) ---
     e_score = cwe_prof.effect_floor
     _log("E_effect", "E-CWE", f"{cwe_prof.cwe_id} blast-radius floor", f"base={e_score}", "cwe")
+    if zero_impact_cvss:
+        e_score = 1
+        _log("E_effect", "E-CVSS-ZERO", "Zero CVSS CIA / subsequent-system impact (no technical blast radius)", "set=1", "cvss")
+    elif low_only_impact_cvss and e_score > 3:
+        e_score = 3
+        _log("E_effect", "E-CVSS-LOW-CIA", "Low-only CVSS CIA metrics constrain baseline technical blast radius", "cap=3", "cvss")
 
     # Mission & Data blast radius (Anti-gaming invariant: Private Federal HVA >= Meme Repo!)
     if mission_tier == "hvasset":
@@ -523,6 +563,8 @@ def assess_vulnerability(
                 e_score = max(e_score, 3)
                 _log("E_effect", "E-SUPPLY-MED", f"Active downstream clone/fork fan-out (forks={forks}, 14d_clones={clones})", "floor=3", tel.traffic_source)
 
+    if zero_impact_cvss:
+        e_score = 1
     e_score = _clamp(e_score)
 
     # --- 6. RECOGNIZABILITY / MACHINE DISCOVERABILITY (Rz) ---

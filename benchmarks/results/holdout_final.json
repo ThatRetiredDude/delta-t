@@ -1,0 +1,185 @@
+{
+  "total_cases": 120,
+  "elapsed_sec": 2.076,
+  "cases_per_sec": 57.8,
+  "kev_evaluation": {
+    "kev_total": 15,
+    "delta_t_act_attend_recall": 100.0,
+    "delta_t_act_only_pct": 66.67,
+    "raw_cvss_ge_9_recall": 33.33,
+    "raw_cvss_ge_7_recall": 66.67
+  },
+  "noise_compression": {
+    "high_cvss_low_epss_total": 26,
+    "downgraded_to_track_pct": 100.0,
+    "still_urgent_pct": 0.0
+  },
+  "medium_cvss_exploited_capture": {
+    "total": 6,
+    "delta_t_urgent_act_attend_pct": 83.33,
+    "delta_t_elevated_ge_track_star_pct": 83.33,
+    "raw_cvss_ge_7_recall": 0.0
+  },
+  "cross_version_v31_v40_parity": {
+    "paired_advisories": 5,
+    "exact_ssvc_match_pct": 100.0,
+    "within_1_tier_pct": 100.0,
+    "mean_abs_carver_diff": 0
+  },
+  "bugcrowd_vrt_monotonicity": {
+    "evaluated_n": 30,
+    "spearman_carver_vs_vrt": 0.8601,
+    "spearman_ssvc_vs_vrt": 0.6325,
+    "by_tier": {
+      "P1": {
+        "n": 6,
+        "mean_cvss": 8.75,
+        "mean_carver": 26.5,
+        "median_carver": 26.5,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": -2.5,
+        "ssvc": {
+          "TRACK*": 5,
+          "TRACK": 1
+        }
+      },
+      "P2": {
+        "n": 6,
+        "mean_cvss": 7.95,
+        "mean_carver": 21.5,
+        "median_carver": 22.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": 52.6,
+        "ssvc": {
+          "TRACK": 6
+        }
+      },
+      "P3": {
+        "n": 6,
+        "mean_cvss": 5.83,
+        "mean_carver": 20.17,
+        "median_carver": 20.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": 76.5,
+        "ssvc": {
+          "TRACK": 6
+        }
+      },
+      "P4": {
+        "n": 6,
+        "mean_cvss": 4.13,
+        "mean_carver": 18,
+        "median_carver": 19.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": 116.7,
+        "ssvc": {
+          "TRACK": 6
+        }
+      },
+      "P5": {
+        "n": 6,
+        "mean_cvss": 1.33,
+        "mean_carver": 15.83,
+        "median_carver": 15.0,
+        "urgent_pct": 0.0,
+        "mean_delta_t_h": 113.7,
+        "ssvc": {
+          "TRACK": 6
+        }
+      }
+    },
+    "context_override_check": {
+      "hva_mt2_p2_idor": {
+        "carver": 29,
+        "ssvc": "ATTEND",
+        "delta_t_min": -14304.8
+      },
+      "sandbox_mt5_p1_sqli": {
+        "carver": 21,
+        "ssvc": "TRACK",
+        "delta_t_min": 136.2
+      },
+      "hva_p2_outranks_sandbox_p1": true
+    }
+  },
+  "per_family": {
+    "cvss_31": {
+      "n": 30,
+      "mean_cvss": 7.14,
+      "mean_carver": 23.97,
+      "ssvc_counts": {
+        "ACT": 7,
+        "ATTEND": 5,
+        "TRACK": 18
+      },
+      "ooda_counts": {
+        "BEHIND": 15,
+        "CONTESTED": 7,
+        "INSIDE": 8
+      },
+      "kev_n": 12,
+      "kev_recall_act_attend": 1.0,
+      "kev_recall_cvss9": 0.25,
+      "high_cvss_low_epss_n": 8,
+      "noise_compression_pct": 1.0
+    },
+    "cvss_40": {
+      "n": 30,
+      "mean_cvss": 6.97,
+      "mean_carver": 21.2,
+      "ssvc_counts": {
+        "ACT": 1,
+        "TRACK": 29
+      },
+      "ooda_counts": {
+        "BEHIND": 9,
+        "INSIDE": 18,
+        "CONTESTED": 3
+      },
+      "kev_n": 1,
+      "kev_recall_act_attend": 1.0,
+      "kev_recall_cvss9": 1.0,
+      "high_cvss_low_epss_n": 11,
+      "noise_compression_pct": 1.0
+    },
+    "cvss_30": {
+      "n": 30,
+      "mean_cvss": 7.28,
+      "mean_carver": 22.83,
+      "ssvc_counts": {
+        "ACT": 5,
+        "TRACK": 23,
+        "TRACK*": 2
+      },
+      "ooda_counts": {
+        "BEHIND": 14,
+        "INSIDE": 13,
+        "CONTESTED": 3
+      },
+      "kev_n": 2,
+      "kev_recall_act_attend": 1.0,
+      "kev_recall_cvss9": 0.5,
+      "high_cvss_low_epss_n": 7,
+      "noise_compression_pct": 1.0
+    },
+    "bugcrowd_vrt": {
+      "n": 30,
+      "mean_cvss": 5.6,
+      "mean_carver": 20.4,
+      "ssvc_counts": {
+        "TRACK*": 5,
+        "TRACK": 25
+      },
+      "ooda_counts": {
+        "BEHIND": 7,
+        "INSIDE": 22,
+        "CONTESTED": 1
+      },
+      "kev_n": 0,
+      "kev_recall_act_attend": null,
+      "kev_recall_cvss9": null,
+      "high_cvss_low_epss_n": 3,
+      "noise_compression_pct": 1.0
+    }
+  }
+}
