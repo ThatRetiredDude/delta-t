@@ -167,7 +167,7 @@ delta-t assess --repo . --vrt idor --exposure internet --mission-tier prod
 ### 6. Optional Cloudflare Edge Companion (`D1` + Private `R2` Vault + Dynamic Badges)
 `delta-t` ships as a **100% standalone zero-dependency CLI & GitHub Action** with **zero default phone-home**. For teams wanting sub-10ms edge threat-intel lookups, browser-based OODA triage, dynamic README badges, and encrypted private artifact archiving, see [`cloudflare-companion/`](cloudflare-companion/README.md):
 
-- **Live Observatory & Edge API:** `https://delta-t.phrdgjz6zd.workers.dev`
+- **Live Observatory & All-Time Historical Ledger (`1999–2026`, `428,094` CVEs & VRTs Scored):** `https://delta-t.phrdgjz6zd.workers.dev` — sub-5ms `FTS5` full-text search comparing Legacy CVSS against `Δt` (`Prod MT:4` vs `Federal HVA / Legacy MT:2`) across 28 years of vulnerability history (**Hall of Infamy**, **`551` Silent Killers** where `CVSS < 7.0` was actively exploited, **`8,146` Paper Tigers** where `CVSS 9.0–10.0` compressed to `TRACK`, and all **`254` Bugcrowd VRT** classes).
 - **Dynamic SVG Tempo Badges:** `https://delta-t.phrdgjz6zd.workers.dev/badge/<owner>/<repo>/<CVE>.svg`
 - **Opt-In Edge D1 Mirror (KEV + EPSS + Advisories in 1 Round-Trip):**
   ```bash

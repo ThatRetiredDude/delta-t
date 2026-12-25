@@ -58,3 +58,49 @@ CREATE TABLE IF NOT EXISTS telemetry_events (
   ssvc_decision TEXT,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS historical_ledger (
+  rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+  entry_id TEXT NOT NULL UNIQUE,
+  year INTEGER NOT NULL,
+  family TEXT NOT NULL,
+  cwe TEXT NOT NULL,
+  cvss_version TEXT NOT NULL,
+  cvss_base REAL NOT NULL,
+  cvss_vector TEXT NOT NULL,
+  epss REAL NOT NULL,
+  in_kev INTEGER NOT NULL,
+  ransomware INTEGER NOT NULL,
+  has_poc INTEGER NOT NULL,
+  carver_prod INTEGER NOT NULL,
+  vector_prod TEXT NOT NULL,
+  ssvc_prod TEXT NOT NULL,
+  ooda_prod TEXT NOT NULL,
+  dt_prod_min REAL NOT NULL,
+  dt_prod_human TEXT NOT NULL,
+  rho_prod REAL NOT NULL,
+  carver_hva INTEGER NOT NULL,
+  ssvc_hva TEXT NOT NULL,
+  ooda_hva TEXT NOT NULL,
+  dt_hva_human TEXT NOT NULL,
+  ledger_tag TEXT NOT NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_tag_score ON historical_ledger(ledger_tag, carver_prod DESC, epss DESC);
+CREATE INDEX IF NOT EXISTS idx_ledger_paper ON historical_ledger(ledger_tag, cvss_base DESC, epss ASC, year DESC);
+CREATE INDEX IF NOT EXISTS idx_ledger_year ON historical_ledger(year DESC, carver_prod DESC);
+CREATE INDEX IF NOT EXISTS idx_ledger_family ON historical_ledger(family, carver_prod DESC);
+CREATE INDEX IF NOT EXISTS idx_ledger_ssvc ON historical_ledger(ssvc_prod, carver_prod DESC);
+CREATE INDEX IF NOT EXISTS idx_ledger_cwe ON historical_ledger(cwe, carver_prod DESC);
+CREATE INDEX IF NOT EXISTS idx_ledger_cvss ON historical_ledger(cvss_base DESC);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS historical_fts USING fts5(
+  entry_id,
+  title,
+  summary,
+  cwe,
+  ledger_tag,
+  content='historical_ledger',
+  content_rowid='rowid'
+);

@@ -1,0 +1,30 @@
+{
+  "ledger_name": "delta_t_all_time_1999_2026_historical_ledger",
+  "generated_at_utc": "2026-12-25T20:04:03Z",
+  "total_ledger_entries": 428094,
+  "total_dual_posture_assessments": 856188,
+  "eval_seconds": 18.73,
+  "throughput_assessments_per_sec": 45717.7,
+  "counts_by_family": {
+    "cvss_40": 61228,
+    "cvss_31": 251550,
+    "cvss_30": 43084,
+    "cbs_v2_historical": 71978,
+    "bugcrowd_vrt": 254
+  },
+  "counts_by_proof_tag": {
+    "hall_of_infamy": 43,
+    "silent_killers_cvss_lt_7_exploited": 551,
+    "paper_tigers_cvss_ge_9_low_epss_track": 8146,
+    "kev_ransomware": 310,
+    "kev_other": 1301,
+    "bugcrowd_vrt": 254,
+    "standard": 417489
+  },
+  "ssvc_prod_distribution": {
+    "ACT": 2134,
+    "ATTEND": 1553,
+    "TRACK*": 41432,
+    "TRACK": 382975
+  }
+}

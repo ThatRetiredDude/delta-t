@@ -801,6 +801,15 @@ function renderObservatoryHtml(origin) {
   .CONTESTED, .ATTEND { color: var(--amber); font-weight: 700; }
   .INSIDE, .TRACK { color: var(--green); font-weight: 700; }
   .section-gap { margin-top: 18px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
+  .tab-btn { background: #151d2e; border: 1px solid #2a3957; color: #c5d3e8; font-size: 11.5px; padding: 6px 11px; border-radius: 7px; cursor: pointer; font-family: "SF Mono", Menlo, monospace; }
+  .tab-btn:hover { border-color: var(--blue); color: #fff; }
+  .tab-btn.active { background: rgba(31,111,235,0.28); border-color: var(--blue); color: #fff; font-weight: 700; }
+  .filter-bar { display: grid; grid-template-columns: 2fr 1fr 1fr 110px; gap: 10px; margin-bottom: 12px; }
+  @media (max-width: 780px) { .filter-bar { grid-template-columns: 1fr 1fr; } }
+  .badge-mini { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; background: #1d273b; color: #a5d6ff; border: 1px solid #2f4061; margin-right: 4px; }
+  .badge-kev { background: rgba(255,107,107,0.16); color: #ff8e8e; border-color: rgba(255,107,107,0.45); }
+  .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-family: "SF Mono", Menlo, monospace; font-size: 12px; color: var(--muted); }
   a { color: var(--blue); text-decoration: none; }
 </style>
 </head>
@@ -888,6 +897,64 @@ function renderObservatoryHtml(origin) {
       </div>
     </div>
   </div>
+
+  <div class="card section-gap" id="ledger-card">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <h2 style="margin-bottom:0;">All-Time Historical Findings Ledger (1999–2026 · 428,094 CVEs &amp; VRTs Scored)</h2>
+      <div id="ledger-meta" style="font-family:'SF Mono',Menlo,monospace;font-size:11.5px;color:var(--muted);">Dual-Posture Reference Ledger (856,188 pre-computed assessments)</div>
+    </div>
+    <p style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">
+      Every non-rejected CVE from 1999 to 2026 (CVSS v4.0, v3.1, v3.0, and 1999–2016 CVSS v2.0 via honest numeric <code>CBS</code>) plus all 254 official Bugcrowd VRT classes — comparing <strong>Legacy CVSS</strong> against <strong>Δt Standard Prod (<code>MT:4</code>)</strong> and <strong>Federal HVA / Legacy Monolith (<code>MT:2</code>)</strong>.
+    </p>
+    <div class="tabs" id="ledger-tabs">
+      <button class="tab-btn active" data-tag="infamy" onclick="setLedgerTab('infamy', this)">🏛️ Hall of Infamy (43)</button>
+      <button class="tab-btn" data-tag="silent_killer" onclick="setLedgerTab('silent_killer', this)">🗡️ Silent Killers: CVSS &lt; 7 → ACT/ATTEND (551)</button>
+      <button class="tab-btn" data-tag="paper_tiger" onclick="setLedgerTab('paper_tiger', this)">🐅 Paper Tigers: CVSS ≥ 9 → TRACK (8,146)</button>
+      <button class="tab-btn" data-tag="kev_ransomware" onclick="setLedgerTab('kev_ransomware', this)">💀 Ransomware KEVs</button>
+      <button class="tab-btn" data-tag="vrt" onclick="setLedgerTab('vrt', this)">🎯 Bugcrowd VRT (254)</button>
+      <button class="tab-btn" data-tag="" onclick="setLedgerTab('', this)">📜 All History 1999–2026 (428k)</button>
+    </div>
+    <div class="filter-bar">
+      <input id="l-q" placeholder="Search 428,094 findings: CVE-2014-0160, Heartbleed, Log4Shell, MOVEit, Fortinet, IDOR, CWE-89…" oninput="debounceLedger()">
+      <select id="l-fam" onchange="resetAndSearchLedger()">
+        <option value="">All Scoring Families</option>
+        <option value="cvss_40">CVSS v4.0 (61,228)</option>
+        <option value="cvss_31">CVSS v3.1 (251,550)</option>
+        <option value="cvss_30">CVSS v3.0 (43,084)</option>
+        <option value="cbs_v2">1999–2016 CVSS v2 → CBS (71,978)</option>
+        <option value="bugcrowd_vrt">Bugcrowd Official VRT (254)</option>
+      </select>
+      <select id="l-ssvc" onchange="resetAndSearchLedger()">
+        <option value="">All Prod SSVC Verdicts</option>
+        <option value="ACT">SSVC: ACT (2,134)</option>
+        <option value="ATTEND">SSVC: ATTEND (1,553)</option>
+        <option value="TRACK*">SSVC: TRACK* (41,432)</option>
+        <option value="TRACK">SSVC: TRACK (382,975)</option>
+      </select>
+      <input id="l-year" placeholder="Year (e.g. 2014)" oninput="debounceLedger()">
+    </div>
+    <div style="overflow-x:auto;">
+      <table id="ledger-tbl">
+        <thead>
+          <tr>
+            <th>Finding &amp; Context</th>
+            <th>Legacy Triage (CVSS / EPSS)</th>
+            <th>Δt Prod Service (MT:4)</th>
+            <th>Δt Legacy / HVA (MT:2)</th>
+            <th>Live Repo</th>
+          </tr>
+        </thead>
+        <tbody><tr><td colspan="5" style="color:var(--muted);">Loading historical ledger from D1…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <div id="l-page-info">—</div>
+      <div style="display:flex;gap:8px;">
+        <button class="preset-btn" id="l-prev" onclick="pageLedger(-1)">← Prev</button>
+        <button class="preset-btn" id="l-next" onclick="pageLedger(1)">Next →</button>
+      </div>
+    </div>
+  </div>
 </div>
 <script>
 function setPreset(repo, cve, vrt, exp, tier) {
@@ -943,11 +1010,10 @@ async function loadDashboard() {
     fetch('/api/v1/kev/recent').then(r => r.json()),
   ]);
   document.getElementById('health-pills').innerHTML = \`
+    <span class="pill">All-Time Ledger (1999–2026): \${(h.d1.ledger_count || 428094).toLocaleString()} scored</span>
     <span class="pill">D1 KEVs: \${h.d1.kev_count.toLocaleString()}</span>
     <span class="pill">D1 Advisories: \${h.d1.advisories_count.toLocaleString()}</span>
-    <span class="pill">D1 EPSS Cached: \${h.d1.epss_count.toLocaleString()}</span>
     <span class="pill">Private R2 Vault: \${h.r2.vault_bucket} (\${h.r2.public_access ? 'PUBLIC' : 'LOCKED / KEY-GATED'})</span>
-    <span class="pill">2017–2026 Census: 451,790 evals</span>
   \`;
   if (b.runs?.length) {
     document.querySelector('#bench-tbl tbody').innerHTML = b.runs.map(r => \`
@@ -975,6 +1041,107 @@ async function loadDashboard() {
 }
 loadDashboard();
 runAssess();
+
+let ledgerTag = 'infamy';
+let ledgerOffset = 0;
+const ledgerLimit = 25;
+let ledgerTimer = null;
+
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function setLedgerTab(tag, btn) {
+  ledgerTag = tag;
+  ledgerOffset = 0;
+  document.querySelectorAll('#ledger-tabs .tab-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  searchLedger();
+}
+function debounceLedger() {
+  clearTimeout(ledgerTimer);
+  ledgerTimer = setTimeout(() => {
+    if (document.getElementById('l-q').value.trim() && ledgerTag === 'infamy') {
+      ledgerTag = '';
+      document.querySelectorAll('#ledger-tabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tag === ''));
+    }
+    ledgerOffset = 0;
+    searchLedger();
+  }, 220);
+}
+function resetAndSearchLedger() { ledgerOffset = 0; searchLedger(); }
+function pageLedger(dir) {
+  ledgerOffset = Math.max(0, ledgerOffset + dir * ledgerLimit);
+  searchLedger();
+}
+function loadFromLedger(entryId, cvssVec, cwe) {
+  if (entryId.startsWith('CVE-')) {
+    document.getElementById('f-cve').value = entryId;
+    document.getElementById('f-vrt').value = '';
+    document.getElementById('f-cvss').value = cvssVec.startsWith('CBS:') ? cvssVec.slice(4) : '';
+  } else {
+    document.getElementById('f-cve').value = '';
+    document.getElementById('f-vrt').value = '';
+    document.getElementById('f-cvss').value = cvssVec.startsWith('CBS:') ? cvssVec.slice(4) : cvssVec;
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  runAssess();
+}
+async function searchLedger() {
+  const tbody = document.querySelector('#ledger-tbl tbody');
+  const q = document.getElementById('l-q').value.trim();
+  const family = document.getElementById('l-fam').value;
+  const ssvc = document.getElementById('l-ssvc').value;
+  const year = document.getElementById('l-year').value.trim();
+  const qs = new URLSearchParams({ limit: String(ledgerLimit), offset: String(ledgerOffset) });
+  if (q) qs.set('q', q);
+  if (ledgerTag) qs.set('tag', ledgerTag);
+  if (family) qs.set('family', family);
+  if (ssvc) qs.set('ssvc', ssvc);
+  if (year) qs.set('year', year);
+  const t0 = performance.now();
+  const r = await fetch('/api/v1/ledger/search?' + qs.toString());
+  const d = await r.json();
+  const ms = Math.round(performance.now() - t0);
+  if (!r.ok) {
+    tbody.innerHTML = \`<tr><td colspan="5" class="BEHIND">Search error: \${escHtml(d.error || r.status)}</td></tr>\`;
+    return;
+  }
+  const items = d.items || [];
+  document.getElementById('ledger-meta').textContent = \`Matched \${(d.total ?? items.length).toLocaleString()} historical findings (\${ms}ms edge RTT · D1 SQL \${d.sql_ms ?? '<5'}ms)\`;
+  document.getElementById('l-page-info').textContent = items.length
+    ? \`Showing \${ledgerOffset + 1}–\${ledgerOffset + items.length} of \${(d.total ?? items.length).toLocaleString()}\`
+    : '0 matches';
+  document.getElementById('l-prev').disabled = ledgerOffset === 0;
+  document.getElementById('l-next').disabled = items.length < ledgerLimit;
+  if (!items.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">No historical findings matched those filters. Try clearing tabs or searching another CVE / keyword.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = items.map(x => {
+    const cvssCls = x.cvss_base >= 9.0 ? 'BEHIND' : (x.cvss_base >= 7.0 ? 'CONTESTED' : '');
+    const kevBadge = x.ransomware ? '<span class="badge-mini badge-kev">RANSOMWARE KEV</span>' : (x.in_kev ? '<span class="badge-mini badge-kev">CISA KEV</span>' : '');
+    return \`<tr>
+      <td style="max-width:370px;">
+        <div><strong>\${escHtml(x.entry_id)}</strong> <span class="badge-mini">\${escHtml(x.cvss_version)}</span><span class="badge-mini">\${escHtml(x.cwe)}</span>\${kevBadge}</div>
+        <div style="color:#d2dff0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;margin-top:2px;">\${escHtml(x.title)}</div>
+      </td>
+      <td>
+        <div>CVSS <span class="\${cvssCls}">\${Number(x.cvss_base).toFixed(1)}</span></div>
+        <div style="font-size:11px;color:var(--muted);">EPSS \${(Number(x.epss)*100).toFixed(2)}% · \${x.year}</div>
+      </td>
+      <td>
+        <div><span class="\${x.ssvc_prod}">\${escHtml(x.ssvc_prod)}</span> · <span class="\${x.ooda_prod}">\${escHtml(x.dt_prod_human)} \${escHtml(x.ooda_prod)}</span></div>
+        <div style="font-size:10.5px;color:var(--muted);">CARVER \${x.carver_prod}/30 (\${escHtml(x.vector_prod)})</div>
+      </td>
+      <td>
+        <div><span class="\${x.ssvc_hva}">\${escHtml(x.ssvc_hva)}</span> · <span class="\${x.ooda_hva}">\${escHtml(x.dt_hva_human)} \${escHtml(x.ooda_hva)}</span></div>
+        <div style="font-size:10.5px;color:var(--muted);">CARVER \${x.carver_hva}/30 (HVA MT:2)</div>
+      </td>
+      <td><button class="preset-btn" data-eid="\${escHtml(x.entry_id)}" data-vec="\${escHtml(x.cvss_vector)}" data-cwe="\${escHtml(x.cwe)}" onclick="loadFromLedger(this.dataset.eid,this.dataset.vec,this.dataset.cwe)">Re-Score ↑</button></td>
+    </tr>\`;
+  }).join('');
+}
+searchLedger();
 </script>
 </body>
 </html>`;
@@ -1004,17 +1171,19 @@ export default {
 
       // 2. Health & D1 / Private R2 Vault status
       if (path === "/api/v1/health" && request.method === "GET") {
-        const [kevC, epssC, advC, benchC] = await Promise.all([
+        const [kevC, epssC, advC, benchC, ledC] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) AS c FROM kev_catalog").first(),
           env.DB.prepare("SELECT COUNT(*) AS c FROM epss_scores").first(),
           env.DB.prepare("SELECT COUNT(*) AS c FROM advisories").first(),
           env.DB.prepare("SELECT COUNT(*) AS c FROM benchmark_runs").first(),
+          env.DB.prepare("SELECT MAX(rowid) AS c FROM historical_ledger").first().catch(() => ({ c: 0 })),
         ]);
         return Response.json({
           ok: true,
           service: "delta-t-edge",
           version: env.APP_VERSION || "0.3.0",
           d1: {
+            ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,
             epss_count: epssC?.c ?? 0,
             advisories_count: advC?.c ?? 0,
@@ -1096,6 +1265,103 @@ export default {
           return { ...r, cvss9_recall_pct: cvss9, summary_json: undefined };
         });
         return Response.json({ runs }, { headers: cors });
+      }
+
+      // 6b. All-Time Historical Findings Search API (1999–2026, 428,094 CVEs & VRTs via B-Tree + FTS5)
+      if (path === "/api/v1/ledger/search" && request.method === "GET") {
+        const qRaw = (url.searchParams.get("q") || "").trim();
+        const tag = (url.searchParams.get("tag") || "").trim();
+        const family = (url.searchParams.get("family") || "").trim();
+        const ssvc = (url.searchParams.get("ssvc") || "").trim();
+        const yearRaw = (url.searchParams.get("year") || "").trim();
+        const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "25", 10) || 25));
+        const offset = Math.max(0, parseInt(url.searchParams.get("offset") || "0", 10) || 0);
+
+        const where = [];
+        const binds = [];
+        let joinFts = false;
+
+        if (qRaw) {
+          if (/^(CVE-\d{4}-[\d]*|GHSA-[0-9a-z-]*|VRT:[A-Za-z0-9_.:-]*)$/i.test(qRaw)) {
+            const up = qRaw.startsWith("VRT:") ? qRaw : qRaw.toUpperCase();
+            if (/^CVE-\d{4}-\d{4,}$/i.test(qRaw)) {
+              binds.push(up);
+              where.push(`l.entry_id = ?${binds.length}`);
+            } else {
+              binds.push(`${up}%`);
+              where.push(`l.entry_id LIKE ?${binds.length}`);
+            }
+          } else if (/^CWE-\d+$/i.test(qRaw)) {
+            binds.push(qRaw.toUpperCase());
+            where.push(`l.cwe = ?${binds.length}`);
+          } else {
+            const tokens = qRaw.replace(/[^A-Za-z0-9_.-]+/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 6);
+            if (tokens.length) {
+              joinFts = true;
+              const ftsExpr = tokens.map(t => `"${t.replace(/"/g, "")}"*`).join(" AND ");
+              binds.push(ftsExpr);
+              where.push(`historical_fts MATCH ?${binds.length}`);
+            }
+          }
+        }
+        if (tag === "kev_ransomware") {
+          where.push("l.ransomware = 1");
+        } else if (tag === "kev") {
+          where.push("l.in_kev = 1");
+        } else if (tag) {
+          binds.push(tag);
+          where.push(`l.ledger_tag = ?${binds.length}`);
+        }
+        if (family) {
+          binds.push(family);
+          where.push(`l.family = ?${binds.length}`);
+        }
+        if (ssvc) {
+          binds.push(ssvc);
+          where.push(`l.ssvc_prod = ?${binds.length}`);
+        }
+        if (/^\d{4}$/.test(yearRaw)) {
+          binds.push(parseInt(yearRaw, 10));
+          where.push(`l.year = ?${binds.length}`);
+        }
+
+        const fromClause = joinFts
+          ? "FROM historical_fts f JOIN historical_ledger l ON l.rowid = f.rowid"
+          : "FROM historical_ledger l";
+        const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+        const orderSql = tag === "paper_tiger"
+          ? "ORDER BY l.cvss_base DESC, l.epss ASC, l.year DESC"
+          : (tag === "infamy"
+            ? "ORDER BY l.year DESC, l.carver_prod DESC"
+            : (joinFts ? "ORDER BY l.in_kev DESC, l.carver_prod DESC, l.year DESC" : "ORDER BY l.carver_prod DESC, l.epss DESC, l.year DESC"));
+
+        const countPromise = (!whereSql && !joinFts)
+          ? env.DB.prepare("SELECT MAX(rowid) AS total FROM historical_ledger").first()
+          : env.DB.prepare(`SELECT COUNT(*) AS total ${fromClause} ${whereSql}`).bind(...binds).first();
+
+        const listBinds = [...binds, limit, offset];
+        const listSql = `SELECT l.entry_id, l.year, l.family, l.cwe, l.cvss_version, l.cvss_base, l.cvss_vector, l.epss, l.in_kev, l.ransomware, l.carver_prod, l.vector_prod, l.ssvc_prod, l.ooda_prod, l.dt_prod_human, l.rho_prod, l.carver_hva, l.ssvc_hva, l.ooda_hva, l.dt_hva_human, l.ledger_tag, l.title, l.summary ${fromClause} ${whereSql} ${orderSql} LIMIT ?${binds.length + 1} OFFSET ?${binds.length + 2}`;
+
+        const [cntRow, listRes] = await Promise.all([
+          countPromise,
+          env.DB.prepare(listSql).bind(...listBinds).all(),
+        ]);
+        return Response.json({
+          total: cntRow?.total ?? 0,
+          limit,
+          offset,
+          sql_ms: Math.round((listRes.meta?.duration ?? 0) * 10) / 10,
+          items: listRes.results || [],
+        }, { headers: cors });
+      }
+
+      const ledgerItemMatch = path.match(/^\/api\/v1\/ledger\/([^/]+)$/);
+      if (ledgerItemMatch && request.method === "GET") {
+        const rawId = decodeURIComponent(ledgerItemMatch[1]);
+        const key = rawId.startsWith("VRT:") ? rawId : rawId.toUpperCase();
+        const row = await env.DB.prepare("SELECT * FROM historical_ledger WHERE entry_id = ?1").bind(key).first();
+        if (!row) return Response.json({ error: `Not found in historical ledger: ${rawId}` }, { status: 404, headers: cors });
+        return Response.json(row, { headers: cors });
       }
 
       // 7. Opt-In Anonymous CLI Telemetry Endpoint

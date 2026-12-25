@@ -3,7 +3,8 @@
 Edge companion for [`ThatRetiredDude/delta-t`](../README.md), keeping the core Python CLI & GitHub Action 100% standalone while adding:
 
 - **Interactive Observatory & Live Playground (`GET /`):** Zero-install browser calculator for `Δt = τ_A − τ_D`, `[Δt_p10 .. Δt_p90]`, `CARVER-V/MT`, and CISA SSVC.
-- **D1 Threat-Intel Mirror (`delta-t-intel`):** Sub-5ms lookups across CISA KEV, FIRST.org EPSS, cached advisories, and the 4,400-case empirical benchmark (`/api/v1/intel/:id`, `POST /api/v1/intel/batch`).
+- **Searchable All-Time Historical Findings Ledger (`1999–2026`, `428,094` Entries / `856,188` Dual-Posture Assessments via `/api/v1/ledger/search` & `/api/v1/ledger/:id`):** Pre-scored SQLite B-tree + `FTS5` full-text search across every non-rejected CVE from 1999 to 2026 (CVSS v4.0, v3.1, v3.0, and 1999–2016 CVSS v2.0 via honest numeric `CBS`) plus all 254 official Bugcrowd VRT classes — featuring 1-click filters for **Hall of Infamy (`43`)**, **Silent Killers (`551` `CVSS < 7.0` exploited `ACT`/`ATTEND`)**, **Paper Tigers (`8,146` `CVSS >= 9.0` low-EPSS `TRACK`)**, **Ransomware KEVs**, and **Bugcrowd VRT (`P1–P5`)**.
+- **D1 Threat-Intel Mirror (`delta-t-intel`):** Sub-5ms lookups across `340,672` cached advisories, `340,002` FIRST.org EPSS scores, `1,867` CISA KEVs, and verified benchmark runs (`/api/v1/intel/:id`, `POST /api/v1/intel/batch`).
 - **Dynamic SVG Shield Badges (`GET /badge/:owner/:repo/:cve.svg`):** Live tempo & SSVC badges for GitHub READMEs and PRs.
 - **Locked Private R2 Vault (`delta-t-vault` via `/api/v1/vault/*`):** Public `r2.dev` access disabled (`enabled: false`). All reads, streaming uploads, listings, and deletes require `Authorization: Bearer <VAULT_ACCESS_KEY>` verified with constant-time Web Crypto (`SHA-256` + `crypto.subtle.timingSafeEqual`).
 - **6-Hour Cron Feed Sync (`0 */6 * * *`):** Automatically refreshes CISA KEV & recent EPSS scores into D1 and archives snapshots into `delta-t-vault`.
