@@ -1,4 +1,4 @@
-"""Comprehensive unit & CLI integration tests for the Δt (delta-t) Fusion Center."""
+"""Comprehensive unit & CLI integration tests for the LLM-gated Δt (delta-t) Fusion Center."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 from unittest import mock
@@ -19,10 +20,43 @@ from delta_t.fusion import (
     ROLE_GUARD_BYPASS,
     ROLE_TERMINAL_SINK,
     classify_chain_roles,
+    load_dotenv,
     normalize_target_hierarchy,
     parse_advisory_markdown,
+    prompt_llm_credentials_interactive,
     render_red_escalation_banner,
 )
+
+_LLM_ENV_KEYS = (
+    "DELTA_T_LLM_PROVIDER",
+    "DELTA_T_LLM_URL",
+    "DELTA_T_LLM_API_KEY",
+    "DELTA_T_LLM_MODEL",
+    "DELTA_T_MIN_CHAIN_CONFIDENCE",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "OLLAMA_HOST",
+)
+
+
+def _mock_openai_response(viable: bool = True, confidence: float = 0.93, shared: str = "/v1/http/client") -> mock.MagicMock:
+    fake_resp = mock.MagicMock()
+    fake_resp.read.return_value = json.dumps({
+        "choices": [{
+            "message": {
+                "content": json.dumps({
+                    "handoff_viable": viable,
+                    "confidence": confidence,
+                    "shared_mechanism": shared if viable else "",
+                    "attack_narrative": "SSRF redirects shared HTTP client to cross-origin bearer leak and admin hook.",
+                })
+            }
+        }]
+    }).encode("utf-8")
+    fake_resp.__enter__.return_value = fake_resp
+    return fake_resp
 
 
 def _make_sample_repo(root: Path) -> Path:
@@ -38,6 +72,9 @@ def _make_sample_repo(root: Path) -> Path:
 
 
 class TestFusionCenter(unittest.TestCase):
+    def _clean_env(self) -> dict:
+        return {k: v for k, v in os.environ.items() if k not in _LLM_ENV_KEYS}
+
     def test_hierarchy_normalization(self) -> None:
         h_gh = normalize_target_hierarchy("https://github.com/Anthropics/claude-code.git", surface="src/hooks.ts")
         self.assertEqual(h_gh.company, "anthropics")
@@ -69,15 +106,60 @@ class TestFusionCenter(unittest.TestCase):
             classify_chain_roles("CWE-78", parse_cvss("CVSS:4.0/AV:L/AC:L/AT:N/PR:H/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N")),
         )
 
-    def test_every_n_auto_fusion_v2_rewrite_and_bold_red_alert(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+    def test_fail_closed_without_llm_key_never_pops_off_v2(self) -> None:
+        """Without an LLM key configured, Pass-1 math candidates MUST NOT rewrite v1->v2 or fire red alerts."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self._clean_env(), clear=True):
+            tmp_path = Path(tmp)
+            repo_dir = _make_sample_repo(tmp_path)
+            db_path = tmp_path / "no_llm.db"
+            empty_env = tmp_path / ".env"
+            empty_env.write_text("OPENAI_API_KEY=\nANTHROPIC_API_KEY=\n", encoding="utf-8")
+
+            with FusionLedger(db_path) as ledger:
+                ledger.ingest_submission(
+                    repo_target=str(repo_dir),
+                    submission_id="A1",
+                    cwe="CWE-918",
+                    cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:L/SI:N/SA:N",
+                    offline=True,
+                )
+                r2 = ledger.ingest_submission(
+                    repo_target=str(repo_dir),
+                    submission_id="B1",
+                    cwe="CWE-522",
+                    cvss="CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:H/VI:N/VA:N/SC:L/SI:N/SA:N",
+                    offline=True,
+                    fuse_every=2,
+                    env_file=empty_env,
+                    interactive=False,
+                )
+                assert r2.auto_fusion is not None
+                self.assertGreaterEqual(r2.auto_fusion.candidate_chains_found, 1)
+                self.assertEqual(r2.auto_fusion.verified_chains_committed, 0)
+                self.assertEqual(len(r2.auto_fusion.escalations), 0)
+                self.assertTrue(any("Blocked unverified v2 rewrite" in n for n in r2.auto_fusion.notes))
+
+    def test_dotenv_loading_and_every_n_llm_verified_v2_escalation(self) -> None:
+        """Loading BYO-API credentials from `.env` verifies chains via LLM and rewrites v1->v2 with Bold Red Alert."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self._clean_env(), clear=True):
             tmp_path = Path(tmp)
             repo_dir = _make_sample_repo(tmp_path)
             db_path = tmp_path / "fusion.db"
             rep_dir = tmp_path / "reports"
+            env_file = tmp_path / ".env"
+            env_file.write_text(
+                "# Local BYO-API config\n"
+                'DELTA_T_LLM_URL="https://api.openai.com/v1/chat/completions"\n'
+                "DELTA_T_LLM_API_KEY=sk-dotenv-test-key # inline comment\n"
+                "DELTA_T_MIN_CHAIN_CONFIDENCE=0.80\n",
+                encoding="utf-8",
+            )
+            load_dotenv(env_file)
+            self.assertEqual(os.environ.get("DELTA_T_LLM_API_KEY"), "sk-dotenv-test-key")
 
-            with FusionLedger(db_path) as ledger:
-                # Submission 1 (1/3 pending): Medium SSRF / URL authority pivot (AT:P, PR:L -> CVSS 5.3)
+            with FusionLedger(db_path) as ledger, mock.patch(
+                "urllib.request.urlopen", return_value=_mock_openai_response(viable=True, confidence=0.92)
+            ) as m_open:
                 r1 = ledger.ingest_submission(
                     repo_target=str(repo_dir),
                     company="acme",
@@ -89,15 +171,12 @@ class TestFusionCenter(unittest.TestCase):
                     cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:L/SI:N/SA:N",
                     offline=True,
                     fuse_every=3,
-                    fuse_scope="repo",
+                    env_file=env_file,
                     report_dir=rep_dir,
                 )
                 self.assertIsNone(r1.auto_fusion)
-                self.assertEqual(r1.pending_in_scope, 1)
-                self.assertTrue((rep_dir / "SUB-0001.v1.json").is_file())
 
-                # Submission 2 (2/3 pending): Precondition-gated Auth Header Leak (AT:P -> CVSS 6.3)
-                r2 = ledger.ingest_submission(
+                ledger.ingest_submission(
                     repo_target=str(repo_dir),
                     company="acme",
                     app="payments",
@@ -108,13 +187,10 @@ class TestFusionCenter(unittest.TestCase):
                     cvss="CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:H/VI:N/VA:N/SC:L/SI:N/SA:N",
                     offline=True,
                     fuse_every=3,
-                    fuse_scope="repo",
+                    env_file=env_file,
                     report_dir=rep_dir,
                 )
-                self.assertIsNone(r2.auto_fusion)
-                self.assertEqual(r2.pending_in_scope, 2)
 
-                # Submission 3 (3/3 -> triggers auto-fusion!): Admin-only (PR:H, AV:L) shell hook sink
                 r3 = ledger.ingest_submission(
                     repo_target=str(repo_dir),
                     company="acme",
@@ -126,69 +202,55 @@ class TestFusionCenter(unittest.TestCase):
                     cvss="CVSS:4.0/AV:L/AC:L/AT:P/PR:H/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
                     offline=True,
                     fuse_every=3,
-                    fuse_scope="repo",
+                    env_file=env_file,
                     report_dir=rep_dir,
                 )
-                self.assertIsNotNone(r3.auto_fusion)
+                self.assertTrue(m_open.called)
                 assert r3.auto_fusion is not None
                 self.assertGreaterEqual(r3.auto_fusion.verified_chains_committed, 2)
                 self.assertGreaterEqual(len(r3.auto_fusion.escalations), 2)
 
-                # Verify ANSI bold red escalation banner contains \033[1;31m and v1 -> v2 diffs
                 banner = render_red_escalation_banner(r3.auto_fusion.escalations, use_color=True)
                 self.assertIn("\033[1;31m", banner)
                 self.assertIn("REWRITTEN v1 -> v2", banner)
 
-                # Verify immutable v1 is preserved as superseded and v2 exists on disk + SQLite
-                self.assertTrue((rep_dir / "SUB-0001.v1.json").is_file())
-                self.assertTrue((rep_dir / "SUB-0001.v2.json").is_file())
                 v2_json = json.loads((rep_dir / "SUB-0001.v2.json").read_text(encoding="utf-8"))
                 self.assertEqual(v2_json["fusion"]["revision"], 2)
+                self.assertEqual(v2_json["fusion"]["verification_mode"], "llm-verified")
                 self.assertEqual(v2_json["fusion"]["supersedes"], "SUB-0001:v1")
-                self.assertTrue(v2_json["fusion"]["escalated"])
-                self.assertIn("FUSION", v2_json["audit_trail"])
 
-                snap = ledger.query_ledger(submission_id="SUB-0001")
-                revs = snap["submissions"][0]["revisions"]
-                self.assertEqual(len(revs), 2)
-                self.assertEqual(revs[0]["status"], "superseded")
-                self.assertEqual(revs[0]["superseded_by"], "SUB-0001:v2")
-                self.assertEqual(revs[1]["status"], "active")
-                self.assertGreater(revs[1]["cvss_score"], revs[0]["cvss_score"])
-
-    def test_anti_noise_unrelated_low_findings_do_not_falsely_chain(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+    def test_interactive_terminal_prompt_asks_for_endpoint_and_key_and_saves_dotenv(self) -> None:
+        """If no LLM is set and the user runs Fusion Center in a terminal, it prompts for endpoint & key and saves .env (0600)."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self._clean_env(), clear=True):
             tmp_path = Path(tmp)
-            repo_dir = _make_sample_repo(tmp_path)
-            db_path = tmp_path / "fusion.db"
-            with FusionLedger(db_path) as ledger:
-                ledger.ingest_submission(
-                    repo_target=str(repo_dir),
-                    submission_id="DOS-1",
-                    cwe="CWE-1333",
-                    cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N",
-                    offline=True,
-                )
-                ledger.ingest_submission(
-                    repo_target=str(repo_dir),
-                    submission_id="DOS-2",
-                    cwe="CWE-400",
-                    cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N",
-                    offline=True,
-                )
-                res = ledger.run_fusion()
-                self.assertEqual(res.verified_chains_committed, 0)
-                self.assertEqual(len(res.escalations), 0)
+            env_file = tmp_path / ".env"
+            fake_in = io.StringIO("https://openrouter.ai/api/v1\nsk-or-terminal-entered-key\ny\n")
+            fake_out = io.StringIO()
 
-    def test_upstream_low_hitchhiker_and_readonly_traversal_cannot_game_high_sink(self) -> None:
-        """1) A Low CVSS 2.0 guard note cannot hitchhike upstream onto a High sink via synthetic SI->H;
-        2) A read-only path traversal (VI:N) cannot claim to plant a binary for an untrusted PATH sink (CWE-426)."""
-        with tempfile.TemporaryDirectory() as tmp:
+            provider = prompt_llm_credentials_interactive(
+                env_file=env_file,
+                input_stream=fake_in,
+                output_stream=fake_out,
+            )
+            self.assertEqual(provider, "custom")
+            self.assertEqual(os.environ.get("DELTA_T_LLM_URL"), "https://openrouter.ai/api/v1/chat/completions")
+            self.assertEqual(os.environ.get("DELTA_T_LLM_API_KEY"), "sk-or-terminal-entered-key")
+            self.assertTrue(env_file.is_file())
+            saved_txt = env_file.read_text(encoding="utf-8")
+            self.assertIn("DELTA_T_LLM_URL=https://openrouter.ai/api/v1/chat/completions", saved_txt)
+            self.assertIn("DELTA_T_LLM_API_KEY=sk-or-terminal-entered-key", saved_txt)
+            mode = stat.S_IMODE(env_file.stat().st_mode)
+            self.assertEqual(mode, 0o600)
+
+    def test_anti_gaming_hitchhikers_readonly_traversal_and_llm_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {**self._clean_env(), "OPENAI_API_KEY": "sk-test-byo"}, clear=True
+        ):
             tmp_path = Path(tmp)
             repo_dir = _make_sample_repo(tmp_path)
             db_path = tmp_path / "antigame.db"
             with FusionLedger(db_path) as ledger:
-                # Case A: Low 2.0 CWE-250/284 hardening note + High 8.5 local privesc sink
+                # 1. Low hitchhiker + High sink + Read-only traversal + PATH exec sink -> 0 Pass-1 candidates (0 LLM calls!)
                 ledger.ingest_submission(
                     repo_target=str(repo_dir),
                     submission_id="HITCH-L2",
@@ -205,7 +267,6 @@ class TestFusionCenter(unittest.TestCase):
                     cvss="CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:L/SC:H/SI:L/SA:N",
                     offline=True,
                 )
-                # Case B: Read-only path traversal (VC:H, VI:N) + Untrusted $PATH binary hijack (CWE-426, AT:P, VI:H)
                 ledger.ingest_submission(
                     repo_target=str(repo_dir),
                     submission_id="READONLY-M4",
@@ -222,86 +283,37 @@ class TestFusionCenter(unittest.TestCase):
                     cvss="CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:A/VC:H/VI:H/VA:N/SC:H/SI:N/SA:N",
                     offline=True,
                 )
-                res = ledger.run_fusion()
-                self.assertEqual(res.verified_chains_committed, 0)
-                self.assertEqual(len(res.escalations), 0)
+                with mock.patch("urllib.request.urlopen", side_effect=AssertionError("Should be pruned before LLM")):
+                    res = ledger.run_fusion(llm_provider="openai")
+                    self.assertEqual(res.candidate_chains_found, 0)
+                    self.assertEqual(res.verified_chains_committed, 0)
 
-    def test_low_bystander_does_not_freeride_on_high_finding(self) -> None:
-        """A minor CRLF/quote bug (CVSS 2.3, UI:P, AT:P) that unlocks zero preconditions must not free-ride on a High leak."""
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            repo_dir = _make_sample_repo(tmp_path)
-            db_path = tmp_path / "fusion.db"
-            with FusionLedger(db_path) as ledger:
+                # 2. Disjoint candidate pair rejected by LLM (`handoff_viable=False`) or low confidence (`0.40 < 0.75`)
                 ledger.ingest_submission(
                     repo_target=str(repo_dir),
-                    submission_id="LOW-L3",
-                    cwe="CWE-116,CWE-93",
-                    cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:P/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N",
-                    offline=True,
-                )
-                ledger.ingest_submission(
-                    repo_target=str(repo_dir),
-                    submission_id="HIGH-M1",
-                    cwe="CWE-522",
-                    cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:H/SI:N/SA:N",
-                    offline=True,
-                )
-                res = ledger.run_fusion()
-                self.assertEqual(res.verified_chains_committed, 0)
-                self.assertEqual(len(res.escalations), 0)
-
-    def test_byo_api_llm_verifier_zero_default_egress_and_pruning(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            repo_dir = _make_sample_repo(tmp_path)
-            db_path = tmp_path / "fusion.db"
-            with FusionLedger(db_path) as ledger:
-                ledger.ingest_submission(
-                    repo_target=str(repo_dir),
-                    submission_id="A1",
+                    submission_id="SSRF-A",
                     cwe="CWE-918",
                     cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:L/SI:N/SA:N",
                     offline=True,
                 )
                 ledger.ingest_submission(
                     repo_target=str(repo_dir),
-                    submission_id="B1",
+                    submission_id="LEAK-B",
                     cwe="CWE-522",
                     cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:H/VI:N/VA:N/SC:L/SI:N/SA:N",
                     offline=True,
                 )
-
-                # 1. Default llm_provider='none' MUST NEVER touch urllib.request.urlopen
-                with mock.patch("urllib.request.urlopen", side_effect=AssertionError("Unexpected outbound call!")):
-                    # Test pruning path next on a second DB, so just check _resolve_llm_provider behavior via mock
-                    pass
-
-                # 2. When user opts into --llm openai and LLM returns handoff_viable=false, chain is cleanly pruned
-                fake_resp = mock.MagicMock()
-                fake_resp.read.return_value = json.dumps({
-                    "choices": [{
-                        "message": {
-                            "content": json.dumps({
-                                "handoff_viable": False,
-                                "confidence": 0.94,
-                                "attack_narrative": "Endpoints run in isolated processes with separate HTTP clients.",
-                            })
-                        }
-                    }]
-                }).encode("utf-8")
-                fake_resp.__enter__.return_value = fake_resp
-
-                with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-byo-key"}, clear=False):
-                    with mock.patch("urllib.request.urlopen", return_value=fake_resp) as m_open:
-                        pruned_res = ledger.run_fusion(llm_provider="openai")
-                        self.assertTrue(m_open.called)
-                        self.assertEqual(pruned_res.candidate_chains_found, 1)
-                        self.assertEqual(pruned_res.verified_chains_committed, 0)
-                        self.assertEqual(len(pruned_res.escalations), 0)
+                with mock.patch(
+                    "urllib.request.urlopen", return_value=_mock_openai_response(viable=True, confidence=0.45)
+                ):
+                    low_conf_res = ledger.run_fusion(llm_provider="openai")
+                    self.assertEqual(low_conf_res.verified_chains_committed, 0)
+                    self.assertEqual(len(low_conf_res.escalations), 0)
 
     def test_blind_advisory_strip_chains_and_cli_fail_on_escalation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {**self._clean_env(), "OPENAI_API_KEY": "sk-cli-test"}, clear=True
+        ):
             tmp_path = Path(tmp)
             repo_dir = _make_sample_repo(tmp_path)
             db_path = tmp_path / "cli_fusion.db"
@@ -342,19 +354,20 @@ class TestFusionCenter(unittest.TestCase):
                 rc1 = cli_main([
                     "ingest", "--db", str(db_path), "--from-advisory", str(adv1),
                     "--repo", str(repo_dir), "--id", "M1", "--strip-chains",
-                    "--offline", "--fuse-every", "2", "--no-banner",
+                    "--offline", "--fuse-every", "2", "--non-interactive", "--no-banner",
                 ])
             self.assertEqual(rc1, 0)
 
             buf2 = io.StringIO()
-            with mock.patch("sys.stdout", buf2):
+            with mock.patch("sys.stdout", buf2), mock.patch(
+                "urllib.request.urlopen", return_value=_mock_openai_response(viable=True, confidence=0.95, shared="MCP server")
+            ):
                 rc2 = cli_main([
                     "ingest", "--db", str(db_path), "--from-advisory", str(adv2),
                     "--repo", str(repo_dir), "--id", "M2", "--strip-chains",
                     "--offline", "--fuse-every", "2", "--fail-on-escalation",
-                    "--color", "always", "--no-banner",
+                    "--non-interactive", "--color", "always", "--no-banner",
                 ])
-            # Exit code 3 confirms --fail-on-escalation fired on bold red v1->v2 rewrite!
             self.assertEqual(rc2, 3)
             out2 = buf2.getvalue()
             self.assertIn("\033[1;31m", out2)

@@ -64,7 +64,7 @@ CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m
 
 ## Key Capabilities in `0.3.0`
 
-- **Local-First Δt Fusion Center (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`):** Organizes incoming bug-bounty or AppSec submissions in local SQLite by **`company → app → repo → surface`**, auto-triggers **Two-Pass Exploit-Chain Fusion** every `N` submissions (`Pass 1`: offline anti-gaming CWE/CVSS catalyst graph; `Pass 2`: opt-in BYO-API code-path handoff verifier via `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or local `OLLAMA_HOST`), rewrites affected reports from **`v1 → v2`** with immutable audit-trail diffs, and triggers a **bold red escalation alert** when chaining worsens `CVSS`, `CARVER-V`, `CISA SSVC`, or `Δt`.
+- **Local-First Δt Fusion Center (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`):** Organizes incoming bug-bounty or AppSec submissions in local SQLite by **`company → app → repo → surface`**, auto-triggers **LLM-Gated Exploit-Chain Fusion** every `N` submissions (`Step 1`: `$0` anti-gaming CWE/CVSS math prefilter; `Step 2`: **mandatory** BYO-API LLM handoff proof loaded from `.env` or prompted interactively in the terminal; `Step 3`: deterministic CVSS v4.0 + `CARVER-V` math re-scoring), rewrites affected reports from **`v1 → v2`** with immutable audit-trail diffs, and triggers a **bold red escalation alert** only on LLM-verified escalations.
 - **Native Multi-Scanner Batch Triage (`delta-t batch --from ...`):** Auto-detects **Trivy, Grype, OSV-Scanner, GitHub Dependabot, `pip-audit`, SARIF v2.1.0, and JSONL/CVE lists** — scans the repo once, batch-queries FIRST.org EPSS (100 CVEs/call) + CISA KEV, collapses high-CVSS noise, and ranks findings warfighter-first.
 - **Dependency Reachability & `devDependency` Pruning:** Cross-checks manifests (`package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml`, `go.mod`) and live AST imports so `devDependencies` / test-only / unimported packages get deterministically pruned (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`).
 - **2D Policy Gates (`--fail-on` + `--fail-on-tempo`) & Pre-Exploit Tempo Deficit Alerts:** Exposes `[Δt_p10 .. Δt_p90]` confidence intervals, CISA KEV ransomware 15m velocity floors, and flags reachable `MT:1–2` repos that are `SSVC: TRACK` today but structurally `BEHIND` (`ρ <= 0.25x`) once a PoC drops.
@@ -172,12 +172,15 @@ Modern vulnerability triage fails when two `Medium` findings submitted days apar
 company / org  ──►  app / program  ──►  repo / host  ──►  surface (URL / endpoint / component)
 ```
 
-Every `N` submissions (`--fuse-every N`, configurable per `surface`, `repo`, `app`, or `company`), `delta-t` runs a **Two-Pass Chain Engine**:
-1. **Pass 1 — Offline CWE & CVSS Precondition Catalyst Graph (`--llm none`, default):** Pairs compatible chain roles (`ENTRY_PIVOT`, `GUARD_BYPASS`, `CREDENTIAL_LEAK`, `TERMINAL_SINK`) with strict **anti-gaming invariants** (blocks `Low` coattail hitchhiking, forbids read-only `VI:N` traversals from driving write-dependent exec sinks, and requires either a real barrier collapse `AV`/`PR`/`AT`/`AC` or complementary `High` `C`+`I` synthesis). Because Pass 1 inspects CWE/CVSS metadata rather than cross-file call graphs, its offline matches are structural candidates across shared scopes.
-2. **Pass 2 — Opt-In BYO-API Semantic Handoff Verifier (`--llm auto|anthropic|openai|gemini|ollama`):** Uses stdlib `urllib.request` with your own `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or local `OLLAMA_HOST` (`http://localhost:11434`) to verify whether candidate findings actually connect on concrete endpoints/code paths and prune disjoint-module pairings.
-3. **Immutable `v1 → v2` Report Re-Write & Bold Red Escalation Gate:** Preserves `v1` (`status: "superseded"`), writes `v2` with full `v_diff` and `audit_trail["FUSION"]`, and fires an **ANSI Bold Red (`\033[1;31m`) escalation banner** (plus optional `--notify-webhook` and `--fail-on-escalation` exit code `3`) whenever chaining worsens `CVSS`, `CARVER-V`, `CISA SSVC`, or `OODA / Δt`.
+Every `N` submissions (`--fuse-every N`, configurable per `surface`, `repo`, `app`, or `company`), `delta-t` runs a **Fail-Closed 3-Step Chain Sandwich** where **only LLM-verified chains can rewrite `v1 → v2` or trigger a Bold Red Alert**:
+1. **Step 1 — `$0` Anti-Gaming CWE & CVSS Math Prefilter:** Eliminates ~90% of impossible/non-synergistic `O(N²)` pairs in `< 5ms` (blocking `Low` coattail hitchhiking, forbidding read-only `VI:N` traversals from driving write-dependent exec sinks, and requiring a real `AV`/`PR`/`AT`/`AC` barrier collapse or complementary `High` `C`+`I` synthesis).
+2. **Step 2 — Mandatory BYO-API LLM Semantic Proof (`.env` + Interactive Terminal Prompt):** Loads your endpoint & API key from `.env` (see [`.env.example`](.env.example): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_HOST`, or any custom OpenAI-compatible `DELTA_T_LLM_URL` + `DELTA_T_LLM_API_KEY`). **If you run the Fusion Center with no LLM configured, `delta-t` prompts you directly in the terminal for your endpoint and hidden API key** (and optionally saves them to `.env` with `0600` permissions). Without LLM verification (`confidence >= 0.75`), `delta-t` fails closed — zero `v2` rewrites and zero false red alerts.
+3. **Step 3 — Deterministic Math Re-Score & Bold Red Escalation Gate:** The LLM **never picks a score** (preventing prompt-injection or vibes inflation). Once the LLM confirms the concrete handoff, `delta-t`'s exact FIRST.org CVSS v4.0 + `CARVER-V` engine computes `v2`, marks `v1` as `superseded`, records `v_diff` in `audit_trail["FUSION"]`, and fires an **ANSI Bold Red (`\033[1;31m`) escalation banner** (plus optional `--notify-webhook` and `--fail-on-escalation` exit code `3`).
 
 ```bash
+# 0. Configure your BYO-API key in .env (or skip and let `delta-t` prompt you in the terminal):
+cp .env.example .env
+
 # 1. Ingest individual findings (or Markdown advisories via --from-advisory); auto-fuses every N=5 submissions:
 delta-t ingest \
   --repo owner/payments-api \
@@ -189,10 +192,9 @@ delta-t ingest \
   --fuse-every 5 \
   --report-dir ./reports
 
-# 2. Run on-demand Two-Pass Chain Fusion with BYO-API semantic verification & CI/triage escalation gate:
+# 2. Run on-demand Chain Fusion (reads .env, or prompts in terminal for endpoint + key if unset):
 delta-t fuse \
   --scope owner/payments-api \
-  --llm auto \
   --report-dir ./reports \
   --fail-on-escalation
 

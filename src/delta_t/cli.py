@@ -644,11 +644,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ing.add_argument(
         "--llm",
-        choices=["none", "auto", "anthropic", "openai", "gemini", "ollama"],
-        default="none",
-        help="Optional BYO-API Pass-2 AI chain verifier (default: none — zero data leaves machine unless opted in).",
+        choices=["auto", "anthropic", "openai", "gemini", "ollama", "custom", "none"],
+        default="auto",
+        help="Mandatory BYO-API Pass-2 AI chain verifier for v2 rewrites (default: auto from .env; prompts in terminal if unset).",
     )
     p_ing.add_argument("--llm-model", default=None, help="Optional model override for --llm.")
+    p_ing.add_argument("--env-file", default=None, help="Optional path to .env file with LLM endpoint & API key (default: ./.env).")
+    p_ing.add_argument("--non-interactive", action="store_true", help="Do not prompt in terminal if LLM endpoint/key is missing.")
     p_ing.add_argument("--report-dir", default=None, help="Optional directory to write immutable .v1.json and rewritten .v2.json reports.")
     p_ing.add_argument("--notify-webhook", default=None, help="Optional webhook URL (Slack/Discord/generic) for v2 escalation alerts.")
     p_ing.add_argument("--fail-on-escalation", action="store_true", help="Exit with code 3 if auto-fusion rewrites a report to v2+ with worsened risk.")
@@ -677,11 +679,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_fuse.add_argument(
         "--llm",
-        choices=["none", "auto", "anthropic", "openai", "gemini", "ollama"],
-        default="none",
-        help="Optional BYO-API Pass-2 AI chain verifier (default: none).",
+        choices=["auto", "anthropic", "openai", "gemini", "ollama", "custom", "none"],
+        default="auto",
+        help="Mandatory BYO-API Pass-2 AI chain verifier for v2 rewrites (default: auto from .env; prompts in terminal if unset).",
     )
     p_fuse.add_argument("--llm-model", default=None, help="Optional model override for --llm.")
+    p_fuse.add_argument("--env-file", default=None, help="Optional path to .env file with LLM endpoint & API key (default: ./.env).")
+    p_fuse.add_argument("--non-interactive", action="store_true", help="Do not prompt in terminal if LLM endpoint/key is missing.")
     p_fuse.add_argument("--report-dir", default=None, help="Optional directory to write rewritten .v2.json reports.")
     p_fuse.add_argument("--notify-webhook", default=None, help="Optional webhook URL for v2 escalation alerts.")
     p_fuse.add_argument("--fail-on-escalation", action="store_true", help="Exit with code 3 if any report escalates to v2+.")
@@ -967,6 +971,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
 
         use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in __import__("os").environ)
+        is_tty = sys.stdin.isatty() and not args.non_interactive
         try:
             with FusionLedger(args.db) as ledger:
                 ing = ledger.ingest_submission(
@@ -997,6 +1002,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     fuse_scope=args.fuse_scope,
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
+                    env_file=args.env_file,
+                    interactive=is_tty,
                     report_dir=args.report_dir,
                     notify_webhook=args.notify_webhook,
                 )
@@ -1023,6 +1030,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "fuse":
         use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in __import__("os").environ)
+        is_tty = sys.stdin.isatty() and not args.non_interactive
         try:
             with FusionLedger(args.db) as ledger:
                 f_res = ledger.run_fusion(
@@ -1030,6 +1038,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     scope_value=args.scope_value,
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
+                    env_file=args.env_file,
+                    interactive=is_tty,
                     report_dir=args.report_dir,
                     notify_webhook=args.notify_webhook,
                 )
