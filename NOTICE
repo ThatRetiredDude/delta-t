@@ -1,0 +1,12 @@
+Δt (delta-t) — CARVER-V/MT Vulnerability Tempo Engine
+Copyright 2026 ThatRetiredDude
+
+This product includes software and specifications originally created by
+ThatRetiredDude (https://github.com/ThatRetiredDude/delta-t).
+
+Third-Party Attributions:
+- Official CVSS v4.0 MacroVector lookup tables and max-severity distance
+  constants in src/delta_t/cvss4_tables.py are derived from the FIRST.org
+  CVSS v4.0 Calculator reference implementation:
+  Copyright (c) 2023 FIRST.ORG, Inc., Red Hat, and contributors
+  Licensed under the BSD-2-Clause License.

@@ -7,7 +7,7 @@ name = "delta-t"
 version = "0.2.0"
 description = "Δt (delta-t) — Defender vs. Attacker Time Margin (Δt = τ_A − τ_D). Automated CARVER-V vulnerability triage, Mitigation Tempo (MT), and CISA SSVC scoring."
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "Apache-2.0" }
 authors = [{ name = "ThatRetiredDude" }]
 requires-python = ">=3.9"
 keywords = [
@@ -29,7 +29,7 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Information Technology",
     "Intended Audience :: System Administrators",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Topic :: Security",
 ]

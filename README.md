@@ -4,7 +4,7 @@
 > **Can your 80% containment guardrail land *before* an automated adversary exploits the bug?**
 > **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and CISA SSVC scoring — pure zero-dependency Python stdlib.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Status: Alpha 0.2.0](https://img.shields.io/badge/Status-Pre--Beta%200.2.0-orange.svg)](SPEC.md)
 
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
@@ -133,4 +133,4 @@ delta-t assess \
 
 - **Formal Draft Standard:** [`SPEC.md`](SPEC.md)
 - **JSON Schema (Draft 2020-12):** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
-- **License:** [MIT License](LICENSE) (FIRST.org CVSS v4.0 lookup tables in `src/delta_t/cvss4_tables.py` under BSD-2-Clause).
+- **License & Attribution:** [Apache License 2.0](LICENSE) — see [`NOTICE`](NOTICE) and [`CITATION.cff`](CITATION.cff) (FIRST.org CVSS v4.0 lookup tables in `src/delta_t/cvss4_tables.py` under BSD-2-Clause).
