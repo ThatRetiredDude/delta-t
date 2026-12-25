@@ -180,6 +180,52 @@ class TestFusionCenter(unittest.TestCase):
                 self.assertEqual(res.verified_chains_committed, 0)
                 self.assertEqual(len(res.escalations), 0)
 
+    def test_upstream_low_hitchhiker_and_readonly_traversal_cannot_game_high_sink(self) -> None:
+        """1) A Low CVSS 2.0 guard note cannot hitchhike upstream onto a High sink via synthetic SI->H;
+        2) A read-only path traversal (VI:N) cannot claim to plant a binary for an untrusted PATH sink (CWE-426)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo_dir = _make_sample_repo(tmp_path)
+            db_path = tmp_path / "antigame.db"
+            with FusionLedger(db_path) as ledger:
+                # Case A: Low 2.0 CWE-250/284 hardening note + High 8.5 local privesc sink
+                ledger.ingest_submission(
+                    repo_target=str(repo_dir),
+                    submission_id="HITCH-L2",
+                    surface="tools/cache.py",
+                    cwe="CWE-250,CWE-377",
+                    cvss="CVSS:4.0/AV:L/AC:H/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N",
+                    offline=True,
+                )
+                ledger.ingest_submission(
+                    repo_target=str(repo_dir),
+                    submission_id="REAL-H1",
+                    surface="grader/runner.py",
+                    cwe="CWE-250,CWE-59",
+                    cvss="CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:L/SC:H/SI:L/SA:N",
+                    offline=True,
+                )
+                # Case B: Read-only path traversal (VC:H, VI:N) + Untrusted $PATH binary hijack (CWE-426, AT:P, VI:H)
+                ledger.ingest_submission(
+                    repo_target=str(repo_dir),
+                    submission_id="READONLY-M4",
+                    surface="declarative/apply.go",
+                    cwe="CWE-22,CWE-59",
+                    cvss="CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:P/VC:H/VI:N/VA:L/SC:N/SI:N/SA:N",
+                    offline=True,
+                )
+                ledger.ingest_submission(
+                    repo_target=str(repo_dir),
+                    submission_id="PATH-EXEC-M2",
+                    surface="cmd/open_file.go",
+                    cwe="CWE-426",
+                    cvss="CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:A/VC:H/VI:H/VA:N/SC:H/SI:N/SA:N",
+                    offline=True,
+                )
+                res = ledger.run_fusion()
+                self.assertEqual(res.verified_chains_committed, 0)
+                self.assertEqual(len(res.escalations), 0)
+
     def test_low_bystander_does_not_freeride_on_high_finding(self) -> None:
         """A minor CRLF/quote bug (CVSS 2.3, UI:P, AT:P) that unlocks zero preconditions must not free-ride on a High leak."""
         with tempfile.TemporaryDirectory() as tmp:

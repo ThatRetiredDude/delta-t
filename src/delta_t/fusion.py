@@ -502,6 +502,23 @@ _URL_OR_ORIGIN_PIVOT_CWES: Set[int] = {
 }
 
 
+def _surface_tokens(rec: SubmissionRecord) -> Set[str]:
+    """Extract normalized component/path stem tokens to detect module affinity vs disjoint SDK clients."""
+    raw = f"{rec.surface} {rec.title}"
+    stop = {
+        "src", "lib", "pkg", "cmd", "internal", "core", "common", "utils", "helpers",
+        "client", "server", "api", "app", "main", "index", "init", "test", "tests",
+        "via", "and", "the", "for", "with", "from", "into", "missing", "improper",
+        "unvalidated", "bypass", "bypasses", "arbitrary", "file", "files", "path",
+    }
+    toks = {
+        t.lower()
+        for t in re.findall(r"[A-Za-z][A-Za-z0-9_]{2,}", raw)
+        if t.lower() not in stop
+    }
+    return toks
+
+
 def _build_compound_cvss_vector(
     up_cvss: ParsedCVSS,
     down_cvss: ParsedCVSS,
@@ -509,78 +526,99 @@ def _build_compound_cvss_vector(
     down_role: str,
     up_cwe_nums: Set[int],
     down_cwe_prof: CWEProfile,
-) -> Tuple[Optional[str], List[str]]:
-    """Mathematically compose upstream catalyst + downstream sink CVSS metrics without vibes."""
-    collapsed: List[str] = []
+) -> Tuple[Optional[str], List[str], List[str]]:
+    """Mathematically compose upstream catalyst + downstream sink CVSS metrics without vibes.
+
+    Returns (compound_vector, barrier_collapses, scope_propagations) keeping real barrier collapses
+    strictly separate from post-hoc scope elevations so Low findings cannot hitchhike on SC/SI bumps.
+    """
+    barriers: List[str] = []
+    propagations: List[str] = []
+
+    # Anti-Gaming Invariant 1: A read-only filesystem/guard finding (VI:N / I:N) cannot directly drive
+    # a write-dependent code/binary execution sink (e.g. CWE-426 untrusted search path / CWE-78 / CWE-94)
+    up_is_readonly_fs = (
+        up_role == ROLE_GUARD_BYPASS
+        and bool(up_cwe_nums & {22, 23, 24, 35, 36, 59, 61, 73, 552})
+        and up_cvss.integ_impact in (None, "N")
+    )
+    if up_is_readonly_fs and down_role == ROLE_TERMINAL_SINK:
+        return None, barriers, propagations
 
     # Native CVSS v3.1 path when both inputs are v3.x
     if up_cvss.version in ("3.0", "3.1") and down_cvss.version in ("3.0", "3.1") and up_cvss.metrics_known and down_cvss.metrics_known:
         um, dm = up_cvss.metrics, down_cvss.metrics
-        av = _min_order(um["AV"], dm["AV"], _AV_ORDER) if up_role in (ROLE_ENTRY_PIVOT, ROLE_GUARD_BYPASS) else dm["AV"]
+        can_bridge_av = bool(up_cwe_nums & _URL_OR_ORIGIN_PIVOT_CWES) or (up_role == ROLE_ENTRY_PIVOT and um["AV"] == "N")
+        av = _min_order(um["AV"], dm["AV"], _AV_ORDER) if can_bridge_av else dm["AV"]
         if av != dm["AV"]:
-            collapsed.append(f"AV:{dm['AV']}->{av} (bridged via {up_role})")
+            barriers.append(f"AV:{dm['AV']}->{av} (bridged via {up_role})")
         pr = _min_order(um["PR"], dm["PR"], _PR_ORDER)
         if pr != dm["PR"]:
-            collapsed.append(f"PR:{dm['PR']}->{pr} (supplied via {up_role})")
+            barriers.append(f"PR:{dm['PR']}->{pr} (supplied via {up_role})")
         ac = "H" if (dm["AC"] == "H" and down_cwe_prof.family in ("memory-safety", "concurrency", "crypto")) else (
-            "L" if (um["AC"] == "L" or bool(up_cwe_nums & _URL_OR_ORIGIN_PIVOT_CWES)) else dm["AC"]
+            "L" if (um["AC"] == "L" and bool(up_cwe_nums & _URL_OR_ORIGIN_PIVOT_CWES)) else dm["AC"]
         )
         if ac != dm["AC"]:
-            collapsed.append(f"AC:{dm['AC']}->{ac} (precondition satisfied by {up_role})")
-        ui = um["UI"] if up_role in (ROLE_ENTRY_PIVOT, ROLE_GUARD_BYPASS) else _max_order(um["UI"], dm["UI"], _UI3_ORDER)
+            barriers.append(f"AC:{dm['AC']}->{ac} (precondition satisfied by {up_role})")
+        ui = _max_order(um["UI"], dm["UI"], _UI3_ORDER)
         c = _max_cia(um["C"], dm["C"])
         i = _max_cia(um["I"], dm["I"])
         a = _max_cia(um["A"], dm["A"])
         s = "C" if (
             um["S"] == "C"
             or dm["S"] == "C"
-            or (ROLE_CREDENTIAL_LEAK in (up_role, down_role) and dm["C"] == "H")
-            or (up_role == ROLE_GUARD_BYPASS and down_role == ROLE_TERMINAL_SINK and dm["I"] == "H")
+            or (barriers and ROLE_CREDENTIAL_LEAK in (up_role, down_role) and dm["C"] == "H")
+            or (barriers and up_role == ROLE_GUARD_BYPASS and down_role == ROLE_TERMINAL_SINK and dm["I"] == "H")
         ) else "U"
-        if s == "C" and dm["S"] == "U":
-            collapsed.append("S:U->C (cross-boundary chain pivot)")
+        if s == "C" and dm["S"] == "U" and um["S"] == "U":
+            propagations.append("S:U->C (cross-boundary chain pivot)")
         vec = f"CVSS:3.1/AV:{av}/AC:{ac}/PR:{pr}/UI:{ui}/S:{s}/C:{c}/I:{i}/A:{a}"
-        return vec, collapsed
+        return vec, barriers, propagations
 
     # Canonical CVSS v4.0 composition
     u4 = _to_cvss4_base_metrics(up_cvss)
     d4 = _to_cvss4_base_metrics(down_cvss)
     if not u4 or not d4:
-        return None, collapsed
+        return None, barriers, propagations
 
-    if up_role in (ROLE_ENTRY_PIVOT, ROLE_GUARD_BYPASS):
-        av = _min_order(u4["AV"], d4["AV"], _AV_ORDER)
-    else:
-        av = d4["AV"]
+    # Anti-Gaming Invariant 2: Only genuine remote network/origin pivots (SSRF, CSWSH, CORS, Open Redirect,
+    # Missing Auth on remote listener) can bridge AV:L -> AV:N; an arbitrary HTTP header/CLI guard bug cannot.
+    can_bridge_av = (
+        u4["AV"] == "N"
+        and (
+            bool(up_cwe_nums & (_URL_OR_ORIGIN_PIVOT_CWES | {306, 287, 288}))
+            or (up_role == ROLE_ENTRY_PIVOT and u4["VI"] == "H")
+        )
+    )
+    av = _min_order(u4["AV"], d4["AV"], _AV_ORDER) if can_bridge_av else d4["AV"]
     if av != d4["AV"]:
-        collapsed.append(f"AV:{d4['AV']}->{av} (network/origin bridge via {up_role})")
+        barriers.append(f"AV:{d4['AV']}->{av} (network/origin bridge via {up_role})")
 
     pr = _min_order(u4["PR"], d4["PR"], _PR_ORDER)
     if pr != d4["PR"]:
-        collapsed.append(f"PR:{d4['PR']}->{pr} (privilege/token satisfied via {up_role})")
+        barriers.append(f"PR:{d4['PR']}->{pr} (privilege/token satisfied via {up_role})")
 
-    # Upstream catalyst collapses AT:P -> AT:N only when upstream has AT:N OR is an active URL/origin/SSRF redirector
-    can_satisfy_at = u4["AT"] == "N" or bool(up_cwe_nums & _URL_OR_ORIGIN_PIVOT_CWES)
+    # Upstream catalyst collapses AT:P -> AT:N only when upstream has AT:N (and is not a Low AC:H outlier)
+    # OR is an active URL/origin/SSRF redirector controlling the target endpoint
+    can_satisfy_at = (u4["AT"] == "N" and u4["AC"] == "L") or bool(up_cwe_nums & _URL_OR_ORIGIN_PIVOT_CWES)
     if d4["AT"] == "P" and up_role in (ROLE_ENTRY_PIVOT, ROLE_GUARD_BYPASS, ROLE_CREDENTIAL_LEAK) and can_satisfy_at:
         at = "N"
     else:
         at = d4["AT"]
     if at != d4["AT"]:
-        collapsed.append(f"AT:{d4['AT']}->{at} (handoff precondition satisfied by {up_role})")
+        barriers.append(f"AT:{d4['AT']}->{at} (handoff precondition satisfied by {up_role})")
 
     if d4["AC"] == "H" and down_cwe_prof.family in ("memory-safety", "concurrency", "crypto"):
         ac = "H"
-    elif d4["AC"] == "H" and can_satisfy_at and up_role in (ROLE_ENTRY_PIVOT, ROLE_GUARD_BYPASS):
-        ac = u4["AC"]
+    elif d4["AC"] == "H" and can_satisfy_at and up_role in (ROLE_ENTRY_PIVOT, ROLE_GUARD_BYPASS) and u4["AC"] == "L":
+        ac = "L"
     else:
         ac = d4["AC"]
     if ac != d4["AC"]:
-        collapsed.append(f"AC:{d4['AC']}->{ac}")
+        barriers.append(f"AC:{d4['AC']}->{ac}")
 
-    if up_role == ROLE_ENTRY_PIVOT:
-        ui = u4["UI"]
-    else:
-        ui = _max_order(u4["UI"], d4["UI"], _UI4_ORDER)
+    # Both upstream trigger and downstream sink UI requirements apply unless upstream directly automates downstream
+    ui = u4["UI"] if (up_role == ROLE_ENTRY_PIVOT and d4["UI"] == "N") else _max_order(u4["UI"], d4["UI"], _UI4_ORDER)
 
     vc = _max_cia(u4["VC"], d4["VC"])
     vi = _max_cia(u4["VI"], d4["VI"])
@@ -589,27 +627,33 @@ def _build_compound_cvss_vector(
     si = _max_cia(u4["SI"], d4["SI"])
     sa = _max_cia(u4["SA"], d4["SA"])
 
-    # Cross-sphere propagation requires the target leak/sink to actually deliver High C or High I
-    if (
-        (up_role == ROLE_CREDENTIAL_LEAK and u4["VC"] == "H")
-        or (down_role == ROLE_CREDENTIAL_LEAK and d4["VC"] == "H")
-    ) and _CIA_ORDER[sc] < _CIA_ORDER["H"]:
-        sc = "H"
-        collapsed.append("SC->H (harvested credentials pivot across trust boundary)")
-    if (
-        up_role == ROLE_GUARD_BYPASS
-        and down_role in (ROLE_TERMINAL_SINK, ROLE_GUARD_BYPASS)
-        and d4["VI"] == "H"
-        and _CIA_ORDER[si] < _CIA_ORDER["H"]
-    ):
-        si = "H"
-        collapsed.append("SI->H (guard/sandbox escape propagates integrity impact to host/subsequent system)")
+    # Cross-sphere propagation ONLY fires when a real barrier collapsed OR complementary High C + High I joined
+    real_synergy = bool(barriers) or (
+        (u4["VC"] == "H" and d4["VI"] == "H" and u4["VI"] != "H")
+        or (u4["VI"] == "H" and d4["VC"] == "H" and u4["VC"] != "H")
+    )
+    if real_synergy:
+        if (
+            (up_role == ROLE_CREDENTIAL_LEAK and u4["VC"] == "H")
+            or (down_role == ROLE_CREDENTIAL_LEAK and d4["VC"] == "H")
+        ) and _CIA_ORDER[sc] < _CIA_ORDER["H"]:
+            sc = "H"
+            propagations.append("SC->H (harvested credentials pivot across trust boundary)")
+        if (
+            up_role == ROLE_GUARD_BYPASS
+            and down_role in (ROLE_TERMINAL_SINK, ROLE_GUARD_BYPASS)
+            and d4["VI"] == "H"
+            and u4["VI"] == "H"
+            and _CIA_ORDER[si] < _CIA_ORDER["H"]
+        ):
+            si = "H"
+            propagations.append("SI->H (guard/sandbox escape propagates integrity impact to host/subsequent system)")
 
     vec = (
         f"CVSS:4.0/AV:{av}/AC:{ac}/AT:{at}/PR:{pr}/UI:{ui}/"
         f"VC:{vc}/VI:{vi}/VA:{va}/SC:{sc}/SI:{si}/SA:{sa}"
     )
-    return vec, collapsed
+    return vec, barriers, propagations
 
 
 def discover_candidate_chains(
@@ -662,34 +706,50 @@ def discover_candidate_chains(
                         if not (complementary_cia or complementary_av):
                             continue
 
-                    # Prevent Low no-high-CIA bystanders (CVSS < 4.0) from free-riding on an unrelated High finding
+                    # Prevent Low no-high-CIA hitchhikers (CVSS < 4.0) from free-riding EITHER upstream OR downstream
+                    up_has_high_cia = "H" in (
+                        up_cvss.conf_impact,
+                        up_cvss.integ_impact,
+                        up_cvss.avail_impact,
+                    ) or up_cvss.subsequent_high
                     down_has_high_cia = "H" in (
                         down_cvss.conf_impact,
                         down_cvss.integ_impact,
                         down_cvss.avail_impact,
                     ) or down_cvss.subsequent_high
-                    if down_cvss.effective_score < 4.0 and not down_has_high_cia and not (down_is_pure_dos and bool(up_nums & _URL_OR_ORIGIN_PIVOT_CWES)):
+                    up_is_origin_pivot = bool(up_nums & _URL_OR_ORIGIN_PIVOT_CWES)
+
+                    if up_cvss.effective_score < 4.0 and not up_has_high_cia and not up_is_origin_pivot:
+                        continue
+                    if down_cvss.effective_score < 4.0 and not down_has_high_cia and not (down_is_pure_dos and up_is_origin_pivot):
                         continue
 
                     rule_id, rule_label = CATALYST_TRANSITIONS[(u_role, d_role)]
-                    comp_vec, collapsed = _build_compound_cvss_vector(
+                    comp_vec, barriers, propagations = _build_compound_cvss_vector(
                         up_cvss, down_cvss, u_role, d_role, up_nums, down_prof
                     )
                     if not comp_vec:
                         continue
                     comp_cvss = parse_cvss(comp_vec)
+                    collapsed = barriers + propagations
 
-                    # Anti-noise synergy invariant:
-                    # 1) Upstream must actually collapse a barrier/boundary (`collapsed` non-empty) OR combine complementary High CIA axes
+                    # Anti-gaming synergy invariant:
+                    # 1) Upstream MUST collapse a real precondition barrier (AV/PR/AT/AC) OR combine complementary High C + High I axes
+                    #    (synthetic SC->H / SI->H alone can NEVER fabricate a chain!).
                     complementary_high_cia = (
                         (up_cvss.conf_impact == "H" and down_cvss.integ_impact == "H" and up_cvss.integ_impact != "H")
                         or (up_cvss.integ_impact == "H" and down_cvss.conf_impact == "H" and up_cvss.conf_impact != "H")
                     )
-                    if not collapsed and not complementary_high_cia:
+                    if not barriers and not complementary_high_cia:
                         continue
-                    # 2) Compound chain must beat the maximum standalone finding, OR unlock a constrained high-CIA/SSRF sink via barrier collapse
+                    # 2) If either side is Low (< 4.0), require either shared component/surface tokens OR explicit URL/origin pivot collapsing >=2 barriers
+                    if min(up_cvss.effective_score, down_cvss.effective_score) < 4.0:
+                        shared_toks = _surface_tokens(up) & _surface_tokens(down)
+                        if not shared_toks and len(barriers) < 2:
+                            continue
+                    # 3) Compound chain must strictly beat the maximum standalone finding, OR unlock a constrained high-CIA/SSRF sink via real barrier collapse
                     max_single = max(up_cvss.effective_score, down_cvss.effective_score)
-                    unlocks_sink = bool(collapsed) and (down_has_high_cia or bool(down_nums & _AMPLIFIABLE_DOS_SINK_CWES)) and comp_cvss.effective_score >= max_single - 0.1
+                    unlocks_sink = bool(barriers) and (down_has_high_cia or bool(down_nums & _AMPLIFIABLE_DOS_SINK_CWES)) and comp_cvss.effective_score >= max_single - 0.1
                     if not (comp_cvss.effective_score > max_single or unlocks_sink):
                         continue
 
