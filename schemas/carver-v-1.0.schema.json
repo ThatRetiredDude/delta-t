@@ -1,0 +1,286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ThatRetiredDude/delta-t/schemas/carver-v-1.0.schema.json",
+  "title": "CARVER-V/MT + Delta-t Vulnerability Tempo Assessment",
+  "description": "Formal JSON schema for delta-t / CARVER-V/MT v1.0-draft assessments (full and mt-only modes).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "tool",
+    "target_repo",
+    "delta_t",
+    "standalone_mitigation_tempo"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "carver-v/1.0-draft"
+    },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "target_repo": { "type": "string", "minLength": 1 },
+    "scoped_path": { "type": ["string", "null"] },
+    "asset_archetype": {
+      "type": "string",
+      "enum": ["service", "library", "infra", "cli", "unknown"]
+    },
+    "visibility": {
+      "type": "string",
+      "enum": ["public", "private", "unknown"]
+    },
+    "telemetry_confidence": {
+      "type": "string",
+      "enum": ["high", "medium", "low"]
+    },
+    "traffic_source": { "type": "string" },
+    "traffic_metrics": {
+      "type": "object",
+      "properties": {
+        "stars": { "type": ["integer", "null"], "minimum": 0 },
+        "forks": { "type": ["integer", "null"], "minimum": 0 },
+        "watchers": { "type": ["integer", "null"], "minimum": 0 },
+        "views_14d": { "type": ["integer", "null"], "minimum": 0 },
+        "unique_visitors_14d": { "type": ["integer", "null"], "minimum": 0 },
+        "clones_14d": { "type": ["integer", "null"], "minimum": 0 },
+        "unique_cloners_14d": { "type": ["integer", "null"], "minimum": 0 },
+        "reach_index": { "type": "integer", "minimum": 0 },
+        "days_since_last_push": { "type": ["integer", "null"], "minimum": 0 },
+        "days_since_last_release": { "type": ["integer", "null"], "minimum": 0 },
+        "releases_90d": { "type": ["integer", "null"], "minimum": 0 },
+        "package_registry": {
+          "type": "object",
+          "required": ["ecosystem", "package", "downloads_30d"],
+          "properties": {
+            "ecosystem": { "type": "string" },
+            "package": { "type": "string" },
+            "downloads_30d": { "type": "integer", "minimum": 0 },
+            "total_downloads": { "type": ["integer", "null"], "minimum": 0 },
+            "source": { "type": "string" }
+          }
+        }
+      }
+    },
+    "code_inspection": {
+      "type": "object",
+      "properties": {
+        "files_scanned": { "type": "integer", "minimum": 0 },
+        "has_ci_workflows": { "type": "boolean" },
+        "has_ci_test_execution": { "type": "boolean" },
+        "has_cd_deploy_pipeline": { "type": "boolean" },
+        "has_verified_tests": { "type": "boolean" },
+        "verified_guardrails": { "type": "array", "items": { "type": "string" } },
+        "guardrail_evidence": { "type": "object" },
+        "crown_jewel_markers": { "type": "array", "items": { "type": "string" } },
+        "crown_jewel_evidence": { "type": "object" }
+      }
+    },
+    "advisory": {
+      "type": ["object", "null"],
+      "properties": {
+        "cve_id": { "type": ["string", "null"] },
+        "ghsa_id": { "type": ["string", "null"] },
+        "summary": { "type": ["string", "null"] },
+        "cvss_source": { "type": ["string", "null"] },
+        "epss": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+        "epss_percentile": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+        "epss_date": { "type": ["string", "null"] },
+        "in_kev": { "type": "boolean" },
+        "kev_due_date": { "type": ["string", "null"] },
+        "kev_ransomware": { "type": ["string", "null"] },
+        "poc_reference_count": { "type": "integer", "minimum": 0 },
+        "sources_consulted": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "properties": {
+        "cwe": {
+          "type": "object",
+          "required": ["id", "name", "family"],
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "family": { "type": "string" },
+            "member_cwes": { "type": "array", "items": { "type": "string" } },
+            "guardrail_classes": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "cvss": {
+          "type": "object",
+          "required": ["raw", "version", "base_score", "effective_score", "metrics_known"],
+          "properties": {
+            "raw": { "type": "string" },
+            "canonical_vector": { "type": ["string", "null"] },
+            "version": { "type": "string", "enum": ["3.0", "3.1", "4.0", "numeric"] },
+            "base_score": { "type": "number", "minimum": 0.0, "maximum": 10.0 },
+            "effective_score": { "type": "number", "minimum": 0.0, "maximum": 10.0 },
+            "macro_vector": { "type": ["string", "null"], "pattern": "^[0-2]{6}$" },
+            "metrics_known": { "type": "boolean" }
+          }
+        },
+        "extra_factors": { "type": "object" }
+      }
+    },
+    "standalone_mitigation_tempo": {
+      "type": "object",
+      "required": [
+        "token",
+        "score",
+        "label",
+        "est_80pct_minutes",
+        "eta",
+        "overlay_mode",
+        "cvss_plus_mt_vector",
+        "mt_overlay",
+        "recommended_80pct_action"
+      ],
+      "properties": {
+        "token": { "type": "string", "pattern": "^MT:[1-5]$" },
+        "score": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "label": { "type": "string" },
+        "est_80pct_minutes": { "type": "integer", "minimum": 1 },
+        "eta": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "overlay_mode": { "type": "string", "enum": ["hybrid", "prefix", "compat"] },
+        "cvss_plus_mt_vector": { "type": ["string", "null"] },
+        "mt_overlay": { "type": "string", "pattern": "/MT:[1-5]$" },
+        "matched_guardrails": { "type": "array", "items": { "type": "string" } },
+        "recommended_80pct_action": { "type": "string" }
+      }
+    },
+    "delta_t": {
+      "type": "object",
+      "required": [
+        "tau_d_minutes",
+        "tau_a_minutes",
+        "delta_t_minutes",
+        "rho",
+        "log10_rho",
+        "eta",
+        "status",
+        "summary"
+      ],
+      "properties": {
+        "tau_d_minutes": { "type": "number", "exclusiveMinimum": 0 },
+        "tau_d_human": { "type": "string" },
+        "tau_a_minutes": { "type": "number", "exclusiveMinimum": 0 },
+        "tau_a_human": { "type": "string" },
+        "delta_t_minutes": { "type": "number" },
+        "delta_t_human": { "type": "string" },
+        "rho": { "type": "number", "exclusiveMinimum": 0 },
+        "log10_rho": { "type": "number" },
+        "eta": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "status": { "type": "string", "enum": ["INSIDE", "CONTESTED", "BEHIND"] },
+        "summary": { "type": "string" },
+        "survival": {
+          "type": "object",
+          "required": [
+            "lambda_per_day",
+            "p_breach_14d_unmitigated",
+            "p_breach_pre_guardrail",
+            "p_breach_14d_guarded",
+            "relative_14d_risk_reduction"
+          ],
+          "properties": {
+            "lambda_per_day": { "type": "number", "minimum": 0 },
+            "p_breach_14d_unmitigated": { "type": "number", "minimum": 0, "maximum": 1 },
+            "p_breach_pre_guardrail": { "type": "number", "minimum": 0, "maximum": 1 },
+            "p_breach_14d_guarded": { "type": "number", "minimum": 0, "maximum": 1 },
+            "relative_14d_risk_reduction": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        }
+      }
+    },
+    "carver_v": {
+      "type": "object",
+      "required": [
+        "vector",
+        "raw_total",
+        "max_total",
+        "normalized_10",
+        "axes",
+        "priority_tier",
+        "gov_cisa_ssvc_decision",
+        "ssvc_decision_tree",
+        "operational_dispatch",
+        "recommended_sla",
+        "ooda_tempo_status"
+      ],
+      "properties": {
+        "vector": {
+          "type": "string",
+          "pattern": "^CARVER-V:1\\.0/C:[1-5]/A:[1-5]/R:[1-5]/V:[1-5]/E:[1-5]/Rz:[1-5]/MT:[1-5]$"
+        },
+        "raw_total": { "type": "integer", "minimum": 6, "maximum": 30 },
+        "max_total": { "type": "integer", "const": 30 },
+        "normalized_10": { "type": "number", "minimum": 0.0, "maximum": 10.0 },
+        "axes": {
+          "type": "object",
+          "required": [
+            "C_criticality",
+            "A_accessibility",
+            "R_recuperability",
+            "V_vulnerability",
+            "E_effect",
+            "Rz_recognizability",
+            "MT_mitigation_tempo"
+          ],
+          "properties": {
+            "C_criticality": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "A_accessibility": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "R_recuperability": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "V_vulnerability": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "E_effect": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "Rz_recognizability": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "MT_mitigation_tempo": { "type": "integer", "minimum": 1, "maximum": 5 }
+          }
+        },
+        "priority_tier": { "type": "string" },
+        "gov_cisa_ssvc_decision": { "type": "string", "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"] },
+        "ssvc_decision_tree": {
+          "type": "object",
+          "required": ["exploitation", "automatable", "technical_impact", "mission_wellbeing", "decision"],
+          "properties": {
+            "exploitation": { "type": "string", "enum": ["active", "poc", "none"] },
+            "automatable": { "type": "string", "enum": ["yes", "no"] },
+            "technical_impact": { "type": "string", "enum": ["total", "partial"] },
+            "mission_wellbeing": { "type": "string", "enum": ["high", "medium", "low"] },
+            "decision": { "type": "string", "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"] }
+          }
+        },
+        "operational_dispatch": { "type": "string" },
+        "recommended_sla": { "type": "string" },
+        "ooda_tempo_status": { "type": "string" }
+      }
+    },
+    "audit_trail": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["rule_id", "signal", "effect", "source"],
+          "properties": {
+            "rule_id": { "type": "string" },
+            "signal": { "type": "string" },
+            "effect": { "type": "string" },
+            "source": { "type": "string" }
+          }
+        }
+      }
+    },
+    "rationale": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

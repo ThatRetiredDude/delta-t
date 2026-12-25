@@ -1,143 +1,129 @@
-# CARVER-V + Mitigation Tempo (`CARVER-V/MT`)
+# Δt (`delta-t`) — Defender vs. Attacker Time Margin
 
-> **Target-Centric Vulnerability Triage & Automated OODA Tempo Scoring for Autonomous Cyber Defense, Federal/DoD High-Value Assets, and Machine-Speed Bug Bounties.**
+> **Can your 80% containment guardrail land *before* an automated adversary exploits the bug?**
+> **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and CISA SSVC scoring — pure zero-dependency Python stdlib.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Status: Alpha 0.2.0](https://img.shields.io/badge/Status-Pre--Beta%200.2.0-orange.svg)](SPEC.md)
+
+$$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
+
+* **$\tau_D$** — **Defender Time Constant** (minutes to deploy an $\eta = 80\%$ containment guardrail, inferred from verified CI tests, WAF/gateway/feature-flag primitives, and CWE feasibility → **`MT:1–5`**).
+* **$\tau_A$** — **Adversary Time Constant** (minutes to discover, weaponize, and reach the flaw, derived via **CARVER-V** + live **CISA KEV / FIRST EPSS / PoC** telemetry).
+* **$\Delta t > 0$ ($\rho \ge 1.5\times$):** Defender operates **inside** the adversary's OODA loop.
+* **$\Delta t < 0$ ($\rho < 0.67\times$):** Adversary operates **inside** the defender's loop — human 14-day patch queues will be overrun.
+* When live **EPSS** is present, `delta-t` computes the exact survival hazard rate $\lambda_A = -\ln(1-\text{EPSS})/30\text{d}$ and quantifies the exact 14-day window breach-risk drop of shipping an 80% guardrail at $\tau_D$ vs. waiting for a 100% patch.
 
 ---
 
-## Why CVSS Alone Fails in an Automated Battlespace
+## Two Ways to Adopt (Trojan-Horse Modularity)
 
-Legacy vulnerability scoring (`CVSS` + `CWE`) was designed for human committee triage:
-* **CVSS measures static laboratory severity, not target attractiveness.** A `9.8` on an isolated lunch-menu sandbox looks identical to a `9.8` on a production KMS or Federal High-Value Asset (HVA).
-* **Zero awareness of Recuperability.** CVSS treats stateless availability hiccups and permanent cryptographic key/PII exfiltration as equivalent "High" letters—ignoring that you cannot *un-leak* exfiltrated secrets.
-* **Zero awareness of Defender OODA Tempo.** As *MCDP 1 (Warfighting)* and Gen. Patton observe, *"A good plan violently executed now is better than a perfect plan executed next week."* Current scoring frameworks tell you how bad a bug looks on paper, **never how fast an 80% containment guardrail can be shipped to cut off the adversary's decision cycle.**
-
-**`carver-v`** adapts the U.S. Special Operations / DHS **CARVER** target-acquisition matrix to software vulnerabilities—and pairs it with a modular **Mitigation Tempo (`MT`)** metric that can either **bolt directly onto existing CVSS v3.1 / v4.0 vectors** or drive a **full automated `CARVER-V/MT` assessment** straight from repository telemetry and live GitHub traffic.
-
----
-
-## Two Ways to Adopt (Modular by Design)
-
-### Mode 1: Drop-In `MT` Overlay on Existing CVSS / EPSS / CISA SSVC
-Don't want to replace CVSS in your compliance pipeline? **Just append `MT:<1-5>` (Mitigation Tempo).**
+### Mode 1: Drop-In `MT` Overlay on Existing CVSS / EPSS / SSVC
+Keep CVSS in your compliance pipeline — just append **`/MT:<1-5>`**:
 
 ```text
 CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MT:5
+CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y/MT:5
+CBS:8.8/MT:4   # Numeric-only CVSS Base Score (never fabricates a CVSS version!)
 ```
 
-| `MT` Score | Tempo Tier | Time to 80% Containment Guardrail | Typical Mechanism |
-| :---: | :--- | :--- | :--- |
-| **`MT:5`** | **Autonomous** | **`< 15 min`** | Zero-human-gate WAF rule, feature-flag kill switch, IAM clamp, or auto-PR |
-| **`MT:4`** | **Rapid** | **`< 4 hours`** | Automated CI/CD + test-verified hotfix & canary rollout |
-| **`MT:3`** | **Standard** | **`24 – 72 hours`** | Normal human code review & scheduled release |
+| `MT` | Tempo Tier | $\tau_D$ (80% Guardrail) | Typical Mechanism |
+| :---: | :--- | :---: | :--- |
+| **`MT:5`** | **Autonomous** | **`< 15 min`** | Verified WAF/gateway rule, feature-flag kill switch, IAM clamp, or automated secret rotation |
+| **`MT:4`** | **Rapid** | **`< 4 hours`** | Verified CI test suite + canary hotfix rollout |
+| **`MT:3`** | **Standard** | **`24 – 72 hours`** | Human code review & scheduled engineering release |
 | **`MT:2`** | **Heavy** | **`1 – 2 weeks`** | Multi-service dependency bump or coordinated schema migration |
 | **`MT:1`** | **Architectural** | **`> 30 days`** | Protocol, firmware, or hardware redesign |
 
-> **Why `MT` alone changes triage immediately:** Between two `CVSS 8.8` bugs, the one with `MT:5` shouldn't sit in a 14-day ticket queue—an automated 80% guardrail closes the exposure in 15 minutes while engineers schedule the 100% refactor next sprint. Conversely, a high-severity bug with `MT:1` alerts leadership immediately that architectural compensating controls are mandatory.
-
----
-
-### Mode 2: Full `CARVER-V + MT` Automated Target Matrix
-Point `carver-v` at **any GitHub repository (`owner/repo` or URL) or local checkout**, feed it the **CWE** and **CVSS** (v3.0, v3.1, v4.0, or numeric score), and it automatically synthesizes repository traffic, clones/views, CI/test readiness, crown-jewel code paths, and federal/enterprise context into a deterministic vector:
+### Mode 2: Full `CARVER-V/MT` + `Δt` Automated Target Matrix
+Point `delta-t` at any GitHub repository (`owner/repo`, URL, or local checkout, with `--path` for monorepos) + a `--cve` / `--ghsa` (or explicit `--cwe` + `--cvss`). Under the hood, **CARVER-V** adapts the U.S. Special Operations / DHS **CARVER** matrix into a deterministic, auditable 6-axis operational vector mapped cleanly to the **4-factor CISA SSVC Deployer Decision Tree**:
 
 ```text
-CARVER-V:1.0/C:5/A:5/R:5/V:5/E:4/Rz:5/MT:5   [29/30 -> ACT | 80% Guardrail < 60m]
+CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m | ρ=2.00x INSIDE]
 ```
 
-| Axis | Name | Scored `1–5` From Repo Telemetry + CWE + CVSS + Context |
+| Axis | Name | Scored `1–5` (Line-by-Line Auditable & Anti-Gaming) |
 | :---: | :--- | :--- |
-| **`C`** | **Criticality** | Crown-jewel code paths (`auth`, `kms`, `billing`, `iam`, `pii`), Federal HVA / FISMA mission tier, CISA KEV status, and ecosystem reach. |
-| **`A`** | **Accessibility** | CVSS attack vector, privilege/UI barriers, and live network ingress (`internet`, `auth-internet`, `internal`, `airgapped`). |
-| **`R`** | **Recuperability** | **Irreversibility of compromise** (`5` = permanent exfiltration / burned signing keys; `1` = stateless restart). |
-| **`V`** | **Vulnerability** | **Weaponization velocity** — CWE exploitability prior, CVSS v4.0 `Automatable`, EPSS probability, and deterministic PoC availability. |
-| **`E`** | **Effect** | **Blast radius & supply-chain cascade** — CVSS scope change amplified by live **GitHub 14-day clones/views, forks, watchers, and stars**. |
-| **`Rz`** | **Recognizability** | **Machine-speed discoverability** — how fast an adversary's scanner or LLM agent spots the flaw (public AST + traffic visibility vs. private enclave). |
-| **`MT`** | **Mitigation Tempo** | **Defender OODA speed** — automatically inferred from CI workflows, automated test suites, release recency, and edge WAF/feature-flag readiness. |
+| **`C`** | **Criticality** | Federal HVA / mission tier, word-boundary + symbol-verified crown jewels (`auth`, `kms`, `billing`, `iam`, `pii`), safety impact, and library registry adoption (never meme stars). |
+| **`A`** | **Accessibility** | Exact CVSS v3.0/v3.1/v4.0 Attack Vector, PR, UI (`R`/`P`/`A`), and network exposure (`AV:L`/`AV:P` can never be falsely promoted to remote `A=5`). |
+| **`R`** | **Recuperability** | Irreversibility of compromise (`5` = burned signing keys / PII exfil; `1` = stateless restart), honoring CVSS v4.0 native `R:A/U/I` and preserving Availability-only DoS under numeric `CBS`. |
+| **`V`** | **Vulnerability** | CWE weaponization velocity, CVSS `AC`/`AT`/`AU`/`E`, live **CISA KEV**, **FIRST EPSS** (both high amplification and `< 1%` dampening), and PoC evidence. |
+| **`E`** | **Effect** | Archetype-aware blast radius: Federal HVA & data classification for **services**, PyPI/npm/crates.io 30d download velocity + clones/forks for **libraries**, and cross-boundary scope change. |
+| **`Rz`** | **Recognizability** | Machine-speed scanner/LLM discoverability, visibility-aware (`unknown` for offline local checkouts rather than falsely `"public"`), plus threat-feed fingerprinting. |
+| **`MT`** | **Mitigation Tempo** | Verified CI test runners, AST-verified test suites, CWE-compatible guardrail primitives (WAF/Ingress/Feature Flags/IAM/Middleware), and release warmth. |
 
 ---
 
-## Government, DoD & CISA Alignment Out of the Box
+## Key Capabilities in `0.2.0`
 
-Federal agencies and critical-infrastructure operators already juggle **DHS/DoD CARVER**, **MITRE CWE**, **NIST NVD CVSS**, **CISA BOD 22-01**, and **CISA SSVC** (*Track / Track\* / Attend / Act*). `carver-v` bridges them automatically:
-
-1. **Speaks Native DHS / Special Operations CARVER** while translating every score directly into **CISA SSVC decisions (`ACT`, `ATTEND`, `TRACK*`, `TRACK`)**.
-2. **Automates Supply-Chain Blast Radius via Live Repo Traffic:** When authenticated (`GITHUB_TOKEN` or `gh auth`), `carver-v` queries GitHub's 14-day `/traffic/clones` and `/traffic/views` endpoints (falling back cleanly to public forks/watchers/stars) to measure real-world downstream exposure.
-3. **Replaces Static 14-Day BOD 22-01 Windows with OODA Tempo SLAs:** Computes whether the defender's Mitigation Tempo (`MT`) is operating *inside* or *behind* the adversary's discovery-and-weaponization loop.
+- **Exact FIRST.org CVSS v4.0 MacroVector Engine (`EQ1–EQ6`)** + exact CVSS v3.0/v3.1 scoring — zero external dependencies.
+- **Direct `--cve` / `--ghsa` Auto-Enrichment:** Pulls live NIST NVD v2, GitHub Advisory Database, FIRST.org EPSS, CISA KEV (plus `--kev-file` and `--offline` for air-gapped SCIFs), and PyPI/npm/crates.io 30-day download velocity.
+- **AST & Config Codebase Inspector:** Inspects workflow YAML commands, Python AST / multi-language test bodies, real Terraform/K8s/Envoy/Nginx/Wrangler/Feature-Flag configs, and monorepo `--path` isolation.
+- **Standards-Ready Outputs:** Human text, structured JSON (validated against [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)), **SARIF v2.1.0** (`--format sarif` / `--sarif-out`), Markdown, and CI policy gates (`--fail-on ACT`).
+- **Reusable GitHub Action (`action.yml`):** Point any repo at itself or another repo to comment on PRs/Issues, populate `$GITHUB_STEP_SUMMARY`, and upload SARIF to GitHub Code Scanning.
 
 ---
 
 ## Quickstart (Zero External Dependencies — Pure Python 3.9+)
 
 ```bash
-git clone https://github.com/ThatRetiredDude/carver-v.git
-cd carver-v
+git clone https://github.com/ThatRetiredDude/delta-t.git
+cd delta-t
 pip install -e .
 ```
 
-### 1. Point `carver-v` at any GitHub Repo (or Local Path) + CWE + CVSS
-Supports **CVSS v3.1**, **CVSS v4.0**, or a **plain numeric CVSS score** (`8.8`):
+*(Both `delta-t` and legacy `carver-v` CLI commands are installed.)*
 
+### 1. Live Point-and-Shoot by CVE or GHSA
 ```bash
-carver-v assess \
-  --repo ThatRetiredDude/TokenStation5 \
-  --cwe CWE-78 \
-  --cvss "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" \
+delta-t assess \
+  --repo owner/service-repo \
+  --cve CVE-2021-44228 \
   --exposure internet \
-  --poc
+  --mission-tier hvasset
 ```
 
-### 2. Standalone `MT` Mode (Only bolt Mitigation Tempo onto your existing CVSS pipeline)
+### 2. Local / Air-Gapped Enclave Mode (Zero Outbound Network Calls)
 ```bash
-carver-v assess \
-  --repo . \
+delta-t assess \
+  --repo /path/to/monorepo \
+  --path services/auth-gateway \
   --cwe CWE-89 \
   --cvss "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y" \
-  --waf \
-  --mt-only
-```
-
-### 3. Federal / High-Value Asset + Machine-Readable JSON Output (CI / Bug Bounty Intake)
-```bash
-carver-v assess \
-  --repo owner/service-repo \
-  --cwe CWE-918 \
-  --cvss 9.1 \
   --mission-tier hvasset \
   --data secrets-pii \
-  --epss 0.74 \
-  --kev \
-  --json
+  --kev-file /opt/feeds/known_exploited_vulnerabilities.json \
+  --offline
 ```
 
-### 4. Direct Manual CARVER-V Calculator
+### 3. Standalone `MT` Overlay + SARIF Export
 ```bash
-carver-v manual -C 5 -A 5 -R 5 -V 5 -E 4 -Rz 5 -MT 5
+delta-t assess \
+  --repo . \
+  --cwe CWE-89 \
+  --cvss 8.8 \
+  --mt-overlay-mode hybrid \
+  --mt-only \
+  --sarif-out results/delta-t.sarif
+```
+
+### 4. Reusable GitHub Action
+```yaml
+- uses: ThatRetiredDude/delta-t@main
+  with:
+    target-repo: "."
+    cve: "CVE-2024-3094"
+    exposure: "internet"
+    mission-tier: "prod"
+    comment: "true"
+    sarif-file: "delta-t.sarif"
+    fail-on-ssvc: "ACT"
 ```
 
 ---
 
-## Python API
+## Documentation & Standards
 
-```python
-from carver_v import assess_vulnerability
-
-result = assess_vulnerability(
-    repo_target="ThatRetiredDude/TokenStation5",
-    cwe="CWE-89",
-    cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-    exposure="internet",
-    mission_tier="hvasset",
-    has_poc=True,
-)
-
-print(result.standalone_cvss_with_mt)  # CVSS:3.1/.../MT:4
-print(result.carver_v.vector_string)   # CARVER-V:1.0/C:5/A:5/R:5/V:5/E:4/Rz:5/MT:4
-print(result.carver_v.ssvc_decision)   # ACT
-```
-
----
-
-## License
-
-Released under the [MIT License](LICENSE). Standardize reports. Lift the caps. Let them flow.
+- **Formal Draft Standard:** [`SPEC.md`](SPEC.md)
+- **JSON Schema (Draft 2020-12):** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
+- **License:** [MIT License](LICENSE) (FIRST.org CVSS v4.0 lookup tables in `src/delta_t/cvss4_tables.py` under BSD-2-Clause).

@@ -1,0 +1,739 @@
+"""Automated Δt + CARVER-V/MT synthesizer combining Repo Telemetry, AST Inspection, Intel, CWE, and CVSS."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss
+from .cwe import CWEProfile, get_cwe_profile
+from .intel import AdvisoryIntel, enrich_advisory
+from .model import (
+    AuditEntry,
+    CarverVScore,
+    MT_TAU_D_MINUTES,
+    MitigationTempo,
+    SSVCInputs,
+    compute_ooda_metrics,
+)
+from .repo_intel import RepoTelemetry, collect_repo_telemetry
+
+
+def _clamp(val: int, lo: int = 1, hi: int = 5) -> int:
+    return max(lo, min(hi, int(round(val))))
+
+
+def _parse_package_override(pkg_str: Optional[str]) -> Optional[Tuple[str, str]]:
+    if not pkg_str:
+        return None
+    if ":" not in pkg_str:
+        raise ValueError(f"Package override must be 'ecosystem:name' (e.g. 'pypi:requests'), got {pkg_str!r}")
+    eco, name = pkg_str.split(":", 1)
+    return eco.strip().lower(), name.strip()
+
+
+@dataclass
+class AutoAssessment:
+    repo: RepoTelemetry
+    cwe: CWEProfile
+    cvss: ParsedCVSS
+    carver_v: CarverVScore
+    standalone_cvss_with_mt: Optional[str]   # None in hybrid mode for numeric-only CBS scores
+    mt_overlay: str                          # Always populated (full vector/MT:x or CBS:x/MT:y)
+    mt_overlay_mode: str                     # hybrid | prefix | compat
+    asset_archetype: str                     # service | library | infra | cli | unknown
+    advisory: Optional[AdvisoryIntel] = None
+    audit_trail: Dict[str, List[AuditEntry]] = field(default_factory=dict)
+    rationale: Dict[str, str] = field(default_factory=dict)
+    extra_factors: Dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        cv = self.carver_v
+        mt = cv.mitigation_tempo
+        assert cv.ooda is not None
+        assert cv.ssvc_inputs is not None
+
+        traffic_metrics: Dict[str, Any] = {
+            "stars": self.repo.stars,
+            "forks": self.repo.forks,
+            "watchers": self.repo.watchers,
+            "views_14d": self.repo.views_14d,
+            "unique_visitors_14d": self.repo.unique_visitors_14d,
+            "clones_14d": self.repo.clones_14d,
+            "unique_cloners_14d": self.repo.unique_cloners_14d,
+            "reach_index": self.repo.network_dependents_signal,
+            "days_since_last_push": self.repo.days_since_last_push,
+            "days_since_last_release": self.repo.days_since_last_release,
+            "releases_90d": self.repo.releases_90d,
+        }
+        if self.repo.registry is not None:
+            traffic_metrics["package_registry"] = {
+                "ecosystem": self.repo.registry.ecosystem,
+                "package": self.repo.registry.package_name,
+                "downloads_30d": self.repo.registry.downloads_30d,
+                "total_downloads": self.repo.registry.total_downloads,
+                "source": self.repo.registry.source,
+            }
+
+        advisory_block: Optional[Dict[str, Any]] = None
+        if self.advisory and (self.advisory.cve_id or self.advisory.ghsa_id):
+            advisory_block = {
+                "cve_id": self.advisory.cve_id,
+                "ghsa_id": self.advisory.ghsa_id,
+                "summary": self.advisory.summary,
+                "cvss_source": self.advisory.cvss_source,
+                "epss": self.advisory.epss,
+                "epss_percentile": self.advisory.epss_percentile,
+                "epss_date": self.advisory.epss_date,
+                "in_kev": self.advisory.in_kev,
+                "kev_due_date": self.advisory.kev_due_date,
+                "kev_ransomware": self.advisory.kev_ransomware,
+                "poc_reference_count": len(self.advisory.poc_references),
+                "sources_consulted": self.advisory.sources_consulted,
+            }
+
+        return {
+            "schema_version": "carver-v/1.0-draft",
+            "tool": {"name": "delta-t", "version": "0.2.0"},
+            "target_repo": self.repo.full_name,
+            "scoped_path": self.repo.inspection.scoped_path,
+            "asset_archetype": self.asset_archetype,
+            "visibility": self.repo.visibility,
+            "telemetry_confidence": self.repo.telemetry_confidence,
+            "traffic_source": self.repo.traffic_source,
+            "traffic_metrics": traffic_metrics,
+            "code_inspection": {
+                "files_scanned": self.repo.inspection.files_scanned,
+                "has_ci_workflows": self.repo.has_ci_workflows,
+                "has_ci_test_execution": self.repo.has_ci_test_execution,
+                "has_cd_deploy_pipeline": self.repo.has_cd_deploy_pipeline,
+                "has_verified_tests": self.repo.has_automated_tests,
+                "verified_guardrails": sorted(self.repo.verified_guardrail_classes),
+                "guardrail_evidence": self.repo.inspection.guardrail_evidence,
+                "crown_jewel_markers": self.repo.crown_jewel_markers,
+                "crown_jewel_evidence": self.repo.inspection.crown_jewel_evidence,
+            },
+            "advisory": advisory_block,
+            "inputs": {
+                "cwe": {
+                    "id": self.cwe.cwe_id,
+                    "name": self.cwe.name,
+                    "family": self.cwe.family,
+                    "member_cwes": list(self.cwe.member_cwes),
+                    "guardrail_classes": list(self.cwe.guardrail_classes),
+                },
+                "cvss": {
+                    "raw": self.cvss.raw,
+                    "canonical_vector": self.cvss.canonical_vector,
+                    "version": self.cvss.version,
+                    "base_score": self.cvss.base_score,
+                    "effective_score": self.cvss.effective_score,
+                    "macro_vector": self.cvss.macro_vector,
+                    "metrics_known": self.cvss.metrics_known,
+                },
+                "extra_factors": self.extra_factors,
+            },
+            "standalone_mitigation_tempo": {
+                "token": mt.vector_token,
+                "score": mt.score,
+                "label": mt.label,
+                "est_80pct_minutes": mt.est_80pct_minutes,
+                "eta": mt.eta,
+                "overlay_mode": self.mt_overlay_mode,
+                "cvss_plus_mt_vector": self.standalone_cvss_with_mt,
+                "mt_overlay": self.mt_overlay,
+                "matched_guardrails": list(mt.matched_guardrails),
+                "recommended_80pct_action": mt.recommended_80pct_action,
+            },
+            "delta_t": cv.ooda.to_dict(),
+            "carver_v": {
+                "vector": cv.vector_string,
+                "raw_total": cv.raw_total,
+                "max_total": 30,
+                "normalized_10": cv.normalized_index,
+                "axes": {
+                    "C_criticality": cv.criticality,
+                    "A_accessibility": cv.accessibility,
+                    "R_recuperability": cv.recuperability,
+                    "V_vulnerability": cv.vulnerability,
+                    "E_effect": cv.effect,
+                    "Rz_recognizability": cv.recognizability,
+                    "MT_mitigation_tempo": mt.score,
+                },
+                "priority_tier": cv.priority_tier,
+                "gov_cisa_ssvc_decision": cv.ssvc_decision,
+                "ssvc_decision_tree": cv.ssvc_inputs.to_dict(),
+                "operational_dispatch": cv.operational_dispatch,
+                "recommended_sla": cv.bod_22_01_sla,
+                "ooda_tempo_status": cv.ooda_advantage,
+            },
+            "audit_trail": {
+                axis: [entry.to_dict() for entry in entries]
+                for axis, entries in self.audit_trail.items()
+            },
+            "rationale": self.rationale,
+            "notes": list(self.repo.notes) + (list(self.advisory.notes) if self.advisory else []),
+        }
+
+
+def assess_vulnerability(
+    *,
+    repo_target: str,
+    cwe: Union[str, Sequence[str], None] = None,
+    cvss: Optional[str] = None,
+    cve: Optional[str] = None,
+    ghsa: Optional[str] = None,
+    subpath: Optional[str] = None,
+    asset_type: str = "auto",              # auto, service, library, infra, cli
+    exposure: str = "auto",                # auto, internet, auth-internet, internal, airgapped
+    mission_tier: str = "auto",            # auto, hvasset, prod, internal, sandbox
+    data_sensitivity: str = "auto",        # auto, secrets-pii, regulated, standard, public
+    epss: Optional[float] = None,          # 0.0 .. 1.0
+    in_kev: Optional[bool] = None,         # None = use advisory intel (default False)
+    has_poc: Optional[bool] = None,        # None = use advisory intel (default False)
+    has_waf_or_flag: Optional[bool] = None,# Explicit override for edge/flag guardrail
+    mt_overlay_mode: str = "hybrid",       # hybrid | prefix | compat
+    compat_cvss_version: str = "3.1",      # 3.0 | 3.1 | 4.0 (used only in compat mode for numeric CBS)
+    package: Optional[str] = None,         # Optional "ecosystem:name" override (e.g. "pypi:requests")
+    github_token: Optional[str] = None,
+    nvd_api_key: Optional[str] = None,
+    kev_file: Optional[str] = None,
+    offline: bool = False,
+    use_cache: bool = True,
+) -> AutoAssessment:
+    """Compute Δt + CARVER-V/MT with line-by-line auditability, anti-gaming invariants, and live enrichment."""
+    if epss is not None and not (0.0 <= float(epss) <= 1.0):
+        raise ValueError(f"EPSS probability must be in [0.0, 1.0], got {epss}")
+    if asset_type not in ("auto", "service", "library", "infra", "cli"):
+        raise ValueError(f"Invalid asset_type: {asset_type!r}")
+    if exposure not in ("auto", "internet", "auth-internet", "internal", "airgapped"):
+        raise ValueError(f"Invalid exposure: {exposure!r}")
+    if mission_tier not in ("auto", "hvasset", "prod", "internal", "sandbox"):
+        raise ValueError(f"Invalid mission_tier: {mission_tier!r}")
+    if data_sensitivity not in ("auto", "secrets-pii", "regulated", "standard", "public"):
+        raise ValueError(f"Invalid data_sensitivity: {data_sensitivity!r}")
+
+    # 0. Advisory auto-enrichment (--cve / --ghsa)
+    advisory: Optional[AdvisoryIntel] = None
+    if cve or ghsa:
+        advisory = enrich_advisory(
+            cve=cve,
+            ghsa=ghsa,
+            github_token=github_token,
+            nvd_api_key=nvd_api_key,
+            kev_file=kev_file,
+            offline=offline,
+            use_cache=use_cache,
+        )
+
+    # Resolve effective CWE, CVSS, EPSS, KEV, PoC (explicit caller flags override advisory intel)
+    effective_cwe_input: Union[str, Sequence[str], None] = cwe
+    if not effective_cwe_input and advisory and advisory.cwes:
+        effective_cwe_input = advisory.cwes
+
+    effective_cvss_input: Optional[str] = cvss
+    if not effective_cvss_input and advisory:
+        if advisory.cvss_vector:
+            effective_cvss_input = advisory.cvss_vector
+        elif advisory.cvss_score is not None:
+            effective_cvss_input = str(advisory.cvss_score)
+    if not effective_cvss_input:
+        raise ValueError(
+            "CVSS score/vector is required (provide --cvss directly, or --cve/--ghsa with reachable advisory data)."
+        )
+
+    effective_epss = float(epss) if epss is not None else (advisory.epss if advisory else None)
+    effective_kev = bool(in_kev) if in_kev is not None else bool(advisory.in_kev if advisory else False)
+    effective_poc = bool(has_poc) if has_poc is not None else bool(advisory.has_poc_reference if advisory else False)
+
+    pkg_override = _parse_package_override(package)
+    tel = collect_repo_telemetry(
+        repo_target,
+        subpath=subpath,
+        github_token=github_token,
+        package_override=pkg_override,
+        advisory_packages=advisory.affected_packages if advisory else None,
+        offline=offline,
+        use_cache=use_cache,
+    )
+    cwe_prof = get_cwe_profile(effective_cwe_input)
+    cvss_parsed = parse_cvss(effective_cvss_input)
+
+    archetype = tel.inspection.detected_archetype if asset_type == "auto" else asset_type
+    audit: Dict[str, List[AuditEntry]] = {
+        "C_criticality": [],
+        "A_accessibility": [],
+        "R_recuperability": [],
+        "V_vulnerability": [],
+        "E_effect": [],
+        "Rz_recognizability": [],
+        "MT_mitigation_tempo": [],
+    }
+
+    def _log(axis: str, rule_id: str, signal: str, effect: str, source: str) -> None:
+        audit[axis].append(AuditEntry(rule_id=rule_id, signal=signal, effect=effect, source=source))
+
+    # --- 1. CRITICALITY (C) ---
+    c_score = 2
+    if mission_tier == "hvasset":
+        c_score = 5
+        _log("C_criticality", "C-HVA", "Federal High-Value Asset (HVA / FISMA High)", "set=5", "context")
+    elif mission_tier == "prod":
+        c_score = 4
+        _log("C_criticality", "C-PROD", "Production mission tier", "set=4", "context")
+    elif mission_tier == "internal":
+        c_score = 3
+        _log("C_criticality", "C-INT", "Internal operational tier", "set=3", "context")
+    elif mission_tier == "sandbox":
+        c_score = 1
+        _log("C_criticality", "C-SANDBOX", "Sandbox / non-production tier", "set=1", "context")
+    else:
+        _log("C_criticality", "C-BASE", "Baseline repository criticality", "base=2", "default")
+
+    if mission_tier != "sandbox":
+        if tel.crown_jewel_markers:
+            cj_target = min(5, 2 + len(tel.crown_jewel_markers))
+            if cj_target > c_score:
+                c_score = cj_target
+            _log(
+                "C_criticality",
+                "C-CROWN",
+                f"Verified crown-jewel domains: {', '.join(tel.crown_jewel_markers)}",
+                f"floor={cj_target}",
+                "code-inspection",
+            )
+        # Registry adoption elevates criticality for distributed libraries (not meme stars!)
+        if tel.registry is not None:
+            dl = tel.registry.downloads_30d
+            if dl >= 1_000_000:
+                c_score = max(c_score, 5)
+                _log("C_criticality", "C-REG-HIGH", f"{tel.registry.ecosystem}:{tel.registry.package_name} {dl:,} 30d downloads", "floor=5", tel.registry.source)
+            elif dl >= 50_000:
+                c_score = max(c_score, 4)
+                _log("C_criticality", "C-REG-MED", f"{tel.registry.ecosystem}:{tel.registry.package_name} {dl:,} 30d downloads", "floor=4", tel.registry.source)
+        elif archetype == "library" and ((tel.clones_14d or 0) >= 200 or (tel.forks or 0) >= 100):
+            c_score = max(c_score, 4)
+            _log("C_criticality", "C-LIB-REACH", f"Library downstream adoption (forks={tel.forks}, 14d_clones={tel.clones_14d})", "floor=4", tel.traffic_source)
+        elif mission_tier == "auto" and tel.visibility == "public" and archetype == "library":
+            c_score = max(c_score, 3)
+            _log("C_criticality", "C-PUB-LIB", "Publicly distributed library", "floor=3", "github-metadata")
+
+        if data_sensitivity == "secrets-pii":
+            c_score = 5
+            _log("C_criticality", "C-DATA-PII", "Secrets / PII data classification", "set=5", "context")
+        elif data_sensitivity == "regulated":
+            c_score = max(c_score, 4)
+            _log("C_criticality", "C-DATA-REG", "Regulated data classification", "floor=4", "context")
+        if cvss_parsed.safety_impact:
+            c_score = 5
+            _log("C_criticality", "C-SAFETY", "CVSS 4.0 Safety impact (S:P / MSI:S / MSA:S)", "set=5", "cvss")
+    else:
+        # Sandbox invariant: never exceeds C=2, even if KEV or public stars
+        if data_sensitivity == "secrets-pii":
+            c_score = 2
+            _log("C_criticality", "C-SANDBOX-PII", "Secrets/PII reported in sandbox (capped at 2; verify isolation)", "cap=2", "context")
+        if cvss_parsed.safety_impact:
+            c_score = 5
+            _log("C_criticality", "C-SAFETY-OVERRIDE", "Physical safety impact overrides sandbox cap", "set=5", "cvss")
+
+    c_score = _clamp(c_score)
+
+    # --- 2. ACCESSIBILITY (A) ---
+    if cvss_parsed.metrics_known and cvss_parsed.attack_vector:
+        a_score = {"N": 5, "A": 3, "L": 2, "P": 1}[cvss_parsed.attack_vector]
+        _log("A_accessibility", "A-CVSS-AV", f"CVSS Attack Vector={cvss_parsed.attack_vector}", f"base={a_score}", "cvss")
+        if cvss_parsed.privileges_required == "H":
+            a_score -= 1
+            _log("A_accessibility", "A-CVSS-PRH", "High privileges required (PR:H)", "-1", "cvss")
+        elif cvss_parsed.privileges_required == "L" and cvss_parsed.user_interaction in ("R", "P", "A"):
+            a_score -= 1
+            _log("A_accessibility", "A-CVSS-PRL-UI", "Low privileges + user interaction compound barrier", "-1", "cvss")
+        if cvss_parsed.user_interaction in ("R", "A"):
+            a_score -= 1
+            _log("A_accessibility", "A-CVSS-UI", f"User interaction required (UI:{cvss_parsed.user_interaction})", "-1", "cvss")
+        elif cvss_parsed.user_interaction == "P":
+            a_score -= 1
+            _log("A_accessibility", "A-CVSS-UIP", "Passive user interaction required (CVSS 4.0 UI:P)", "-1", "cvss")
+    else:
+        # Numeric CBS fallback: do not fabricate AV:N; use neutral severity-band estimate
+        a_score = 4 if cvss_parsed.base_score >= 8.0 else (3 if cvss_parsed.base_score >= 4.0 else 2)
+        _log("A_accessibility", "A-CBS-EST", f"Numeric-only CBS={cvss_parsed.base_score} (AV unknown)", f"base={a_score}", "cvss-numeric")
+
+    if exposure == "airgapped":
+        a_score = 1
+        _log("A_accessibility", "A-EXP-AIRGAP", "Air-gapped enclave deployment", "set=1", "context")
+    elif exposure == "internal":
+        a_score = min(a_score, 3)
+        _log("A_accessibility", "A-EXP-INT", "Internal segmented network", "cap=3", "context")
+    elif exposure == "auth-internet":
+        a_score = min(a_score, 4)
+        _log("A_accessibility", "A-EXP-AUTH", "Authenticated internet ingress", "cap=4", "context")
+    elif exposure == "internet":
+        # Anti-gaming invariant: internet host exposure NEVER promotes Local/Physical AV to remote A=5!
+        if cvss_parsed.metrics_known and cvss_parsed.attack_vector in ("L", "P"):
+            max_local = 2 if cvss_parsed.attack_vector == "L" else 1
+            a_score = min(a_score, max_local)
+            _log(
+                "A_accessibility",
+                "A-INV-LOCAL",
+                f"Internet host cannot promote AV:{cvss_parsed.attack_vector} to network-remote",
+                f"cap={max_local}",
+                "invariant",
+            )
+        elif cvss_parsed.metrics_known and cvss_parsed.attack_vector == "A":
+            a_score = min(a_score, 3)
+            _log("A_accessibility", "A-INV-ADJ", "Adjacent-network AV:A capped at 3 despite internet host", "cap=3", "invariant")
+        else:
+            target_a = 5 if (cvss_parsed.privileges_required in ("N", None) and cvss_parsed.user_interaction in ("N", None)) else 4
+            a_score = max(a_score, target_a)
+            _log("A_accessibility", "A-EXP-INET", "Confirmed internet-facing network ingress", f"floor={target_a}", "context")
+
+    a_score = _clamp(a_score)
+
+    # --- 3. RECUPERABILITY (R) [5 = irreversible exfil / burned keys; 1 = stateless restart] ---
+    r_score = cwe_prof.recuperability_floor
+    _log("R_recuperability", "R-CWE", f"{cwe_prof.cwe_id} ({cwe_prof.name}) irreversibility floor", f"base={r_score}", "cwe")
+
+    avail_only_cvss = (
+        cvss_parsed.metrics_known
+        and cvss_parsed.avail_impact == "H"
+        and cvss_parsed.conf_impact == "N"
+        and cvss_parsed.integ_impact == "N"
+    )
+    if cvss_parsed.metrics_known:
+        if cvss_parsed.conf_impact == "H" and cvss_parsed.integ_impact == "H":
+            r_score = max(r_score, 5)
+            _log("R_recuperability", "R-CVSS-CIH", "High Confidentiality + High Integrity loss (irreversible state/data burn)", "floor=5", "cvss")
+        elif cvss_parsed.conf_impact == "H":
+            r_score = max(r_score, 4)
+            _log("R_recuperability", "R-CVSS-CH", "High Confidentiality impact (exfiltrated data cannot be un-leaked)", "floor=4", "cvss")
+        elif avail_only_cvss:
+            r_score = min(r_score, 2)
+            _log("R_recuperability", "R-CVSS-AVAIL", "Availability-only impact (stateless restart / rate-limit recovery)", "cap=2", "cvss")
+    else:
+        _log("R_recuperability", "R-CBS-PRESERVE", "Numeric-only CBS preserves CWE recuperability without fabricating CIA", "no-change", "invariant")
+
+    # CVSS v4.0 native Supplemental Recovery (R: A/U/I)
+    if cvss_parsed.recovery == "I":
+        r_score = 5
+        _log("R_recuperability", "R-CVSS4-RI", "CVSS 4.0 Recovery=Irrecoverable (R:I)", "set=5", "cvss4")
+    elif cvss_parsed.recovery == "U":
+        r_score = max(r_score, 3)
+        _log("R_recuperability", "R-CVSS4-RU", "CVSS 4.0 Recovery=User-assisted (R:U)", "floor=3", "cvss4")
+    elif cvss_parsed.recovery == "A" and data_sensitivity != "secrets-pii" and cvss_parsed.conf_impact != "H":
+        r_score = min(r_score, 2)
+        _log("R_recuperability", "R-CVSS4-RA", "CVSS 4.0 Recovery=Automatic (R:A)", "cap=2", "cvss4")
+
+    if data_sensitivity == "secrets-pii" and not cwe_prof.is_availability_only and not avail_only_cvss:
+        r_score = 5
+        _log("R_recuperability", "R-DATA-PII", "Secrets/PII compromise requires full credential/identity rotation", "set=5", "context")
+
+    r_score = _clamp(r_score)
+
+    # --- 4. VULNERABILITY / WEAPONIZATION VELOCITY (V) ---
+    v_score = cwe_prof.weaponization_prior
+    _log("V_vulnerability", "V-CWE", f"{cwe_prof.cwe_id} agent-weaponization prior", f"base={v_score}", "cwe")
+
+    if cvss_parsed.metrics_known and (cvss_parsed.attack_complexity == "H" or cvss_parsed.attack_requirements == "P"):
+        v_score -= 1
+        _log("V_vulnerability", "V-CVSS-COMPLEX", "High attack complexity (AC:H) or preconditions (AT:P)", "-1", "cvss")
+
+    if cvss_parsed.automatable == "Y":
+        v_score = max(v_score, 5)
+        _log("V_vulnerability", "V-CVSS4-AUY", "CVSS 4.0 Automatable=Yes (AU:Y)", "floor=5", "cvss4")
+    elif cvss_parsed.automatable == "N" and not (effective_kev or effective_poc):
+        v_score -= 1
+        _log("V_vulnerability", "V-CVSS4-AUN", "CVSS 4.0 Automatable=No (AU:N)", "-1", "cvss4")
+
+    if effective_kev or cvss_parsed.exploit_maturity == "A":
+        v_score = 5
+        _log("V_vulnerability", "V-ACTIVE", "Active exploitation confirmed (CISA KEV or CVSS E:A)", "set=5", "threat-intel")
+    elif effective_poc or cvss_parsed.exploit_maturity == "P":
+        v_score = max(v_score, 4 if cvss_parsed.attack_complexity == "H" else 5)
+        _log("V_vulnerability", "V-POC", "Deterministic PoC / exploit reference confirmed", f"floor={v_score}", "threat-intel")
+
+    if effective_epss is not None:
+        if effective_epss >= 0.50:
+            v_score = max(v_score, 5)
+            _log("V_vulnerability", "V-EPSS-HIGH", f"High EPSS exploitation probability ({effective_epss:.4f})", "floor=5", "first-epss")
+        elif effective_epss >= 0.15:
+            v_score = max(v_score, 4)
+            _log("V_vulnerability", "V-EPSS-ELEV", f"Elevated EPSS probability ({effective_epss:.4f})", "floor=4", "first-epss")
+        elif effective_epss < 0.01 and not (effective_kev or effective_poc or cvss_parsed.exploit_maturity in ("A", "P")):
+            v_score -= 1
+            _log("V_vulnerability", "V-EPSS-LOW", f"Very low EPSS exploitation probability ({effective_epss:.4f})", "-1", "first-epss")
+
+    v_score = _clamp(v_score)
+
+    # --- 5. EFFECT / BLAST RADIUS (E) ---
+    e_score = cwe_prof.effect_floor
+    _log("E_effect", "E-CWE", f"{cwe_prof.cwe_id} blast-radius floor", f"base={e_score}", "cwe")
+
+    # Mission & Data blast radius (Anti-gaming invariant: Private Federal HVA >= Meme Repo!)
+    if mission_tier == "hvasset":
+        hva_floor = 5 if (data_sensitivity == "secrets-pii" or not cwe_prof.is_availability_only) else 4
+        e_score = max(e_score, hva_floor)
+        _log("E_effect", "E-HVA", "Federal HVA mission-critical operational blast radius", f"floor={hva_floor}", "context")
+    elif mission_tier == "prod" and data_sensitivity in ("secrets-pii", "regulated"):
+        e_score = max(e_score, 4)
+        _log("E_effect", "E-PROD-DATA", f"Production service handling {data_sensitivity} data", "floor=4", "context")
+    elif mission_tier == "sandbox":
+        sb_cap = 3 if data_sensitivity == "secrets-pii" else 2
+        e_score = min(e_score, sb_cap)
+        _log("E_effect", "E-SANDBOX", "Sandbox deployment constrains operational blast radius", f"cap={sb_cap}", "context")
+
+    if cvss_parsed.safety_impact:
+        e_score = 5
+        _log("E_effect", "E-SAFETY", "CVSS 4.0 Safety impact", "set=5", "cvss4")
+    elif cvss_parsed.scope_changed and mission_tier != "sandbox":
+        e_score = max(e_score, 5)
+        _log("E_effect", "E-SCOPE", "CVSS Scope/High-Subsequent-System change (cross-boundary pivot)", "floor=5", "cvss")
+    elif cvss_parsed.subsequent_any and not cvss_parsed.subsequent_high and mission_tier != "sandbox":
+        e_score = min(4, max(e_score, e_score + 1))
+        _log("E_effect", "E-SUB-LOW", "CVSS 4.0 Low Subsequent-System impact (SC/SI/SA:L)", "+1 (max 4)", "cvss4")
+
+    # Ecosystem supply-chain fan-out (ONLY real adoption metrics — registry downloads, clones, forks — never raw meme stars!)
+    if mission_tier != "sandbox":
+        if tel.registry is not None:
+            dl = tel.registry.downloads_30d
+            if dl >= 1_000_000:
+                e_score = max(e_score, 5)
+                _log("E_effect", "E-REG-HIGH", f"Massive supply-chain reach ({tel.registry.package_name}: {dl:,} 30d downloads)", "floor=5", tel.registry.source)
+            elif dl >= 50_000:
+                e_score = max(e_score, 4)
+                _log("E_effect", "E-REG-MED", f"Significant supply-chain reach ({tel.registry.package_name}: {dl:,} 30d downloads)", "floor=4", tel.registry.source)
+        elif archetype in ("library", "infra", "cli", "unknown"):
+            clones = tel.clones_14d or 0
+            forks = tel.forks or 0
+            if clones >= 200 or forks >= 100:
+                target_e = 5 if archetype == "library" else 4
+                e_score = max(e_score, target_e)
+                _log("E_effect", "E-SUPPLY-HIGH", f"High downstream clone/fork fan-out (forks={forks}, 14d_clones={clones})", f"floor={target_e}", tel.traffic_source)
+            elif clones >= 30 or forks >= 15:
+                e_score = max(e_score, 4)
+                _log("E_effect", "E-SUPPLY-MED", f"Active downstream clone/fork fan-out (forks={forks}, 14d_clones={clones})", "floor=4", tel.traffic_source)
+
+    e_score = _clamp(e_score)
+
+    # --- 6. RECOGNIZABILITY / MACHINE DISCOVERABILITY (Rz) ---
+    rz_score = cwe_prof.recognizability_prior
+    _log("Rz_recognizability", "RZ-CWE", f"{cwe_prof.cwe_id} scanner/LLM pattern recognizability", f"base={rz_score}", "cwe")
+
+    if tel.visibility == "public":
+        rz_score = max(rz_score, 4)
+        _log("Rz_recognizability", "RZ-PUBLIC", "Confirmed public source repo (adversary LLM/AST auditability)", "floor=4", "github-metadata")
+        if (tel.clones_14d or 0) >= 25 or (tel.views_14d or 0) >= 100 or (tel.registry is not None and tel.registry.downloads_30d >= 50_000):
+            rz_score = 5
+            _log("Rz_recognizability", "RZ-TRAFFIC", "High public visibility/download velocity accelerates discovery", "set=5", tel.traffic_source)
+    elif tel.visibility == "private":
+        rz_score = max(1, rz_score - 1)
+        _log("Rz_recognizability", "RZ-PRIVATE", "Private repo limits white-box adversary AST visibility", "-1", "github-metadata")
+    else:
+        _log("Rz_recognizability", "RZ-VIS-UNK", "Repository visibility unknown (local/offline); no public inflation applied", "no-change", "invariant")
+
+    if effective_kev or (effective_epss is not None and effective_epss >= 0.30):
+        rz_score = 5
+        _log("Rz_recognizability", "RZ-FEED", "Publicly fingerprinted across active threat feeds (KEV / high EPSS)", "set=5", "threat-intel")
+
+    rz_score = _clamp(rz_score)
+
+    # --- 7. MITIGATION TEMPO (MT) — Verified Anti-Gaming Defender OODA Speed ---
+    mt_points = 2
+    _log("MT_mitigation_tempo", "MT-BASE", "Baseline manual engineering patch & release cycle", "base=2", "default")
+
+    if tel.has_ci_test_execution:
+        mt_points += 1
+        ev = "; ".join(tel.inspection.ci_evidence[:2]) or "verified test runner in CI"
+        _log("MT_mitigation_tempo", "MT-CI-TESTS", f"CI workflow executes real tests ({ev})", "+1", "code-inspection")
+    elif tel.has_ci_workflows:
+        _log("MT_mitigation_tempo", "MT-CI-NO-TESTS", "CI workflows present but no verified test runner command found", "+0", "code-inspection")
+
+    if tel.has_automated_tests:
+        mt_points += 1
+        ev = ", ".join(tel.inspection.test_evidence[:2])
+        _log("MT_mitigation_tempo", "MT-TESTS", f"Verified automated test suite ({ev})", "+1", "code-inspection")
+
+    # Determine verified CWE-compatible fast containment guardrails
+    observed_guards = set(tel.verified_guardrail_classes)
+    if has_waf_or_flag is True:
+        observed_guards.update({"edge-waf", "feature-flag", "gateway-auth", "rate-limit"})
+        _log("MT_mitigation_tempo", "MT-WAF-OVERRIDE", "Operator confirmed edge WAF / feature-flag capability (--waf)", "declared", "context")
+    elif has_waf_or_flag is False:
+        observed_guards.difference_update({"edge-waf", "feature-flag", "gateway-auth", "rate-limit"})
+
+    cwe_fast_guards = set(cwe_prof.guardrail_classes) - {"code-rebuild-only"}
+    matched_guards = sorted(observed_guards & cwe_fast_guards)
+
+    if matched_guards:
+        mt_points += 1
+        ev_items: List[str] = []
+        for g in matched_guards:
+            ev_items.extend(tel.inspection.guardrail_evidence.get(g, [g])[:1])
+        _log(
+            "MT_mitigation_tempo",
+            "MT-GUARDRAIL",
+            f"CWE-compatible 80% guardrail primitive verified ({', '.join(matched_guards)}: {'; '.join(ev_items[:3])})",
+            "+1",
+            "code-inspection",
+        )
+    elif observed_guards and cwe_fast_guards:
+        _log(
+            "MT_mitigation_tempo",
+            "MT-GUARD-MISMATCH",
+            f"Detected {', '.join(sorted(observed_guards))}, but {cwe_prof.cwe_id} requires {', '.join(sorted(cwe_fast_guards))}",
+            "+0",
+            "invariant",
+        )
+
+    # Bonus note for verified CD deploy automation (can recover +1 if tests exist & CI test runner undetected remotely)
+    if tel.has_cd_deploy_pipeline:
+        _log("MT_mitigation_tempo", "MT-CD", "Automated CD/release pipeline detected", "verified", "code-inspection")
+
+    # Release / push pipeline warmth (never fabricates '7d' when unknown!)
+    if tel.days_since_last_push is not None:
+        if tel.days_since_last_push > 180:
+            mt_points -= 1
+            _log("MT_mitigation_tempo", "MT-COLD", f"Cold repository ({tel.days_since_last_push}d since last push)", "-1", "git-velocity")
+        elif tel.days_since_last_push <= 14:
+            _log("MT_mitigation_tempo", "MT-WARM", f"Active commit pipeline ({tel.days_since_last_push}d since last push)", "verified", "git-velocity")
+    else:
+        _log("MT_mitigation_tempo", "MT-RECENCY-UNK", "Last push recency unavailable (no adjustment)", "+0", "telemetry")
+
+    # Hard feasibility caps
+    if cwe_prof.guardrail_classes == ("code-rebuild-only",):
+        mt_points = min(mt_points, 3)
+        _log("MT_mitigation_tempo", "MT-CAP-REBUILD", f"{cwe_prof.cwe_id} requires source rebuild/redeploy (no edge-only guardrail)", "cap=3", "invariant")
+    elif cwe_prof.family == "memory-safety" and not matched_guards:
+        mt_points = min(mt_points, 3)
+        _log("MT_mitigation_tempo", "MT-CAP-MEM", "Memory-safety rebuild required without verified runtime feature toggle", "cap=3", "invariant")
+
+    if cvss_parsed.response_effort == "H":
+        mt_points = min(mt_points, 3)
+        _log("MT_mitigation_tempo", "MT-CVSS4-REH", "CVSS 4.0 Provider Response Effort=High (RE:H)", "cap=3", "cvss4")
+
+    mt_score = _clamp(mt_points)
+    tau_d_minutes = MT_TAU_D_MINUTES[mt_score]
+    guardrail_type = {
+        5: "autonomous-guardrail",
+        4: "rapid-ci-hotfix",
+        3: "standard-engineering-patch",
+        2: "heavy-refactor",
+        1: "architectural-redesign",
+    }[mt_score]
+
+    # --- 8. TRUE CISA SSVC 4-FACTOR DECISION TREE ---
+    ssvc_exp = (
+        "active"
+        if (effective_kev or cvss_parsed.exploit_maturity == "A" or (effective_epss is not None and effective_epss >= 0.70))
+        else (
+            "poc"
+            if (effective_poc or cvss_parsed.exploit_maturity == "P" or (effective_epss is not None and effective_epss >= 0.15))
+            else "none"
+        )
+    )
+    if cvss_parsed.automatable == "N":
+        ssvc_auto = "no"
+    elif cvss_parsed.automatable == "Y":
+        ssvc_auto = "yes"
+    else:
+        ssvc_auto = "yes" if (a_score >= 4 and v_score >= 4 and rz_score >= 4) else "no"
+
+    ssvc_tech = (
+        "total"
+        if (
+            (cvss_parsed.metrics_known and cvss_parsed.conf_impact == "H" and cvss_parsed.integ_impact == "H")
+            or cvss_parsed.scope_changed
+            or r_score >= 5
+            or (e_score >= 5 and r_score >= 4)
+        )
+        else "partial"
+    )
+    if mission_tier == "sandbox" and not cvss_parsed.safety_impact:
+        ssvc_miss = "low"
+    elif mission_tier == "hvasset" or cvss_parsed.safety_impact or c_score >= 5:
+        ssvc_miss = "high"
+    elif c_score >= 3:
+        ssvc_miss = "medium"
+    else:
+        ssvc_miss = "low"
+
+    ssvc_inputs = SSVCInputs(
+        exploitation=ssvc_exp,
+        automatable=ssvc_auto,
+        technical_impact=ssvc_tech,
+        mission_wellbeing=ssvc_miss,
+    )
+
+    # --- 9. UNIFIED Δt / ρ / λ_A / η OODA METRICS ---
+    ooda = compute_ooda_metrics(
+        mt_score=mt_score,
+        tau_d_minutes=tau_d_minutes,
+        accessibility=a_score,
+        vulnerability=v_score,
+        recognizability=rz_score,
+        in_kev=effective_kev,
+        has_poc=effective_poc,
+        exploit_maturity=cvss_parsed.exploit_maturity,
+        epss=effective_epss,
+        eta=0.80,
+    )
+
+    tempo = MitigationTempo(
+        score=mt_score,
+        est_80pct_minutes=tau_d_minutes,
+        guardrail_type=guardrail_type,
+        recommended_80pct_action=cwe_prof.fast_guardrail_hint,
+        matched_guardrails=tuple(matched_guards),
+        eta=0.80,
+    )
+    carver_score = CarverVScore(
+        criticality=c_score,
+        accessibility=a_score,
+        recuperability=r_score,
+        vulnerability=v_score,
+        effect=e_score,
+        recognizability=rz_score,
+        mitigation_tempo=tempo,
+        ssvc_inputs=ssvc_inputs,
+        ooda=ooda,
+    )
+
+    standalone_vec, mt_overlay = format_mt_overlay(
+        cvss_parsed,
+        mt_score,
+        mode=mt_overlay_mode,
+        compat_cvss_version=compat_cvss_version,
+    )
+
+    rationale = {
+        axis: "; ".join(f"{e.signal} [{e.effect}]" for e in entries)
+        for axis, entries in audit.items()
+    }
+
+    return AutoAssessment(
+        repo=tel,
+        cwe=cwe_prof,
+        cvss=cvss_parsed,
+        carver_v=carver_score,
+        standalone_cvss_with_mt=standalone_vec,
+        mt_overlay=mt_overlay,
+        mt_overlay_mode=mt_overlay_mode,
+        asset_archetype=archetype,
+        advisory=advisory,
+        audit_trail=audit,
+        rationale=rationale,
+        extra_factors={
+            "cve": advisory.cve_id if advisory else cve,
+            "ghsa": advisory.ghsa_id if advisory else ghsa,
+            "subpath": subpath,
+            "asset_type": asset_type,
+            "exposure": exposure,
+            "mission_tier": mission_tier,
+            "data_sensitivity": data_sensitivity,
+            "epss": effective_epss,
+            "in_kev": effective_kev,
+            "has_poc": effective_poc,
+            "has_waf_or_flag": has_waf_or_flag,
+            "offline": offline,
+        },
+    )

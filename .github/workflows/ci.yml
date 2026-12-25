@@ -1,4 +1,4 @@
-name: CARVER-V Self-Audit & Unit Tests
+name: Δt (delta-t) CI, Adversarial Tests & Action Self-Audit
 
 on:
   push:
@@ -6,32 +6,45 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      cve:
+        description: "Optional CVE ID (e.g. CVE-2021-44228)"
+        required: false
+        default: ""
       cwe:
         description: "CWE ID (e.g. CWE-89)"
-        required: true
+        required: false
         default: "CWE-89"
       cvss:
-        description: "CVSS v3.1 / v4.0 vector or numeric score"
-        required: true
-        default: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        description: "CVSS v3.0/v3.1/v4.0 vector or numeric score"
+        required: false
+        default: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y"
 
 jobs:
-  test-and-demo:
+  test-and-verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install carver-v (zero external runtime deps)
+      - name: Install delta-t (zero external runtime deps)
         run: pip install -e .
-      - name: Run unit tests
+      - name: Run full unit & adversarial invariant test suite
         run: python -m unittest discover -s tests -v
-      - name: Demo automated repo assessment
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify delta-t CLI + SARIF output (offline deterministic check)
         run: |
-          carver-v assess \
+          delta-t assess \
             --repo . \
             --cwe "${{ inputs.cwe || 'CWE-89' }}" \
-            --cvss "${{ inputs.cvss || 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }}"
+            --cvss "${{ inputs.cvss || 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y' }}" \
+            --offline \
+            --sarif-out delta-t.sarif
+      - name: Verify reusable GitHub Action self-run
+        uses: ./
+        with:
+          target-repo: "."
+          cve: ${{ inputs.cve }}
+          cwe: ${{ inputs.cwe || 'CWE-89' }}
+          cvss: ${{ inputs.cvss || 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y' }}
+          offline: "true"
+          sarif-file: "action-delta-t.sarif"

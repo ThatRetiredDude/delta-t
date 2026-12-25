@@ -3,16 +3,30 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "carver-v"
-version = "0.1.0"
-description = "CARVER-V + Mitigation Tempo (CARVER-V/MT): Automated target-centric vulnerability triage & CISA/DoD-ready action scoring."
+name = "delta-t"
+version = "0.2.0"
+description = "Δt (delta-t) — Defender vs. Attacker Time Margin (Δt = τ_A − τ_D). Automated CARVER-V vulnerability triage, Mitigation Tempo (MT), and CISA SSVC scoring."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "ThatRetiredDude" }]
 requires-python = ">=3.9"
-keywords = ["cvss", "cwe", "carver", "ssvc", "cisa", "vulnerability-management", "cyber-defense", "ooda"]
+keywords = [
+    "delta-t",
+    "carver-v",
+    "cvss",
+    "cvss4",
+    "cwe",
+    "epss",
+    "kev",
+    "ssvc",
+    "cisa",
+    "sarif",
+    "vulnerability-management",
+    "cyber-defense",
+    "ooda",
+]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Information Technology",
     "Intended Audience :: System Administrators",
     "License :: OSI Approved :: MIT License",
@@ -21,7 +35,13 @@ classifiers = [
 ]
 
 [project.scripts]
-carver-v = "carver_v.cli:main"
+delta-t = "delta_t.cli:main"
+carver-v = "delta_t.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/ThatRetiredDude/delta-t"
+Repository = "https://github.com/ThatRetiredDude/delta-t"
+Issues = "https://github.com/ThatRetiredDude/delta-t/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

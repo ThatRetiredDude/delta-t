@@ -1,0 +1,257 @@
+name: "Δt (delta-t) — CARVER-V/MT Vulnerability Tempo Assessment"
+description: "Compute Δt = τ_A − τ_D, CARVER-V/MT vectors, CISA SSVC decisions, and SARIF 2.1.0 directly on any repository, PR, or issue."
+author: "ThatRetiredDude"
+
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  target-repo:
+    description: "Target repository: '.' (current checkout), 'owner/repo', or GitHub URL."
+    required: false
+    default: "."
+  path:
+    description: "Optional monorepo subpath to scope code/crown-jewel inspection."
+    required: false
+    default: ""
+  cve:
+    description: "CVE ID (e.g. CVE-2024-3094) for automatic NVD/GHSA/EPSS/KEV enrichment."
+    required: false
+    default: ""
+  ghsa:
+    description: "GitHub Security Advisory ID (e.g. GHSA-xxxx-xxxx-xxxx)."
+    required: false
+    default: ""
+  cwe:
+    description: "CWE ID(s) (e.g. CWE-89 or CWE-89,CWE-20). Auto-filled if --cve/--ghsa provided."
+    required: false
+    default: ""
+  cvss:
+    description: "CVSS v3.0/v3.1/v4.0 vector or numeric score. Auto-filled if --cve/--ghsa provided."
+    required: false
+    default: ""
+  asset-type:
+    description: "Asset archetype: auto | service | library | infra | cli."
+    required: false
+    default: "auto"
+  package:
+    description: "Optional registry override as 'ecosystem:name' (e.g. 'pypi:requests')."
+    required: false
+    default: ""
+  exposure:
+    description: "Network exposure: auto | internet | auth-internet | internal | airgapped."
+    required: false
+    default: "auto"
+  mission-tier:
+    description: "Mission tier: auto | hvasset | prod | internal | sandbox."
+    required: false
+    default: "auto"
+  data-sensitivity:
+    description: "Data sensitivity: auto | secrets-pii | regulated | standard | public."
+    required: false
+    default: "auto"
+  mt-overlay-mode:
+    description: "Numeric CBS overlay mode: hybrid | prefix | compat."
+    required: false
+    default: "hybrid"
+  mt-only:
+    description: "Emit only standalone Mitigation Tempo overlay ('true' or 'false')."
+    required: false
+    default: "false"
+  offline:
+    description: "Disable outbound network calls ('true' or 'false')."
+    required: false
+    default: "false"
+  sarif-file:
+    description: "Optional path to write SARIF v2.1.0 output."
+    required: false
+    default: "delta-t.sarif"
+  comment:
+    description: "Post/update a sticky Markdown triage comment on PRs or Issues ('true' or 'false')."
+    required: false
+    default: "false"
+  fail-on-ssvc:
+    description: "Fail the step (exit 2) if CISA SSVC meets or exceeds: ACT | ATTEND | TRACK* | TRACK."
+    required: false
+    default: ""
+  github-token:
+    description: "GitHub token for repo telemetry, advisories, and PR/issue comments."
+    required: false
+    default: ${{ github.token }}
+  nvd-api-key:
+    description: "Optional NIST NVD API v2.0 key for higher rate limits."
+    required: false
+    default: ""
+
+outputs:
+  carver-vector:
+    description: "Full CARVER-V:1.0/.../MT:x vector string."
+    value: ${{ steps.run-delta-t.outputs.carver_vector }}
+  cvss-mt-vector:
+    description: "Strict CVSS+MT vector (empty when numeric-only CBS in hybrid mode)."
+    value: ${{ steps.run-delta-t.outputs.cvss_mt_vector }}
+  mt-overlay:
+    description: "Always-populated standalone MT overlay token (CVSS.../MT:x or CBS:x/MT:y)."
+    value: ${{ steps.run-delta-t.outputs.mt_overlay }}
+  mt-score:
+    description: "Mitigation Tempo score (1-5)."
+    value: ${{ steps.run-delta-t.outputs.mt_score }}
+  delta-t-human:
+    description: "Human-readable Δt clock margin (e.g. +44h or -3.5h)."
+    value: ${{ steps.run-delta-t.outputs.delta_t_human }}
+  rho:
+    description: "Dimensionless OODA dominance ratio ρ = τ_A / τ_D."
+    value: ${{ steps.run-delta-t.outputs.rho }}
+  ooda-status:
+    description: "OODA loop status: INSIDE | CONTESTED | BEHIND."
+    value: ${{ steps.run-delta-t.outputs.ooda_status }}
+  ssvc-decision:
+    description: "CISA SSVC Deployer Decision: ACT | ATTEND | TRACK* | TRACK."
+    value: ${{ steps.run-delta-t.outputs.ssvc_decision }}
+  raw-total:
+    description: "CARVER-V raw sum (6-30)."
+    value: ${{ steps.run-delta-t.outputs.raw_total }}
+  normalized-index:
+    description: "Normalized 0.0-10.0 CARVER-V index."
+    value: ${{ steps.run-delta-t.outputs.normalized_index }}
+  recommended-sla:
+    description: "Recommended OODA tempo SLA."
+    value: ${{ steps.run-delta-t.outputs.recommended_sla }}
+  sarif-path:
+    description: "Path to generated SARIF v2.1.0 report."
+    value: ${{ steps.run-delta-t.outputs.sarif_path }}
+  json-path:
+    description: "Path to generated JSON report."
+    value: ${{ steps.run-delta-t.outputs.json_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run Δt (delta-t) assessment
+      id: run-delta-t
+      shell: bash
+      env:
+        PYTHONPATH: "${{ github.action_path }}/src"
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        NVD_API_KEY: ${{ inputs.nvd-api-key }}
+        INPUT_TARGET_REPO: ${{ inputs.target-repo }}
+        INPUT_SUBPATH: ${{ inputs.path }}
+        INPUT_CVE: ${{ inputs.cve }}
+        INPUT_GHSA: ${{ inputs.ghsa }}
+        INPUT_CWE: ${{ inputs.cwe }}
+        INPUT_CVSS: ${{ inputs.cvss }}
+        INPUT_ASSET_TYPE: ${{ inputs.asset-type }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_EXPOSURE: ${{ inputs.exposure }}
+        INPUT_MISSION_TIER: ${{ inputs.mission-tier }}
+        INPUT_DATA_SENSITIVITY: ${{ inputs.data-sensitivity }}
+        INPUT_MT_OVERLAY_MODE: ${{ inputs.mt-overlay-mode }}
+        INPUT_MT_ONLY: ${{ inputs.mt-only }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_FAIL_ON_SSVC: ${{ inputs.fail-on-ssvc }}
+      run: |
+        python3 - <<'PYEOF'
+        import json
+        import os
+        from pathlib import Path
+        import sys
+
+        from delta_t.calculator import assess_vulnerability
+        from delta_t.cli import _SSVC_RANK, _render_markdown
+        from delta_t.sarif import assessment_to_sarif
+
+        def opt(name: str):
+            val = os.environ.get(name, "").strip()
+            return val or None
+
+        mt_only = os.environ.get("INPUT_MT_ONLY", "false").lower() == "true"
+        offline = os.environ.get("INPUT_OFFLINE", "false").lower() == "true"
+
+        res = assess_vulnerability(
+            repo_target=opt("INPUT_TARGET_REPO") or ".",
+            subpath=opt("INPUT_SUBPATH"),
+            cve=opt("INPUT_CVE"),
+            ghsa=opt("INPUT_GHSA"),
+            cwe=opt("INPUT_CWE"),
+            cvss=opt("INPUT_CVSS"),
+            asset_type=opt("INPUT_ASSET_TYPE") or "auto",
+            package=opt("INPUT_PACKAGE"),
+            exposure=opt("INPUT_EXPOSURE") or "auto",
+            mission_tier=opt("INPUT_MISSION_TIER") or "auto",
+            data_sensitivity=opt("INPUT_DATA_SENSITIVITY") or "auto",
+            mt_overlay_mode=opt("INPUT_MT_OVERLAY_MODE") or "hybrid",
+            offline=offline,
+        )
+
+        payload = res.to_dict()
+        json_path = Path("delta-t-report.json").resolve()
+        json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+        sarif_target = opt("INPUT_SARIF_FILE")
+        sarif_resolved = ""
+        if sarif_target:
+            sarif_path = Path(sarif_target).resolve()
+            sarif_path.parent.mkdir(parents=True, exist_ok=True)
+            sarif_path.write_text(json.dumps(assessment_to_sarif(res), indent=2) + "\n", encoding="utf-8")
+            sarif_resolved = str(sarif_path)
+
+        md = _render_markdown(res, mt_only=mt_only)
+        md_path = Path("delta-t-summary.md").resolve()
+        md_path.write_text(md + "\n", encoding="utf-8")
+
+        step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if step_summary:
+            with open(step_summary, "a", encoding="utf-8") as fh:
+                fh.write(md + "\n\n")
+
+        cv = res.carver_v
+        mt = cv.mitigation_tempo
+        gh_out = os.environ.get("GITHUB_OUTPUT")
+        if gh_out:
+            outputs = {
+                "carver_vector": cv.vector_string,
+                "cvss_mt_vector": res.standalone_cvss_with_mt or "",
+                "mt_overlay": res.mt_overlay,
+                "mt_score": str(mt.score),
+                "delta_t_human": cv.ooda.delta_t_human,
+                "rho": f"{cv.ooda.rho:.3f}",
+                "ooda_status": cv.ooda.status,
+                "ssvc_decision": cv.ssvc_decision,
+                "raw_total": str(cv.raw_total),
+                "normalized_index": f"{cv.normalized_index:.1f}",
+                "recommended_sla": cv.bod_22_01_sla,
+                "sarif_path": sarif_resolved,
+                "json_path": str(json_path),
+            }
+            with open(gh_out, "a", encoding="utf-8") as fh:
+                for k, v in outputs.items():
+                    fh.write(f"{k}={v}\n")
+
+        print(md)
+
+        fail_on = opt("INPUT_FAIL_ON_SSVC")
+        if fail_on and fail_on in _SSVC_RANK:
+            if _SSVC_RANK[cv.ssvc_decision] >= _SSVC_RANK[fail_on]:
+                print(f"::error::delta-t policy gate failed: SSVC={cv.ssvc_decision} >= {fail_on}")
+                sys.exit(2)
+        PYEOF
+
+    - name: Post or update sticky PR/Issue comment
+      if: ${{ always() && inputs.comment == 'true' && (github.event_name == 'pull_request' || github.event_name == 'issues') }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        ISSUE_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+      run: |
+        MARKER="<!-- delta-t-triage-comment -->"
+        BODY="${MARKER}"$'\n'"$(cat delta-t-summary.md)"
+        EXISTING_ID=$(gh api "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+          --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1 || true)
+        if [ -n "${EXISTING_ID}" ]; then
+          gh api --method PATCH "repos/${REPO}/issues/comments/${EXISTING_ID}" -f body="${BODY}" > /dev/null
+        else
+          gh api --method POST "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" -f body="${BODY}" > /dev/null
+        fi
