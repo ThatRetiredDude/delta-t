@@ -112,7 +112,7 @@ class TestAntiGamingInvariants(unittest.TestCase):
             (root / ".github" / "workflows").mkdir(parents=True)
             (root / ".github" / "workflows" / "ci.yml").write_text("run: pytest -q\n")
             (root / "tests").mkdir()
-            (root / "tests" / "test_app.py").write_text("def test_smoke():\n    assert True\n")
+            (root / "tests" / "test_app.py").write_text("def test_smoke():\n    assert 1 + 1 == 2\n")
             (root / "infra").mkdir()
             (root / "infra" / "waf.tf").write_text('resource "aws_wafv2_web_acl" "main" {}\n')
 

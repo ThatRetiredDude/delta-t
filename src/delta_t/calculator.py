@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from ._version import __version__
 from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss
 from .cwe import CWEProfile, get_cwe_profile
 from .intel import AdvisoryIntel, enrich_advisory
@@ -94,7 +96,7 @@ class AutoAssessment:
 
         return {
             "schema_version": "carver-v/1.0-draft",
-            "tool": {"name": "delta-t", "version": "0.2.0"},
+            "tool": {"name": "delta-t", "version": __version__},
             "target_repo": self.repo.full_name,
             "scoped_path": self.repo.inspection.scoped_path,
             "asset_archetype": self.asset_archetype,
@@ -202,8 +204,10 @@ def assess_vulnerability(
     use_cache: bool = True,
 ) -> AutoAssessment:
     """Compute Δt + CARVER-V/MT with line-by-line auditability, anti-gaming invariants, and live enrichment."""
-    if epss is not None and not (0.0 <= float(epss) <= 1.0):
-        raise ValueError(f"EPSS probability must be in [0.0, 1.0], got {epss}")
+    if epss is not None:
+        epss_f = float(epss)
+        if not (math.isfinite(epss_f) and 0.0 <= epss_f <= 1.0):
+            raise ValueError(f"EPSS probability must be finite and in [0.0, 1.0], got {epss!r}")
     if asset_type not in ("auto", "service", "library", "infra", "cli"):
         raise ValueError(f"Invalid asset_type: {asset_type!r}")
     if exposure not in ("auto", "internet", "auth-internet", "internal", "airgapped"):
@@ -345,9 +349,9 @@ def assess_vulnerability(
         if cvss_parsed.privileges_required == "H":
             a_score -= 1
             _log("A_accessibility", "A-CVSS-PRH", "High privileges required (PR:H)", "-1", "cvss")
-        elif cvss_parsed.privileges_required == "L" and cvss_parsed.user_interaction in ("R", "P", "A"):
+        elif cvss_parsed.privileges_required == "L" and cvss_parsed.user_interaction in ("R", "A"):
             a_score -= 1
-            _log("A_accessibility", "A-CVSS-PRL-UI", "Low privileges + user interaction compound barrier", "-1", "cvss")
+            _log("A_accessibility", "A-CVSS-PRL-UI", "Low privileges + active/required user interaction compound barrier", "-1", "cvss")
         if cvss_parsed.user_interaction in ("R", "A"):
             a_score -= 1
             _log("A_accessibility", "A-CVSS-UI", f"User interaction required (UI:{cvss_parsed.user_interaction})", "-1", "cvss")
@@ -369,7 +373,7 @@ def assess_vulnerability(
         a_score = min(a_score, 4)
         _log("A_accessibility", "A-EXP-AUTH", "Authenticated internet ingress", "cap=4", "context")
     elif exposure == "internet":
-        # Anti-gaming invariant: internet host exposure NEVER promotes Local/Physical AV to remote A=5!
+        # Anti-gaming invariant: internet host exposure NEVER promotes Local/Physical AV or overrides PR/UI barriers!
         if cvss_parsed.metrics_known and cvss_parsed.attack_vector in ("L", "P"):
             max_local = 2 if cvss_parsed.attack_vector == "L" else 1
             a_score = min(a_score, max_local)
@@ -383,10 +387,17 @@ def assess_vulnerability(
         elif cvss_parsed.metrics_known and cvss_parsed.attack_vector == "A":
             a_score = min(a_score, 3)
             _log("A_accessibility", "A-INV-ADJ", "Adjacent-network AV:A capped at 3 despite internet host", "cap=3", "invariant")
+        elif cvss_parsed.metrics_known:
+            _log(
+                "A_accessibility",
+                "A-EXP-INET",
+                "Confirmed internet-facing network ingress (preserving CVSS PR/UI barriers)",
+                "verified",
+                "context",
+            )
         else:
-            target_a = 5 if (cvss_parsed.privileges_required in ("N", None) and cvss_parsed.user_interaction in ("N", None)) else 4
-            a_score = max(a_score, target_a)
-            _log("A_accessibility", "A-EXP-INET", "Confirmed internet-facing network ingress", f"floor={target_a}", "context")
+            a_score = max(a_score, 5)
+            _log("A_accessibility", "A-EXP-INET", "Confirmed internet-facing network ingress (numeric CBS)", "floor=5", "context")
 
     a_score = _clamp(a_score)
 
@@ -485,14 +496,14 @@ def assess_vulnerability(
     if cvss_parsed.safety_impact:
         e_score = 5
         _log("E_effect", "E-SAFETY", "CVSS 4.0 Safety impact", "set=5", "cvss4")
-    elif cvss_parsed.scope_changed and mission_tier != "sandbox":
+    elif cvss_parsed.subsequent_high and mission_tier != "sandbox":
         e_score = max(e_score, 5)
-        _log("E_effect", "E-SCOPE", "CVSS Scope/High-Subsequent-System change (cross-boundary pivot)", "floor=5", "cvss")
+        _log("E_effect", "E-SCOPE", "CVSS High-Impact Scope / High-Subsequent-System change (cross-boundary pivot)", "floor=5", "cvss")
     elif cvss_parsed.subsequent_any and not cvss_parsed.subsequent_high and mission_tier != "sandbox":
         e_score = min(4, max(e_score, e_score + 1))
-        _log("E_effect", "E-SUB-LOW", "CVSS 4.0 Low Subsequent-System impact (SC/SI/SA:L)", "+1 (max 4)", "cvss4")
+        _log("E_effect", "E-SUB-LOW", "CVSS Low-Impact Scope / Subsequent-System impact (SC/SI/SA:L or S:C with C/I<H)", "+1 (max 4)", "cvss")
 
-    # Ecosystem supply-chain fan-out (ONLY real adoption metrics — registry downloads, clones, forks — never raw meme stars!)
+    # Ecosystem supply-chain fan-out (verified registry downloads for E=5; unverified forks capped <= 4)
     if mission_tier != "sandbox":
         if tel.registry is not None:
             dl = tel.registry.downloads_30d
@@ -506,12 +517,11 @@ def assess_vulnerability(
             clones = tel.clones_14d or 0
             forks = tel.forks or 0
             if clones >= 200 or forks >= 100:
-                target_e = 5 if archetype == "library" else 4
-                e_score = max(e_score, target_e)
-                _log("E_effect", "E-SUPPLY-HIGH", f"High downstream clone/fork fan-out (forks={forks}, 14d_clones={clones})", f"floor={target_e}", tel.traffic_source)
-            elif clones >= 30 or forks >= 15:
                 e_score = max(e_score, 4)
-                _log("E_effect", "E-SUPPLY-MED", f"Active downstream clone/fork fan-out (forks={forks}, 14d_clones={clones})", "floor=4", tel.traffic_source)
+                _log("E_effect", "E-SUPPLY-HIGH", f"High downstream clone/fork fan-out without verified registry downloads (forks={forks}, 14d_clones={clones})", "floor=4", tel.traffic_source)
+            elif clones >= 30 or forks >= 15:
+                e_score = max(e_score, 3)
+                _log("E_effect", "E-SUPPLY-MED", f"Active downstream clone/fork fan-out (forks={forks}, 14d_clones={clones})", "floor=3", tel.traffic_source)
 
     e_score = _clamp(e_score)
 
@@ -599,13 +609,27 @@ def assess_vulnerability(
     else:
         _log("MT_mitigation_tempo", "MT-RECENCY-UNK", "Last push recency unavailable (no adjustment)", "+0", "telemetry")
 
-    # Hard feasibility caps
-    if cwe_prof.guardrail_classes == ("code-rebuild-only",):
-        mt_points = min(mt_points, 3)
-        _log("MT_mitigation_tempo", "MT-CAP-REBUILD", f"{cwe_prof.cwe_id} requires source rebuild/redeploy (no edge-only guardrail)", "cap=3", "invariant")
-    elif cwe_prof.family == "memory-safety" and not matched_guards:
-        mt_points = min(mt_points, 3)
-        _log("MT_mitigation_tempo", "MT-CAP-MEM", "Memory-safety rebuild required without verified runtime feature toggle", "cap=3", "invariant")
+    # Hard feasibility caps (RT-05 & SA-10)
+    if "code-rebuild-only" in cwe_prof.guardrail_classes:
+        if cwe_prof.family == "memory-safety":
+            if has_waf_or_flag is not True:
+                mt_points = min(mt_points, 3)
+                _log(
+                    "MT_mitigation_tempo",
+                    "MT-CAP-MEM",
+                    f"Memory-safety {cwe_prof.cwe_id} requires source rebuild unless operator confirms feature-flag on affected path (--waf)",
+                    "cap=3",
+                    "invariant",
+                )
+        elif cwe_prof.guardrail_classes == ("code-rebuild-only",) or not matched_guards:
+            mt_points = min(mt_points, 3)
+            _log(
+                "MT_mitigation_tempo",
+                "MT-CAP-REBUILD",
+                f"{cwe_prof.cwe_id} requires source rebuild/redeploy without a verified compatible guardrail",
+                "cap=3",
+                "invariant",
+            )
 
     if cvss_parsed.response_effort == "H":
         mt_points = min(mt_points, 3)
@@ -642,7 +666,7 @@ def assess_vulnerability(
         "total"
         if (
             (cvss_parsed.metrics_known and cvss_parsed.conf_impact == "H" and cvss_parsed.integ_impact == "H")
-            or cvss_parsed.scope_changed
+            or cvss_parsed.subsequent_high
             or r_score >= 5
             or (e_score >= 5 and r_score >= 4)
         )

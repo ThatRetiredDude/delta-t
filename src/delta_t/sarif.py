@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+import hashlib
+import os
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional, Tuple
+import urllib.parse
 
+from ._version import __version__
 from .calculator import AutoAssessment
+from .code_inspector import _SKIP_DIRS
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+
+_NUMERIC_CWE_RE = re.compile(r"^CWE-(\d+)$", re.I)
 
 
 def _sarif_level(ssvc_decision: str) -> str:
@@ -15,6 +24,146 @@ def _sarif_level(ssvc_decision: str) -> str:
     if ssvc_decision == "TRACK*":
         return "warning"
     return "note"
+
+
+def _sanitize_rule_name(name: str) -> str:
+    """Produce a SARIF §3.49.7 compliant identifier strictly matching [A-Za-z0-9_]+."""
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_")
+    if not cleaned:
+        return "UnspecifiedWeakness"
+    if cleaned[0].isdigit():
+        return f"Rule_{cleaned}"
+    return cleaned
+
+
+def _to_posix_uri(raw_path: str) -> str:
+    posix = raw_path.replace("\\", "/").strip()
+    while posix.startswith("./"):
+        posix = posix[2:]
+    posix = posix.lstrip("/")
+    if not posix:
+        return "."
+    return urllib.parse.quote(posix, safe="/-_.~")
+
+
+_KNOWN_EXTLESS_FILES = {"dockerfile", "jenkinsfile", "makefile", "caddyfile"}
+
+
+def _is_valid_file_candidate(cand: str, *, require_sep_or_dot: bool = True) -> bool:
+    """Reject '.' / '..' / traversal entries and verify candidate looks like a real relative file path."""
+    if not cand:
+        return False
+    norm = cand.replace("\\", "/").strip()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    norm = norm.strip("/")
+    if not norm or norm in (".", ".."):
+        return False
+    parts = [seg for seg in norm.split("/") if seg]
+    if not parts or any(seg in (".", "..") for seg in parts):
+        return False
+    if not require_sep_or_dot:
+        return True
+    return ("/" in norm) or ("." in parts[-1]) or (parts[-1].lower() in _KNOWN_EXTLESS_FILES)
+
+
+def _extract_candidate_file(assessment: AutoAssessment) -> Optional[str]:
+    insp = assessment.repo.inspection
+    scoped = (insp.scoped_path or "").replace("\\", "/").strip("/")
+
+    def _qualify(rel: str, is_root_relative: bool = False) -> str:
+        clean = rel.replace("\\", "/").strip()
+        while clean.startswith("./"):
+            clean = clean[2:]
+        clean = clean.lstrip("/")
+        if scoped and not is_root_relative and not clean.startswith(f"{scoped}/"):
+            return f"{scoped}/{clean}"
+        return clean
+
+    for entries in insp.crown_jewel_evidence.values():
+        for entry in entries:
+            cand = entry.split(" (", 1)[0].strip()
+            if _is_valid_file_candidate(cand, require_sep_or_dot=True):
+                return _qualify(cand)
+
+    for entries in insp.guardrail_evidence.values():
+        for entry in entries:
+            cand = entry.split(": ", 1)[0].split(" (", 1)[0].strip()
+            if _is_valid_file_candidate(cand, require_sep_or_dot=True):
+                return _qualify(cand)
+
+    for entry in insp.test_evidence:
+        cand = entry.split(" (", 1)[0].strip()
+        if _is_valid_file_candidate(cand, require_sep_or_dot=False):
+            return _qualify(cand)
+
+    for entry in insp.ci_evidence:
+        cand = entry.split(": ", 1)[0].strip()
+        if _is_valid_file_candidate(cand, require_sep_or_dot=False):
+            return _qualify(cand, is_root_relative=True)
+
+    # Check common manifest / entrypoint files or bounded recursive file walk in local checkout
+    local_root = Path(assessment.repo.target).expanduser()
+    if local_root.is_dir():
+        search_base = (local_root / scoped) if scoped else local_root
+        if search_base.is_dir():
+            base_resolved = search_base.resolve()
+            for fname in ("pyproject.toml", "package.json", "Cargo.toml", "go.mod", "Dockerfile", "README.md"):
+                fp = search_base / fname
+                if fp.is_file():
+                    try:
+                        fp.resolve().relative_to(base_resolved)
+                        return _qualify(fname)
+                    except (OSError, ValueError):
+                        continue
+            # First non-hidden top-level file
+            for child in sorted(search_base.iterdir()):
+                if child.is_file() and not child.name.startswith("."):
+                    try:
+                        child.resolve().relative_to(base_resolved)
+                        return _qualify(child.name)
+                    except (OSError, ValueError):
+                        continue
+            # Bounded recursive fallback for nested-only subtrees (e.g. apps/api/src/main.py) (SA2-03)
+            dirs_visited = 0
+            for cur_dir, dirs, files in os.walk(search_base, followlinks=False):
+                dirs_visited += 1
+                if dirs_visited > 200:
+                    break
+                safe_dirs: List[str] = []
+                for d in sorted(dirs):
+                    if d in _SKIP_DIRS or d.startswith("."):
+                        continue
+                    try:
+                        (Path(cur_dir) / d).resolve().relative_to(base_resolved)
+                        safe_dirs.append(d)
+                    except (OSError, ValueError):
+                        continue
+                dirs[:] = safe_dirs
+                rel_dir = os.path.relpath(cur_dir, search_base).replace("\\", "/")
+                for fname in sorted(files):
+                    if fname.startswith("."):
+                        continue
+                    fpath = Path(cur_dir) / fname
+                    try:
+                        fpath.resolve().relative_to(base_resolved)
+                    except (OSError, ValueError):
+                        continue
+                    rel_f = fname if rel_dir == "." else f"{rel_dir}/{fname}"
+                    return _qualify(rel_f)
+
+    return None
+
+
+def _resolve_artifact_location(assessment: AutoAssessment) -> Tuple[str, bool]:
+    """Return (posix_encoded_uri, is_concrete_file)."""
+    cand = _extract_candidate_file(assessment)
+    if cand:
+        return _to_posix_uri(cand), True
+    scoped = assessment.repo.inspection.scoped_path
+    if scoped:
+        return _to_posix_uri(scoped), False
+    return ".", False
 
 
 def assessment_to_sarif(assessment: AutoAssessment) -> Dict[str, Any]:
@@ -34,18 +183,34 @@ def assessment_to_sarif(assessment: AutoAssessment) -> Dict[str, Any]:
         )
     )
 
-    tags: List[str] = [
-        "security",
-        f"external/cwe/{assessment.cwe.cwe_id.lower()}",
-        f"ssvc/{cv.ssvc_decision.lower()}",
+    tags: List[str] = ["security"]
+    cwe_candidates = list(assessment.cwe.member_cwes) if assessment.cwe.member_cwes else [assessment.cwe.cwe_id]
+    for cid in cwe_candidates:
+        m_cwe = _NUMERIC_CWE_RE.fullmatch(cid.strip())
+        if m_cwe:
+            cwe_tag = f"external/cwe/cwe-{m_cwe.group(1)}"
+            if cwe_tag not in tags:
+                tags.append(cwe_tag)
+
+    ssvc_tag = "track-star" if cv.ssvc_decision == "TRACK*" else cv.ssvc_decision.lower()
+    tags.extend([
+        f"ssvc/{ssvc_tag}",
         f"mt/mt-{mt.score}",
         f"ooda/{cv.ooda.status.lower()}",
         f"archetype/{assessment.asset_archetype}",
-    ]
+    ])
     if assessment.extra_factors.get("in_kev"):
         tags.append("cisa/kev")
 
-    artifact_uri = assessment.repo.inspection.scoped_path or "."
+    artifact_uri, is_file = _resolve_artifact_location(assessment)
+    phys_loc: Dict[str, Any] = {
+        "artifactLocation": {"uri": artifact_uri},
+    }
+    if is_file:
+        phys_loc["region"] = {"startLine": 1}
+
+    fingerprint_seed = f"{assessment.repo.full_name}|{rule_id}|{artifact_uri}|{assessment.cwe.cwe_id}"
+    partial_fp = hashlib.sha256(fingerprint_seed.encode("utf-8")).hexdigest()[:32]
 
     msg_text = (
         f"[{cv.ssvc_decision}] {assessment.cwe.cwe_id} ({assessment.cwe.name}) on {assessment.repo.full_name} — "
@@ -63,12 +228,12 @@ def assessment_to_sarif(assessment: AutoAssessment) -> Dict[str, Any]:
                     "driver": {
                         "name": "delta-t",
                         "fullName": "Δt (delta-t) — CARVER-V/MT Vulnerability Tempo Engine",
-                        "version": "0.2.0",
+                        "version": __version__,
                         "informationUri": "https://github.com/ThatRetiredDude/delta-t",
                         "rules": [
                             {
                                 "id": rule_id,
-                                "name": assessment.cwe.name.replace(" ", ""),
+                                "name": _sanitize_rule_name(assessment.cwe.name),
                                 "shortDescription": {
                                     "text": f"{rule_id}: {assessment.cwe.name} ({assessment.cwe.cwe_id})"
                                 },
@@ -100,16 +265,17 @@ def assessment_to_sarif(assessment: AutoAssessment) -> Dict[str, Any]:
                 "results": [
                     {
                         "ruleId": rule_id,
+                        "ruleIndex": 0,
                         "level": _sarif_level(cv.ssvc_decision),
                         "message": {"text": msg_text},
                         "locations": [
                             {
-                                "physicalLocation": {
-                                    "artifactLocation": {"uri": artifact_uri},
-                                    "region": {"startLine": 1},
-                                }
+                                "physicalLocation": phys_loc,
                             }
                         ],
+                        "partialFingerprints": {
+                            "primaryLocationLineHash": partial_fp,
+                        },
                         "properties": {
                             "carver_v_vector": cv.vector_string,
                             "cvss_plus_mt_vector": assessment.standalone_cvss_with_mt,

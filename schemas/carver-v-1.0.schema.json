@@ -120,11 +120,27 @@
             "version": { "type": "string", "enum": ["3.0", "3.1", "4.0", "numeric"] },
             "base_score": { "type": "number", "minimum": 0.0, "maximum": 10.0 },
             "effective_score": { "type": "number", "minimum": 0.0, "maximum": 10.0 },
-            "macro_vector": { "type": ["string", "null"], "pattern": "^[0-2]{6}$" },
+            "macro_vector": { "type": ["string", "null"], "pattern": "^[0-2][01][0-2][0-2][0-2][01]$" },
             "metrics_known": { "type": "boolean" }
           }
         },
-        "extra_factors": { "type": "object" }
+        "extra_factors": {
+          "type": "object",
+          "properties": {
+            "cve": { "type": ["string", "null"] },
+            "ghsa": { "type": ["string", "null"] },
+            "subpath": { "type": ["string", "null"] },
+            "asset_type": { "type": "string", "enum": ["auto", "service", "library", "infra", "cli"] },
+            "exposure": { "type": "string", "enum": ["auto", "internet", "auth-internet", "internal", "airgapped"] },
+            "mission_tier": { "type": "string", "enum": ["auto", "hvasset", "prod", "internal", "sandbox"] },
+            "data_sensitivity": { "type": "string", "enum": ["auto", "secrets-pii", "regulated", "standard", "public"] },
+            "epss": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+            "in_kev": { "type": "boolean" },
+            "has_poc": { "type": "boolean" },
+            "has_waf_or_flag": { "type": ["boolean", "null"] },
+            "offline": { "type": "boolean" }
+          }
+        }
       }
     },
     "standalone_mitigation_tempo": {
@@ -147,8 +163,14 @@
         "est_80pct_minutes": { "type": "integer", "minimum": 1 },
         "eta": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
         "overlay_mode": { "type": "string", "enum": ["hybrid", "prefix", "compat"] },
-        "cvss_plus_mt_vector": { "type": ["string", "null"] },
-        "mt_overlay": { "type": "string", "pattern": "/MT:[1-5]$" },
+        "cvss_plus_mt_vector": {
+          "type": ["string", "null"],
+          "pattern": "^(?:CVSS:(?:3\\.0|3\\.1|4\\.0)/.+|CBS:\\d+(?:\\.\\d+)?)/MT:[1-5]$"
+        },
+        "mt_overlay": {
+          "type": "string",
+          "pattern": "^(?:CVSS:(?:3\\.0|3\\.1|4\\.0)/.+|CBS:\\d+(?:\\.\\d+)?|CARVER-V:1\\.0/C:[1-5]/A:[1-5]/R:[1-5]/V:[1-5]/E:[1-5]/Rz:[1-5])/MT:[1-5]$"
+        },
         "matched_guardrails": { "type": "array", "items": { "type": "string" } },
         "recommended_80pct_action": { "type": "string" }
       }
@@ -187,7 +209,7 @@
             "relative_14d_risk_reduction"
           ],
           "properties": {
-            "lambda_per_day": { "type": "number", "minimum": 0 },
+            "lambda_per_day": { "type": ["number", "null"], "minimum": 0 },
             "p_breach_14d_unmitigated": { "type": "number", "minimum": 0, "maximum": 1 },
             "p_breach_pre_guardrail": { "type": "number", "minimum": 0, "maximum": 1 },
             "p_breach_14d_guarded": { "type": "number", "minimum": 0, "maximum": 1 },

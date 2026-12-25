@@ -13,12 +13,15 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from .code_inspector import (
     CodeInspection,
-    _CI_DEPLOY_CMD,
-    _CI_TEST_CMD,
     inspect_local_codebase,
     inspect_remote_tree_paths,
+    inspect_workflow_content,
+    normalize_remote_subpath,
+    parse_manifest_content,
 )
 from .intel import RegistryTelemetry, _gh_api_get, fetch_registry_downloads
+
+_WF_PRIORITY_RE = re.compile(r"(test|ci|check|build|verify)", re.I)
 
 
 @dataclass
@@ -101,11 +104,15 @@ class RepoTelemetry:
 
 def _parse_github_slug(target: str) -> Optional[str]:
     clean = target.strip().rstrip("/")
+    if clean.startswith(("/", "./", "../", "~", "\\")):
+        return None
     m = re.match(r"^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$", clean)
     if m:
         return m.group(1)
-    if re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", clean) and not os.path.exists(clean):
-        return clean
+    if re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$", clean) and not os.path.exists(clean):
+        owner, repo = clean.split("/", 1)
+        if owner not in (".", "..") and repo not in (".", ".."):
+            return clean
     return None
 
 
@@ -160,24 +167,88 @@ def _collect_local_git_velocity(local_dir: Path, tel: RepoTelemetry) -> None:
         pass
 
 
-def _inspect_remote_workflows(slug: str, wf_paths: List[str], tel: RepoTelemetry, token: Optional[str]) -> None:
-    """Fetch up to 5 workflow files via GitHub Contents API to verify real test/deploy steps."""
-    for p in wf_paths[:5]:
-        blob = _gh_api_get(f"repos/{slug}/contents/{p}", token=token, cache_key=f"gh_file_{slug}_{p}", ttl_seconds=3600)
+def _inspect_remote_workflows(
+    slug: str,
+    wf_paths: List[str],
+    tel: RepoTelemetry,
+    token: Optional[str],
+    *,
+    offline: bool = False,
+    use_cache: bool = True,
+) -> None:
+    """Fetch up to 15 prioritized workflow files via GitHub Contents API to verify real test/deploy steps."""
+    prioritized = sorted(
+        wf_paths,
+        key=lambda p: (0 if _WF_PRIORITY_RE.search(Path(p).name) else 1, p.lower()),
+    )
+    for p in prioritized[:15]:
+        blob = _gh_api_get(
+            f"repos/{slug}/contents/{p}",
+            token=token,
+            cache_key=f"gh_file_{slug}_{p}",
+            ttl_seconds=3600,
+            offline=offline,
+            use_cache=use_cache,
+        )
         if not isinstance(blob, dict) or not blob.get("content"):
             continue
         try:
             text = base64.b64decode(blob["content"]).decode("utf-8", errors="ignore")
         except (ValueError, TypeError):
             continue
-        m_test = _CI_TEST_CMD.search(text)
-        if m_test:
+        test_hit, deploy_hit = inspect_workflow_content(text, Path(p).name)
+        if test_hit:
             tel.inspection.has_ci_test_execution = True
-            tel.inspection.ci_evidence.append(f"{p}: runs `{m_test.group(0)}`")
-        m_dep = _CI_DEPLOY_CMD.search(text)
-        if m_dep:
+            if len(tel.inspection.ci_evidence) < 6:
+                tel.inspection.ci_evidence.append(f"{p}: runs `{test_hit}`")
+        if deploy_hit:
             tel.inspection.has_cd_deploy_pipeline = True
-            tel.inspection.ci_evidence.append(f"{p}: deploy `{m_dep.group(0)}`")
+            if len(tel.inspection.ci_evidence) < 6:
+                tel.inspection.ci_evidence.append(f"{p}: deploy `{deploy_hit}`")
+        if tel.inspection.has_ci_test_execution and tel.inspection.has_cd_deploy_pipeline:
+            break
+
+
+def _inspect_remote_manifests(
+    slug: str,
+    paths: List[str],
+    subpath: Optional[str],
+    tel: RepoTelemetry,
+    token: Optional[str],
+    *,
+    offline: bool = False,
+    use_cache: bool = True,
+) -> None:
+    """Fetch root pyproject.toml / package.json / Cargo.toml remotely to populate detected_packages."""
+    norm_sub = normalize_remote_subpath(subpath)
+    prefix = f"{norm_sub}/" if norm_sub else ""
+    path_set = set(paths)
+    candidates: List[str] = []
+    for fname in ("pyproject.toml", "package.json", "Cargo.toml"):
+        target = f"{prefix}{fname}"
+        if target in path_set:
+            candidates.append(target)
+        elif prefix and fname in path_set:
+            candidates.append(fname)
+
+    for p in candidates[:2]:
+        blob = _gh_api_get(
+            f"repos/{slug}/contents/{p}",
+            token=token,
+            cache_key=f"gh_manifest_{slug}_{p}",
+            ttl_seconds=3600,
+            offline=offline,
+            use_cache=use_cache,
+        )
+        if not isinstance(blob, dict) or not blob.get("content"):
+            continue
+        try:
+            text = base64.b64decode(blob["content"]).decode("utf-8", errors="ignore")
+        except (ValueError, TypeError):
+            continue
+        pkg, _, _, _ = parse_manifest_content(Path(p).name, text)
+        if pkg and pkg not in tel.inspection.detected_packages:
+            tel.inspection.detected_packages.append(pkg)
 
 
 def _enrich_from_github(
@@ -274,9 +345,14 @@ def _enrich_from_github(
                 tel.notes.append("GitHub recursive tree truncated on large repo; use local checkout + --path for full AST precision.")
             paths = [str(entry.get("path", "")) for entry in tree["tree"] if entry.get("path")]
             tel.inspection = inspect_remote_tree_paths(paths, subpath=subpath)
+            if subpath and tel.inspection.files_scanned == 0:
+                tel.notes.append(
+                    f"Warning: --path {subpath!r} matched 0 scannable files in {tel.full_name}; verify subpath spelling."
+                )
             wf_paths = [p for p in paths if p.lower().startswith(".github/workflows/") and p.lower().endswith((".yml", ".yaml"))]
             if wf_paths:
-                _inspect_remote_workflows(slug, wf_paths, tel, token)
+                _inspect_remote_workflows(slug, wf_paths, tel, token, offline=offline, use_cache=use_cache)
+            _inspect_remote_manifests(slug, paths, subpath, tel, token, offline=offline, use_cache=use_cache)
 
     tel.network_dependents_signal = (
         (tel.stars or 0)
@@ -304,11 +380,17 @@ def collect_repo_telemetry(
     local_path = Path(target).expanduser()
     slug = _parse_github_slug(target)
 
-    if local_path.exists() and local_path.is_dir():
+    if local_path.exists():
+        if not local_path.is_dir():
+            raise ValueError(f"Target repository path must be a directory, not a file: {target!r}")
         resolved = local_path.resolve()
         tel.full_name = resolved.name
         tel.traffic_source = "local-filesystem-only"
         tel.inspection = inspect_local_codebase(resolved, subpath=subpath)
+        if subpath and tel.inspection.files_scanned == 0:
+            tel.notes.append(
+                f"Warning: --path {subpath!r} matched 0 scannable files in {tel.full_name}; verify subpath spelling."
+            )
         _collect_local_git_velocity(resolved, tel)
         remote_slug = _git_remote_slug(resolved)
         if remote_slug:
@@ -334,6 +416,8 @@ def collect_repo_telemetry(
             use_cache=use_cache,
         )
     else:
+        if target.startswith(("/", "./", "../", "~", "\\")):
+            raise ValueError(f"Local repository path does not exist: {target!r}")
         tel.notes.append(f"Target '{target}' not found locally or as GitHub slug; using baseline defaults.")
 
     # Package registry download velocity (explicit override > advisory packages > manifest-detected)

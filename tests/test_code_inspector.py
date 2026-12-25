@@ -21,7 +21,10 @@ class TestCodeInspector(unittest.TestCase):
             (billing / "Dockerfile").write_text("FROM python:3.12\nEXPOSE 8080\n")
             (billing / "stripe_checkout.py").write_text(
                 "import stripe\nimport ldclient\nfrom fastapi import FastAPI, Depends\n"
-                "app = FastAPI()\n@app.post('/pay')\ndef pay(user=Depends(lambda: None)): return user\n"
+                "app = FastAPI()\n@app.post('/pay')\ndef pay(user=Depends(lambda: None)):\n"
+                "    if ldclient.get().variation('pay', {}, True):\n"
+                "        return stripe.PaymentIntent.create(amount=100)\n"
+                "    return user\n"
             )
             (billing / "tests").mkdir()
             (billing / "tests" / "test_checkout.py").write_text("def test_pay():\n    assert 1 == 1\n")
@@ -60,7 +63,7 @@ class TestCodeInspector(unittest.TestCase):
                 "apiVersion: security.istio.io/v1beta1\nkind: AuthorizationPolicy\n---\nkind: NetworkPolicy\n"
             )
             (root / "src").mkdir()
-            (root / "src" / "jwt_verify.py").write_text("import jwt\ndef verify(): pass\n")
+            (root / "src" / "jwt_verify.py").write_text("import jwt\ndef verify(t): return jwt.decode(t)\n")
 
             res = inspect_local_codebase(root)
             self.assertIn(("pypi", "my-crypto-lib"), res.detected_packages)

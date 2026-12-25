@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from typing import List, Optional
 
-from . import __version__
+from ._version import __version__
 from .calculator import AutoAssessment, assess_vulnerability
 from .model import evaluate_manual
 from .sarif import assessment_to_sarif
@@ -62,12 +62,15 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
         f"   OODA Ratio (ρ)      : {cv.ooda.rho:.2f}x  (log10 ρ = {cv.ooda.log10_rho:+.2f}) — {cv.ooda.status}",
         f"   OODA Loop Status    : {cv.ooda.summary}",
     ]
-    if cv.ooda.lambda_per_day is not None:
+    if cv.ooda.p_breach_14d_unmitigated is not None:
+        lam_str = f"{cv.ooda.lambda_per_day:.4f}/d" if cv.ooda.lambda_per_day is not None else "∞ (EPSS=1.0)"
+        red_pct = (cv.ooda.relative_14d_risk_reduction or 0.0) * 100.0
+        red_str = f"-{red_pct:.1f}%" if red_pct >= 0.05 else "0.0%"
         lines.append(
-            f"   Survival (λ_A, η={cv.ooda.eta:.0%}) : λ_A={cv.ooda.lambda_per_day:.4f}/d | "
+            f"   Survival (λ_A, η={cv.ooda.eta:.0%}) : λ_A={lam_str} | "
             f"14d Breach: {(cv.ooda.p_breach_14d_unmitigated or 0)*100:.2f}% -> "
             f"{(cv.ooda.p_breach_14d_guarded or 0)*100:.2f}% guarded "
-            f"(-{(cv.ooda.relative_14d_risk_reduction or 0)*100:.1f}% risk)"
+            f"({red_str} risk)"
         )
 
     lines.extend([
@@ -138,9 +141,11 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
             f"| **Operational Dispatch** | {cv.operational_dispatch} |",
             f"| **Target SLA** | {cv.bod_22_01_sla} |",
         ])
-        if cv.ooda.lambda_per_day is not None:
+        if cv.ooda.p_breach_14d_unmitigated is not None:
+            red_pct = (cv.ooda.relative_14d_risk_reduction or 0.0) * 100.0
+            red_str = f"-{red_pct:.1f}%" if red_pct >= 0.05 else "0.0%"
             rows.append(
-                f"| **14d Exposure Risk (EPSS)** | `{(cv.ooda.p_breach_14d_unmitigated or 0)*100:.2f}%` unmitigated → `{(cv.ooda.p_breach_14d_guarded or 0)*100:.2f}%` with 80% guardrail (`-{(cv.ooda.relative_14d_risk_reduction or 0)*100:.1f}%`) |"
+                f"| **14d Exposure Risk (EPSS)** | `{(cv.ooda.p_breach_14d_unmitigated or 0)*100:.2f}%` unmitigated → `{(cv.ooda.p_breach_14d_guarded or 0)*100:.2f}%` with 80% guardrail (`{red_str}`) |"
             )
         rows.extend([
             "",
@@ -309,7 +314,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             sarif_doc = assessment_to_sarif(assessment)
             out_path = Path(args.sarif_out)
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(sarif_doc, indent=2) + "\n", encoding="utf-8")
+            out_path.write_text(json.dumps(sarif_doc, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
         fmt = "json" if args.json else args.format
         if fmt == "json":
@@ -322,9 +327,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "delta_t": payload["delta_t"],
                     "standalone_mitigation_tempo": payload["standalone_mitigation_tempo"],
                 }
-            print(json.dumps(payload, indent=2))
+            print(json.dumps(payload, indent=2, allow_nan=False))
         elif fmt == "sarif":
-            print(json.dumps(assessment_to_sarif(assessment), indent=2))
+            print(json.dumps(assessment_to_sarif(assessment), indent=2, allow_nan=False))
         elif fmt == "markdown":
             print(_render_markdown(assessment, mt_only=args.mt_only))
         else:
@@ -338,38 +343,67 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.command == "manual":
-        score = evaluate_manual(
-            c=args.C,
-            a=args.A,
-            r=args.R,
-            v=args.V,
-            e=args.E,
-            rz=args.Rz,
-            mt=args.MT,
-            epss=args.epss,
-            in_kev=args.kev,
-            has_poc=args.poc,
-        )
+        try:
+            score = evaluate_manual(
+                c=args.C,
+                a=args.A,
+                r=args.R,
+                v=args.V,
+                e=args.E,
+                rz=args.Rz,
+                mt=args.MT,
+                epss=args.epss,
+                in_kev=args.kev,
+                has_poc=args.poc,
+            )
+        except ValueError as exc:
+            print(f"delta-t error: {exc}", file=sys.stderr)
+            return 1
+
         assert score.ooda is not None
         assert score.ssvc_inputs is not None
+        mt = score.mitigation_tempo
         if args.json:
-            print(
-                json.dumps(
-                    {
-                        "vector": score.vector_string,
-                        "raw_total": score.raw_total,
-                        "normalized_10": score.normalized_index,
-                        "delta_t": score.ooda.to_dict(),
-                        "priority_tier": score.priority_tier,
-                        "gov_cisa_ssvc_decision": score.ssvc_decision,
-                        "ssvc_decision_tree": score.ssvc_inputs.to_dict(),
-                        "operational_dispatch": score.operational_dispatch,
-                        "recommended_sla": score.bod_22_01_sla,
-                        "ooda_tempo_status": score.ooda_advantage,
+            payload = {
+                "schema_version": "carver-v/1.0-draft",
+                "tool": {"name": "delta-t", "version": __version__},
+                "target_repo": "manual",
+                "standalone_mitigation_tempo": {
+                    "token": mt.vector_token,
+                    "score": mt.score,
+                    "label": mt.label,
+                    "est_80pct_minutes": mt.est_80pct_minutes,
+                    "eta": mt.eta,
+                    "overlay_mode": "hybrid",
+                    "cvss_plus_mt_vector": None,
+                    "mt_overlay": score.vector_string,
+                    "matched_guardrails": list(mt.matched_guardrails),
+                    "recommended_80pct_action": mt.recommended_80pct_action,
+                },
+                "delta_t": score.ooda.to_dict(),
+                "carver_v": {
+                    "vector": score.vector_string,
+                    "raw_total": score.raw_total,
+                    "max_total": 30,
+                    "normalized_10": score.normalized_index,
+                    "axes": {
+                        "C_criticality": score.criticality,
+                        "A_accessibility": score.accessibility,
+                        "R_recuperability": score.recuperability,
+                        "V_vulnerability": score.vulnerability,
+                        "E_effect": score.effect,
+                        "Rz_recognizability": score.recognizability,
+                        "MT_mitigation_tempo": mt.score,
                     },
-                    indent=2,
-                )
-            )
+                    "priority_tier": score.priority_tier,
+                    "gov_cisa_ssvc_decision": score.ssvc_decision,
+                    "ssvc_decision_tree": score.ssvc_inputs.to_dict(),
+                    "operational_dispatch": score.operational_dispatch,
+                    "recommended_sla": score.bod_22_01_sla,
+                    "ooda_tempo_status": score.ooda_advantage,
+                },
+            }
+            print(json.dumps(payload, indent=2, allow_nan=False))
         else:
             print(f"Vector          : {score.vector_string}")
             print(f"Δt Margin       : {score.ooda.delta_t_human} (τ_A={score.ooda.tau_a_human} vs. τ_D={score.ooda.tau_d_human}, ρ={score.ooda.rho:.2f}x)")

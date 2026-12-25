@@ -65,9 +65,54 @@ class AuditEntry:
         }
 
 
+# Official 36-row CISA SSVC Coordinator/Federal Decision Tree (CERT/CC cisa_coordinator_2_0_3)
+# Key: (exploitation, automatable, technical_impact, mission_wellbeing) -> ACT | ATTEND | TRACK* | TRACK
+CISA_SSVC_TABLE: Dict[Tuple[str, str, str, str], str] = {
+    # Exploitation = none
+    ("none", "no", "partial", "low"): "TRACK",
+    ("none", "no", "partial", "medium"): "TRACK",
+    ("none", "no", "partial", "high"): "TRACK",
+    ("none", "no", "total", "low"): "TRACK",
+    ("none", "no", "total", "medium"): "TRACK",
+    ("none", "no", "total", "high"): "TRACK*",
+    ("none", "yes", "partial", "low"): "TRACK",
+    ("none", "yes", "partial", "medium"): "TRACK",
+    ("none", "yes", "partial", "high"): "ATTEND",
+    ("none", "yes", "total", "low"): "TRACK",
+    ("none", "yes", "total", "medium"): "TRACK",
+    ("none", "yes", "total", "high"): "ATTEND",
+    # Exploitation = poc
+    ("poc", "no", "partial", "low"): "TRACK",
+    ("poc", "no", "partial", "medium"): "TRACK",
+    ("poc", "no", "partial", "high"): "TRACK*",
+    ("poc", "no", "total", "low"): "TRACK",
+    ("poc", "no", "total", "medium"): "TRACK*",
+    ("poc", "no", "total", "high"): "ATTEND",
+    ("poc", "yes", "partial", "low"): "TRACK",
+    ("poc", "yes", "partial", "medium"): "TRACK",
+    ("poc", "yes", "partial", "high"): "ATTEND",
+    ("poc", "yes", "total", "low"): "TRACK",
+    ("poc", "yes", "total", "medium"): "TRACK*",
+    ("poc", "yes", "total", "high"): "ATTEND",
+    # Exploitation = active
+    ("active", "no", "partial", "low"): "TRACK",
+    ("active", "no", "partial", "medium"): "TRACK",
+    ("active", "no", "partial", "high"): "ATTEND",
+    ("active", "no", "total", "low"): "TRACK",
+    ("active", "no", "total", "medium"): "ATTEND",
+    ("active", "no", "total", "high"): "ACT",
+    ("active", "yes", "partial", "low"): "ATTEND",
+    ("active", "yes", "partial", "medium"): "ATTEND",
+    ("active", "yes", "partial", "high"): "ACT",
+    ("active", "yes", "total", "low"): "ATTEND",
+    ("active", "yes", "total", "medium"): "ACT",
+    ("active", "yes", "total", "high"): "ACT",
+}
+
+
 @dataclass(frozen=True)
 class SSVCInputs:
-    """True 4-factor CISA SSVC Deployer Decision Tree inputs."""
+    """True 4-factor CISA SSVC Coordinator/Federal Decision Tree inputs."""
 
     exploitation: str       # "active" | "poc" | "none"
     automatable: str        # "yes" | "no"
@@ -75,42 +120,11 @@ class SSVCInputs:
     mission_wellbeing: str  # "high" | "medium" | "low"
 
     def evaluate(self) -> str:
-        """Evaluate CISA SSVC Deployer Decision Tree -> ACT | ATTEND | TRACK* | TRACK."""
-        exp = self.exploitation
-        auto = self.automatable
-        tech = self.technical_impact
-        miss = self.mission_wellbeing
-
-        if miss == "low":
-            if exp == "active" and auto == "yes" and tech == "total":
-                return "ATTEND"
-            if exp == "active":
-                return "TRACK*"
-            return "TRACK"
-
-        if exp == "active":
-            if miss == "high":
-                if auto == "no" and tech == "partial":
-                    return "ATTEND"
-                return "ACT"
-            # miss == "medium"
-            if auto == "yes" and tech == "total":
-                return "ACT"
-            return "ATTEND"
-
-        if exp == "poc":
-            if miss == "high" and tech == "total":
-                return "ATTEND"
-            if miss == "high" or (auto == "yes" and tech == "total"):
-                return "TRACK*"
-            return "TRACK"
-
-        # exp == "none"
-        if miss == "high" and auto == "yes" and tech == "total":
-            return "ATTEND"
-        if miss == "high" and tech == "total":
-            return "TRACK*"
-        return "TRACK"
+        """Evaluate official 36-row CISA SSVC Coordinator/Federal Decision Tree -> ACT | ATTEND | TRACK* | TRACK."""
+        key = (self.exploitation, self.automatable, self.technical_impact, self.mission_wellbeing)
+        if key not in CISA_SSVC_TABLE:
+            raise ValueError(f"Invalid CISA SSVC input combination: {key!r}")
+        return CISA_SSVC_TABLE[key]
 
     def to_dict(self) -> Dict[str, str]:
         return {
@@ -167,10 +181,10 @@ class OODATempoMetrics:
             "status": self.status,
             "summary": self.summary,
         }
-        if self.lambda_per_day is not None:
+        if self.p_breach_14d_unmitigated is not None:
             out["survival"] = {
-                "lambda_per_day": round(self.lambda_per_day, 6),
-                "p_breach_14d_unmitigated": round(self.p_breach_14d_unmitigated or 0.0, 5),
+                "lambda_per_day": round(self.lambda_per_day, 6) if self.lambda_per_day is not None else None,
+                "p_breach_14d_unmitigated": round(self.p_breach_14d_unmitigated, 5),
                 "p_breach_pre_guardrail": round(self.p_breach_pre_guardrail or 0.0, 5),
                 "p_breach_14d_guarded": round(self.p_breach_14d_guarded or 0.0, 5),
                 "relative_14d_risk_reduction": round(self.relative_14d_risk_reduction or 0.0, 4),
@@ -180,13 +194,19 @@ class OODATempoMetrics:
 
 def format_duration(minutes: float) -> str:
     m = abs(minutes)
-    if m < 60:
+    if round(m) < 60:
         return f"{int(round(m))}m"
-    if m < 48 * 60:
-        hours = m / 60.0
-        return f"{hours:.1f}h" if hours % 1 >= 0.05 else f"{int(round(hours))}h"
+    hours = m / 60.0
+    hours_1dp = round(hours, 1)
+    if hours_1dp < 48.0:
+        if hours_1dp.is_integer():
+            return f"{int(hours_1dp)}h"
+        return f"{hours_1dp:.1f}h"
     days = m / 1440.0
-    return f"{days:.1f}d" if days % 1 >= 0.05 else f"{int(round(days))}d"
+    days_1dp = round(days, 1)
+    if days_1dp.is_integer():
+        return f"{int(days_1dp)}d"
+    return f"{days_1dp:.1f}d"
 
 
 def format_duration_signed(minutes: float) -> str:
@@ -247,6 +267,15 @@ def compute_ooda_metrics(
     eta: float = 0.80,
 ) -> OODATempoMetrics:
     tau_d = float(tau_d_minutes if tau_d_minutes is not None else MT_TAU_D_MINUTES[mt_score])
+    if not (math.isfinite(tau_d) and tau_d > 0.0):
+        raise ValueError(f"tau_d_minutes must be finite and > 0, got {tau_d!r}")
+    if epss is not None:
+        epss_f = float(epss)
+        if not (math.isfinite(epss_f) and 0.0 <= epss_f <= 1.0):
+            raise ValueError(f"EPSS probability must be finite and in [0.0, 1.0], got {epss!r}")
+    else:
+        epss_f = None
+
     tau_a = _interp_adversary_tau_a(
         accessibility,
         vulnerability,
@@ -256,7 +285,7 @@ def compute_ooda_metrics(
         exploit_maturity=exploit_maturity,
     )
     delta_t = tau_a - tau_d
-    rho = tau_a / max(tau_d, 1.0)
+    rho = tau_a / tau_d
     log10_rho = math.log10(max(rho, 1e-6))
 
     if rho >= 1.5:
@@ -284,18 +313,28 @@ def compute_ooda_metrics(
     p_guarded: Optional[float] = None
     rel_red: Optional[float] = None
 
-    if epss is not None:
-        clamped_p = min(max(float(epss), 0.0), 0.999999)
-        if clamped_p == 0.0:
-            lambda_per_min = 0.0
+    if epss_f is not None:
+        if epss_f == 1.0:
+            # Analytic limit as EPSS -> 1.0: hazard rate diverges (null in JSON), breach prob = 1.0
+            lambda_per_day = None
+            p_14d = 1.0
+            p_pre = 1.0
+            p_guarded = 1.0
+            rel_red = 0.0
+        elif epss_f == 0.0:
+            lambda_per_day = 0.0
+            p_14d = 0.0
+            p_pre = 0.0
+            p_guarded = 0.0
+            rel_red = 0.0
         else:
-            lambda_per_min = -math.log(1.0 - clamped_p) / float(EPSS_HORIZON_MINUTES)
-        lambda_per_day = lambda_per_min * 1440.0
-        p_14d = 1.0 - math.exp(-lambda_per_min * BOD_22_01_MINUTES)
-        p_pre = 1.0 - math.exp(-lambda_per_min * tau_d)
-        eff_min = min(tau_d, float(BOD_22_01_MINUTES)) + (1.0 - eta) * max(0.0, float(BOD_22_01_MINUTES) - tau_d)
-        p_guarded = 1.0 - math.exp(-lambda_per_min * eff_min)
-        rel_red = ((p_14d - p_guarded) / p_14d) if p_14d > 0 else 0.0
+            lambda_per_min = -math.log(1.0 - epss_f) / float(EPSS_HORIZON_MINUTES)
+            lambda_per_day = lambda_per_min * 1440.0
+            p_14d = 1.0 - math.exp(-lambda_per_min * BOD_22_01_MINUTES)
+            p_pre = 1.0 - math.exp(-lambda_per_min * min(tau_d, float(BOD_22_01_MINUTES)))
+            eff_min = min(tau_d, float(BOD_22_01_MINUTES)) + (1.0 - eta) * max(0.0, float(BOD_22_01_MINUTES) - tau_d)
+            p_guarded = 1.0 - math.exp(-lambda_per_min * eff_min)
+            rel_red = ((p_14d - p_guarded) / p_14d) if p_14d > 0 else 0.0
 
     return OODATempoMetrics(
         tau_d_minutes=tau_d,
@@ -381,7 +420,7 @@ class CarverVScore:
                 accessibility=self.accessibility,
                 vulnerability=self.vulnerability,
                 recognizability=self.recognizability,
-                in_kev=(self.vulnerability == 5 and self.recognizability == 5 and self.accessibility >= 4),
+                in_kev=False,
                 eta=self.mitigation_tempo.eta,
             )
 
@@ -389,7 +428,7 @@ class CarverVScore:
         # Used by direct `manual` scoring where live threat-feed booleans aren't provided
         exp = "active" if self.vulnerability >= 5 else ("poc" if self.vulnerability == 4 else "none")
         auto = "yes" if (self.accessibility >= 4 and self.vulnerability >= 4 and self.recognizability >= 4) else "no"
-        tech = "total" if (self.recuperability >= 5 or (self.recuperability >= 4 and self.effect >= 4)) else "partial"
+        tech = "total" if (self.recuperability >= 5 or (self.effect >= 5 and self.recuperability >= 4)) else "partial"
         miss = "high" if self.criticality >= 5 else ("medium" if self.criticality >= 3 else "low")
         return SSVCInputs(exp, auto, tech, miss)
 
@@ -412,7 +451,7 @@ class CarverVScore:
 
     @property
     def ssvc_decision(self) -> str:
-        """True 4-factor CISA SSVC Deployer Decision (ACT | ATTEND | TRACK* | TRACK)."""
+        """True 4-factor CISA SSVC Coordinator/Federal Decision (ACT | ATTEND | TRACK* | TRACK)."""
         assert self.ssvc_inputs is not None
         return self.ssvc_inputs.evaluate()
 
@@ -445,7 +484,9 @@ class CarverVScore:
                 return "SHIP 80% GUARDRAIL IN <4h; LAND FULL FIX <72h"
             if mt == 3:
                 return "PRIORITIZE HOTFIX WITHIN 7d (BEATS BOD 22-01 14d WINDOW)"
-            return "ADD INTERIM COMPENSATING CONTROL <72h WHILE SCHEDULING REFACTOR <14d"
+            if mt == 2:
+                return "ADD INTERIM COMPENSATING CONTROL <72h WHILE SCHEDULING REFACTOR <14d"
+            return "DEPLOY INTERIM ISOLATION / COMPENSATING CONTROL <72h WHILE SCHEDULING ARCHITECTURAL REDESIGN (>30d)"
         if ssvc == "TRACK*":
             if mt == 5:
                 return "OPPORTUNISTIC 15m GUARDRAIL RECOMMENDED; FULL PATCH NEXT SPRINT (<14d)"
@@ -472,7 +513,9 @@ class CarverVScore:
                 return "80% Guardrail < 4h | Full Patch < 72h"
             if mt == 3:
                 return "Mitigate < 7d (Beats CISA BOD 22-01 14d ceiling)"
-            return "Compensating Control < 72h | Full Fix < 14d (BOD 22-01)"
+            if mt == 2:
+                return "Compensating Control < 72h | Full Fix < 14d (BOD 22-01)"
+            return "Interim Isolation / Compensating Control < 72h | Architectural Redesign (>30d)"
         if ssvc == "TRACK*":
             return "Patch < 14d (Standard Sprint)"
         return "Batch Remediation < 30-90d"
@@ -508,6 +551,13 @@ def evaluate_manual(
     has_poc: bool = False,
     mission_tier: Optional[str] = None,
 ) -> CarverVScore:
+    if epss is not None:
+        epss_f = float(epss)
+        if not (math.isfinite(epss_f) and 0.0 <= epss_f <= 1.0):
+            raise ValueError(f"EPSS probability must be finite and in [0.0, 1.0], got {epss!r}")
+    else:
+        epss_f = None
+
     tau_d = est_80pct_minutes if est_80pct_minutes is not None else MT_TAU_D_MINUTES[mt]
     tempo = MitigationTempo(
         score=mt,
@@ -515,22 +565,25 @@ def evaluate_manual(
         guardrail_type=guardrail_type,
         recommended_80pct_action=recommended_80pct_action,
     )
-    ssvc_inputs: Optional[SSVCInputs] = None
-    if in_kev or has_poc or epss is not None or mission_tier is not None:
-        exp = (
-            "active"
-            if (in_kev or (epss is not None and epss >= 0.70))
-            else ("poc" if (has_poc or (epss is not None and epss >= 0.15)) else "none")
-        )
-        auto = "yes" if (a >= 4 and v >= 4 and rz >= 4) else "no"
-        tech = "total" if (r >= 5 or (r >= 4 and e >= 4)) else "partial"
-        if mission_tier == "hvasset":
-            miss = "high"
-        elif mission_tier == "sandbox":
-            miss = "low"
-        else:
-            miss = "high" if c >= 5 else ("medium" if c >= 3 else "low")
-        ssvc_inputs = SSVCInputs(exp, auto, tech, miss)
+
+    if in_kev or (epss_f is not None and epss_f >= 0.70):
+        exp = "active"
+    elif has_poc or (epss_f is not None and epss_f >= 0.15):
+        exp = "poc"
+    elif epss_f is not None:
+        exp = "none"
+    else:
+        exp = "active" if v >= 5 else ("poc" if v == 4 else "none")
+
+    auto = "yes" if (a >= 4 and v >= 4 and rz >= 4) else "no"
+    tech = "total" if (r >= 5 or (e >= 5 and r >= 4)) else "partial"
+    if mission_tier == "hvasset":
+        miss = "high"
+    elif mission_tier == "sandbox":
+        miss = "low"
+    else:
+        miss = "high" if c >= 5 else ("medium" if c >= 3 else "low")
+    ssvc_inputs = SSVCInputs(exp, auto, tech, miss)
 
     ooda = compute_ooda_metrics(
         mt_score=mt,
@@ -538,9 +591,9 @@ def evaluate_manual(
         accessibility=a,
         vulnerability=v,
         recognizability=rz,
-        in_kev=in_kev or (ssvc_inputs is None and v == 5 and rz == 5 and a >= 4),
+        in_kev=in_kev,
         has_poc=has_poc,
-        epss=epss,
+        epss=epss_f,
     )
     return CarverVScore(
         criticality=c,

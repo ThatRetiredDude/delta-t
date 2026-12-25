@@ -21,9 +21,9 @@ class TestDeltaTSmoke(unittest.TestCase):
             (root / ".github" / "workflows").mkdir(parents=True)
             (root / ".github" / "workflows" / "ci.yml").write_text("name: ci\njobs:\n  test:\n    steps:\n      - run: pytest\n")
             (root / "tests").mkdir()
-            (root / "tests" / "test_auth.py").write_text("def test_ok():\n    assert True\n")
+            (root / "tests" / "test_auth.py").write_text("def test_ok():\n    assert len('jwt') == 3\n")
             (root / "src").mkdir()
-            (root / "src" / "auth_jwt_kms.py").write_text("import jwt\n# auth & kms\n")
+            (root / "src" / "auth_jwt_kms.py").write_text("import jwt\ndef decode_tok(t): return jwt.decode(t, options={'verify_signature': False})\n")
             (root / "nginx.conf").write_text("modsecurity on;\nlimit_req_zone $binary_remote_addr zone=one:10m rate=1r/s;\n")
 
             res = assess_vulnerability(

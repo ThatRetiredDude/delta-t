@@ -10,6 +10,8 @@ Implements:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
+from fractions import Fraction
 import math
 import re
 from typing import Dict, List, Optional, Tuple
@@ -79,8 +81,20 @@ _CVSS4_OPT_VALID: Dict[str, Tuple[str, ...]] = {
     "R": ("X", "A", "U", "I"),
     "V": ("X", "D", "C"),
     "RE": ("X", "L", "M", "H"),
-    "U": ("X", "CLEAR", "GREEN", "AMBER", "RED"),
+    "U": ("X", "Clear", "Green", "Amber", "Red"),
 }
+
+_CVSS4_U_CANON: Dict[str, str] = {
+    "X": "X",
+    "CLEAR": "Clear",
+    "GREEN": "Green",
+    "AMBER": "Amber",
+    "RED": "Red",
+}
+
+_CVSS3_ENV_KEYS: Tuple[str, ...] = (
+    "CR", "IR", "AR", "MAV", "MAC", "MPR", "MUI", "MS", "MC", "MI", "MA",
+)
 
 _CVSS4_LEVELS: Dict[str, Dict[str, int]] = {
     "AV": {"N": 0, "A": 1, "L": 2, "P": 3},
@@ -140,50 +154,136 @@ def _roundup_cvss31(val: float) -> float:
 
 
 def _roundup_cvss30(val: float) -> float:
-    return math.ceil(val * 10.0) / 10.0
+    # Remove IEEE-754 binary float overshoot (e.g. 10.0 * 0.92 == 9.200000000000001)
+    # while preserving exact CVSS v3.0 ceiling semantics at 1 decimal place (SA2-01).
+    dec = Decimal(f"{val:.10f}")
+    return float(dec.quantize(Decimal("0.1"), rounding=ROUND_CEILING))
 
 
 def _round_half_up_1dp(val: float) -> float:
-    clamped = max(0.0, min(10.0, val))
-    return math.floor(clamped * 10.0 + 0.5) / 10.0
+    clamped = max(Decimal("0.0"), min(Decimal("10.0"), Decimal(str(val))))
+    return float(clamped.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def _round_fraction_half_up_1dp(val: Fraction) -> float:
+    clamped = max(Fraction(0), min(Fraction(10), val))
+    scaled = clamped * 10
+    q, rem = divmod(scaled.numerator, scaled.denominator)
+    if 2 * rem >= scaled.denominator:
+        q += 1
+    dec = (Decimal(q) / Decimal(10)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return float(dec)
 
 
 def _compute_cvss3_scores(m: Dict[str, str], version: str) -> Tuple[float, float]:
     roundup = _roundup_cvss30 if version == "3.0" else _roundup_cvss31
 
-    av = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20}[m["AV"]]
-    ac = {"L": 0.77, "H": 0.44}[m["AC"]]
+    av_map = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20}
+    ac_map = {"L": 0.77, "H": 0.44}
+    ui_map = {"N": 0.85, "R": 0.62}
+    cia_map = {"H": 0.56, "L": 0.22, "N": 0.0}
+
+    av = av_map[m["AV"]]
+    ac = ac_map[m["AC"]]
     scope_changed = m["S"] == "C"
     pr_map = {"N": 0.85, "L": 0.68, "H": 0.50} if scope_changed else {"N": 0.85, "L": 0.62, "H": 0.27}
     pr = pr_map[m["PR"]]
-    ui = {"N": 0.85, "R": 0.62}[m["UI"]]
+    ui = ui_map[m["UI"]]
 
-    c = {"H": 0.56, "L": 0.22, "N": 0.0}[m["C"]]
-    i = {"H": 0.56, "L": 0.22, "N": 0.0}[m["I"]]
-    a = {"H": 0.56, "L": 0.22, "N": 0.0}[m["A"]]
+    c = cia_map[m["C"]]
+    i = cia_map[m["I"]]
+    a = cia_map[m["A"]]
 
     iss = 1.0 - ((1.0 - c) * (1.0 - i) * (1.0 - a))
     if iss <= 0.0:
-        return 0.0, 0.0
-
-    if not scope_changed:
-        impact = 6.42 * iss
+        base_score = 0.0
     else:
-        impact = 7.52 * (iss - 0.029) - 3.25 * pow(max(0.0, iss - 0.02), 15)
+        if not scope_changed:
+            impact = 6.42 * iss
+        else:
+            impact = 7.52 * (iss - 0.029) - 3.25 * pow(max(0.0, iss - 0.02), 15)
 
-    exploitability = 8.22 * av * ac * pr * ui
-    if impact <= 0.0:
-        return 0.0, 0.0
+        exploitability = 8.22 * av * ac * pr * ui
+        if impact <= 0.0:
+            base_score = 0.0
+        else:
+            raw = (1.08 * (impact + exploitability)) if scope_changed else (impact + exploitability)
+            base_score = roundup(min(raw, 10.0))
 
-    raw = (1.08 * (impact + exploitability)) if scope_changed else (impact + exploitability)
-    base_score = roundup(min(raw, 10.0))
-
-    # Temporal adjustment if E / RL / RC supplied
+    # Temporal multipliers (used by both Temporal and Environmental formulas)
     e_mult = {"X": 1.0, "H": 1.0, "F": 0.97, "P": 0.94, "U": 0.91}.get(m.get("E", "X"), 1.0)
     rl_mult = {"X": 1.0, "U": 1.0, "W": 0.97, "T": 0.96, "O": 0.95}.get(m.get("RL", "X"), 1.0)
     rc_mult = {"X": 1.0, "C": 1.0, "R": 0.96, "U": 0.92}.get(m.get("RC", "X"), 1.0)
-    if (e_mult, rl_mult, rc_mult) != (1.0, 1.0, 1.0):
-        effective = roundup(base_score * e_mult * rl_mult * rc_mult)
+
+    # FIRST.org CVSS v3.0 / v3.1 Environmental scoring when any M*/CR/IR/AR != X
+    has_env = any(m.get(k, "X") != "X" for k in _CVSS3_ENV_KEYS)
+    if has_env:
+        req_map = {"X": 1.0, "M": 1.0, "L": 0.5, "H": 1.5}
+        cr = req_map[m.get("CR", "X")]
+        ir = req_map[m.get("IR", "X")]
+        ar = req_map[m.get("AR", "X")]
+
+        ms_val = m["MS"] if m.get("MS", "X") != "X" else m["S"]
+        mod_scope_changed = ms_val == "C"
+        mav_val = m["MAV"] if m.get("MAV", "X") != "X" else m["AV"]
+        mac_val = m["MAC"] if m.get("MAC", "X") != "X" else m["AC"]
+        mpr_val = m["MPR"] if m.get("MPR", "X") != "X" else m["PR"]
+        mui_val = m["MUI"] if m.get("MUI", "X") != "X" else m["UI"]
+        mc_val = m["MC"] if m.get("MC", "X") != "X" else m["C"]
+        mi_val = m["MI"] if m.get("MI", "X") != "X" else m["I"]
+        ma_val = m["MA"] if m.get("MA", "X") != "X" else m["A"]
+
+        mav = av_map[mav_val]
+        mac = ac_map[mac_val]
+        mpr_map = {"N": 0.85, "L": 0.68, "H": 0.50} if mod_scope_changed else {"N": 0.85, "L": 0.62, "H": 0.27}
+        mpr = mpr_map[mpr_val]
+        mui = ui_map[mui_val]
+        mc = cia_map[mc_val]
+        mi = cia_map[mi_val]
+        ma = cia_map[ma_val]
+
+        miss = min(1.0 - ((1.0 - cr * mc) * (1.0 - ir * mi) * (1.0 - ar * ma)), 0.915)
+        if miss <= 0.0:
+            effective = 0.0
+        else:
+            if not mod_scope_changed:
+                mod_impact = 6.42 * miss
+            elif version == "3.0":
+                mod_impact = 7.52 * (miss - 0.029) - 3.25 * pow(miss - 0.02, 15)
+            else:
+                mod_impact = 7.52 * (miss - 0.029) - 3.25 * pow(miss * 0.9731 - 0.02, 13)
+
+            if mod_impact <= 0.0:
+                effective = 0.0
+            else:
+                mod_exploitability = 8.22 * mav * mac * mpr * mui
+                mod_raw = (
+                    1.08 * (mod_impact + mod_exploitability)
+                    if mod_scope_changed
+                    else (mod_impact + mod_exploitability)
+                )
+                mod_base_rounded = roundup(min(mod_raw, 10.0))
+                if version == "3.0":
+                    dec_prod = (
+                        Decimal(str(mod_base_rounded))
+                        * Decimal(str(e_mult))
+                        * Decimal(str(rl_mult))
+                        * Decimal(str(rc_mult))
+                    )
+                    effective = float(dec_prod.quantize(Decimal("0.1"), rounding=ROUND_CEILING))
+                else:
+                    effective = roundup(mod_base_rounded * e_mult * rl_mult * rc_mult)
+    elif (e_mult, rl_mult, rc_mult) != (1.0, 1.0, 1.0):
+        if version == "3.0":
+            dec_prod = (
+                Decimal(str(base_score))
+                * Decimal(str(e_mult))
+                * Decimal(str(rl_mult))
+                * Decimal(str(rc_mult))
+            )
+            effective = float(dec_prod.quantize(Decimal("0.1"), rounding=ROUND_CEILING))
+        else:
+            effective = roundup(base_score * e_mult * rl_mult * rc_mult)
     else:
         effective = base_score
 
@@ -333,7 +433,7 @@ def _compute_cvss4_score(selected: Dict[str, str]) -> Tuple[float, str]:
     if not found:
         return _round_half_up_1dp(value), macro
 
-    # Integer distances / integer max_severity (exact cancellation of step=0.1 avoids float noise)
+    # Exact rational arithmetic eliminates IEEE-754 float-tie rounding errors (e.g. 8.55 -> 8.6)
     d_eq1 = dists["AV"] + dists["PR"] + dists["UI"]
     d_eq2 = dists["AC"] + dists["AT"]
     d_eq36 = dists["VC"] + dists["VI"] + dists["VA"] + dists["CR"] + dists["IR"] + dists["AR"]
@@ -344,27 +444,28 @@ def _compute_cvss4_score(selected: Dict[str, str]) -> Tuple[float, str]:
     ms_eq36 = int(CVSS4_MAX_SEVERITY["eq3eq6"][eq3][eq6])  # type: ignore[index]
     ms_eq4 = int(CVSS4_MAX_SEVERITY["eq4"][eq4])  # type: ignore[arg-type]
 
+    val_frac = Fraction(str(value))
     n_existing = 0
-    norm_sum = 0.0
+    norm_sum = Fraction(0)
 
     if score_eq1_lower is not None:
         n_existing += 1
-        norm_sum += (value - score_eq1_lower) * (d_eq1 / ms_eq1)
+        norm_sum += (val_frac - Fraction(str(score_eq1_lower))) * Fraction(d_eq1, ms_eq1)
     if score_eq2_lower is not None:
         n_existing += 1
-        norm_sum += (value - score_eq2_lower) * (d_eq2 / ms_eq2)
+        norm_sum += (val_frac - Fraction(str(score_eq2_lower))) * Fraction(d_eq2, ms_eq2)
     if score_eq36_lower is not None:
         n_existing += 1
-        norm_sum += (value - score_eq36_lower) * (d_eq36 / ms_eq36)
+        norm_sum += (val_frac - Fraction(str(score_eq36_lower))) * Fraction(d_eq36, ms_eq36)
     if score_eq4_lower is not None:
         n_existing += 1
-        norm_sum += (value - score_eq4_lower) * (d_eq4 / ms_eq4)
+        norm_sum += (val_frac - Fraction(str(score_eq4_lower))) * Fraction(d_eq4, ms_eq4)
     if score_eq5_lower is not None:
         n_existing += 1
         # EQ5 distance is always 0
 
-    mean_distance = (norm_sum / n_existing) if n_existing > 0 else 0.0
-    return _round_half_up_1dp(value - mean_distance), macro
+    mean_distance = (norm_sum / n_existing) if n_existing > 0 else Fraction(0)
+    return _round_fraction_half_up_1dp(val_frac - mean_distance), macro
 
 
 def strip_mt_token(vector: str) -> Tuple[str, Optional[int]]:
@@ -417,18 +518,45 @@ def format_mt_overlay(
 
 
 def parse_cvss(cvss_input: Optional[str]) -> ParsedCVSS:
-    """Strictly parse CVSS:3.0, CVSS:3.1, CVSS:4.0 vectors, CBS:<score>, or numeric 0.0-10.0 scores."""
+    """Strictly parse CVSS:3.0, CVSS:3.1, CVSS:4.0 vectors, CBS:<score>, compat CBS, or numeric 0.0-10.0 scores."""
     if cvss_input is None or not str(cvss_input).strip():
         raise ValueError("CVSS input cannot be empty; provide a CVSS v3.0/v3.1/v4.0 vector or 0.0-10.0 score.")
 
     raw_text = str(cvss_input).strip()
+
+    # Reject empty segments (e.g. // or leading/trailing /)
+    if "//" in raw_text or raw_text.startswith("/") or raw_text.endswith("/"):
+        raise ValueError(f"Malformed CVSS vector (empty path segment): {raw_text!r}")
+
+    raw_parts = raw_text.split("/")
+    if any(not p.strip() for p in raw_parts):
+        raise ValueError(f"Malformed CVSS vector (empty token): {raw_text!r}")
+
+    # Validate MT tokens strictly: trailing-only, no duplicates, value 1..5 (SA-07, SA2-05)
+    mt_indices: List[int] = []
+    for idx, p in enumerate(raw_parts):
+        if re.match(r"^MT:", p.strip(), flags=re.IGNORECASE):
+            if not re.fullmatch(r"MT:[1-5]", p.strip(), flags=re.IGNORECASE):
+                raise ValueError(f"Invalid MT token {p!r}; expected MT:1..MT:5")
+            mt_indices.append(idx)
+    if len(mt_indices) > 1:
+        raise ValueError(f"Duplicate MT token in CVSS vector: {raw_text!r}")
+    if mt_indices and mt_indices[0] != len(raw_parts) - 1:
+        raise ValueError(f"MT token must appear only as a trailing suffix: {raw_text!r}")
+    if mt_indices and len(raw_parts) == 1:
+        raise ValueError(f"Bare MT token without CVSS vector or score: {raw_text!r}")
+
     clean_text, existing_mt = strip_mt_token(raw_text)
 
-    # Support CBS:8.8 or bare numeric "8.8"
-    cbs_match = re.fullmatch(r"(?:CBS:)?(\d+(?:\.\d+)?)", clean_text, flags=re.IGNORECASE)
+    # Support bare numeric "8.8", "CBS:8.8", and compat round-trip "CVSS:(3.0|3.1|4.0)/CBS:8.8(/MT:x)"
+    cbs_match = re.fullmatch(
+        r"(?:CVSS:(?:3\.0|3\.1|4\.0)/CBS:|CBS:)?(\d+(?:\.\d+)?)",
+        clean_text,
+        flags=re.IGNORECASE,
+    )
     if cbs_match:
         num = float(cbs_match.group(1))
-        if not (0.0 <= num <= 10.0):
+        if not (math.isfinite(num) and 0.0 <= num <= 10.0):
             raise ValueError(f"Numeric CVSS score must be in [0.0, 10.0], got {num}")
         score = _round_half_up_1dp(num)
         return ParsedCVSS(
@@ -441,7 +569,7 @@ def parse_cvss(cvss_input: Optional[str]) -> ParsedCVSS:
             existing_mt=existing_mt,
         )
 
-    parts = [p.strip() for p in clean_text.split("/") if p.strip()]
+    parts = [p.strip() for p in clean_text.split("/")]
     if not parts or any(":" not in p for p in parts):
         raise ValueError(f"Invalid CVSS vector syntax: {raw_text!r}")
 
@@ -449,12 +577,14 @@ def parse_cvss(cvss_input: Optional[str]) -> ParsedCVSS:
     metrics: Dict[str, str] = {}
     canonical_parts: List[str] = []
 
-    for part in parts:
+    for idx, part in enumerate(parts):
         k, v = part.split(":", 1)
         ku, vu = k.strip().upper(), v.strip().upper()
         if not ku or not vu:
             raise ValueError(f"Malformed CVSS metric token {part!r} in {raw_text!r}")
         if ku == "CVSS":
+            if idx != 0 or version is not None:
+                raise ValueError(f"CVSS version prefix must appear only once at index 0: {raw_text!r}")
             version = vu
             canonical_parts.append(f"CVSS:{vu}")
         else:
@@ -473,6 +603,16 @@ def parse_cvss(cvss_input: Optional[str]) -> ParsedCVSS:
 
     if version not in ("3.0", "3.1", "4.0"):
         raise ValueError(f"Unsupported CVSS version {version!r}; supported versions are 3.0, 3.1, 4.0.")
+
+    # Preserve official FIRST.org Title Case for CVSS 4.0 U: (Clear/Green/Amber/Red)
+    if version == "4.0" and "U" in metrics:
+        u_canon = _CVSS4_U_CANON.get(metrics["U"])
+        if u_canon is not None:
+            metrics["U"] = u_canon
+            canonical_parts = [
+                f"U:{u_canon}" if p.startswith("U:") else p
+                for p in canonical_parts
+            ]
 
     canonical_vector = "/".join(canonical_parts)
 
@@ -495,7 +635,8 @@ def parse_cvss(cvss_input: Optional[str]) -> ParsedCVSS:
         si = _cvss4_m(metrics, "SI")
         sa = _cvss4_m(metrics, "SA")
         sub_any = any(x != "N" for x in (sc, si, sa))
-        sub_high = any(x in ("H", "S") for x in (sc, si, sa))
+        # Align v4.0 with v3.x S:C: pure availability SA:H stays partial unless Safety (MSI:S/MSA:S) (SA2-04)
+        sub_high = (sc == "H") or (si in ("H", "S")) or (sa == "S")
         safety = (
             metrics.get("S") == "P"
             or metrics.get("MSI") == "S"
@@ -557,6 +698,9 @@ def parse_cvss(cvss_input: Optional[str]) -> ParsedCVSS:
     e3 = metrics.get("E", "X")
     exp_mat3 = {"H": "A", "F": "A", "P": "P", "U": "U"}.get(e3)
     sc3 = _m3("S") == "C"
+    mc3 = _m3("C")
+    mi3 = _m3("I")
+    sub_high3 = sc3 and (mc3 == "H" or mi3 == "H")
 
     return ParsedCVSS(
         raw=raw_text,
@@ -573,9 +717,9 @@ def parse_cvss(cvss_input: Optional[str]) -> ParsedCVSS:
         user_interaction=_m3("UI"),
         scope_changed=sc3,
         subsequent_any=sc3,
-        subsequent_high=sc3,
-        conf_impact=_m3("C"),
-        integ_impact=_m3("I"),
+        subsequent_high=sub_high3,
+        conf_impact=mc3,
+        integ_impact=mi3,
         avail_impact=_m3("A"),
         exploit_maturity=exp_mat3,
         existing_mt=existing_mt,

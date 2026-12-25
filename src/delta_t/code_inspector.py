@@ -1,11 +1,11 @@
 """Content- & AST-aware codebase inspector for Mitigation Tempo (MT) and crown-jewel precision.
 
 Replaces naive filename-substring heuristics with bounded, deterministic inspection of:
-- CI/CD workflow YAML commands (real test execution vs. lint-only workflows; real deploy pipelines)
-- Verified test definitions (Python AST, JS/TS/Go/Rust/Java test constructs)
-- Real mitigation primitives mapped to CWE guardrail classes:
+- CI/CD workflow YAML executable `run:` / `script:` / `uses:` steps (immune to comments & echo)
+- Verified non-empty test definitions (Python AST, JS/TS/Go/Rust/JVM test bodies)
+- Comment- and string-stripped mitigation primitives mapped to CWE guardrail classes:
     edge-waf, rate-limit, gateway-auth, feature-flag, iam-egress, secret-rotation, app-middleware
-- Word-boundary & import-verified crown-jewel markers (monorepo --path scoped)
+- Code/IaC-confirmed & word-boundary crown-jewel markers (monorepo --path & symlink-escape safe)
 - Asset archetype detection (service vs. library vs. infra vs. cli) & package manifest extraction
 """
 
@@ -17,7 +17,8 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Dict, List, Optional, Set, Tuple
+import shlex
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 _SKIP_DIRS = {
     ".git",
@@ -38,18 +39,89 @@ _SKIP_DIRS = {
     "coverage",
 }
 
-_DOC_EXTENSIONS = {".md", ".rst", ".txt", ".adoc", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".lock"}
-_CODE_EXTENSIONS = {".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".cs", ".c", ".cc", ".cpp", ".h", ".hpp"}
-_CONFIG_EXTENSIONS = {".tf", ".tfvars", ".hcl", ".yaml", ".yml", ".json", ".toml", ".conf", ".cfg", ".ini", ".vcl", ".jsonc"}
+_NON_PROD_DIRS = {
+    "examples",
+    "example",
+    "bench",
+    "benchmarks",
+    "benchmark",
+    "evals",
+    "eval",
+    "fixtures",
+    "fixture",
+    "demos",
+    "demo",
+    "samples",
+    "sample",
+    "docs",
+    "doc",
+    "errors",
+    "storybook",
+    "stories",
+    "testdata",
+}
+
+_TEST_DIR_NAMES = {
+    "test",
+    "tests",
+    "__tests__",
+    "spec",
+    "specs",
+    "e2e",
+    "integration-tests",
+    "turbopack-tests",
+}
+
+_DOC_EXTENSIONS = {
+    ".md", ".mdx", ".rst", ".txt", ".adoc", ".pdf",
+    ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".lock",
+}
+_CODE_EXTENSIONS = {
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
+    ".go", ".rs", ".java", ".kt", ".rb", ".php", ".cs",
+    ".c", ".cc", ".cpp", ".h", ".hpp",
+}
+_CONFIG_EXTENSIONS = {
+    ".tf", ".tfvars", ".hcl", ".yaml", ".yml", ".json", ".toml",
+    ".conf", ".cfg", ".ini", ".vcl", ".jsonc",
+}
+_C_STYLE_EXTENSIONS = {
+    ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
+    ".go", ".rs", ".java", ".kt", ".php", ".cs",
+    ".c", ".cc", ".cpp", ".h", ".hpp",
+}
 
 _MAX_FILES = 1500
 _MAX_READ_BYTES = 131072
 
-# --- Workflow command patterns (real test & deploy steps, not lint/stale bots) ---
+# --- Workflow command patterns (real test & deploy steps, not lint/stale/echo) ---
 _CI_TEST_CMD = re.compile(
-    r"\b(pytest|py\.test|python3?\s+-m\s+(?:unittest|pytest)|npm\s+(?:run\s+)?test|pnpm\s+test|"
-    r"yarn\s+test|vitest|jest|mocha|go\s+test|cargo\s+test|mvn\s+test|gradle\s+test|rspec|"
-    r"dotnet\s+test|phpunit|ctest|bundle\s+exec\s+rspec|make\s+test|tox\b|nox\b)\b",
+    r"^(?:"
+    r"py\.?test|"
+    r"python3?(?:\.\d+)?\s+-m\s+(?:unittest|pytest)|"
+    r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|"
+    r"vitest|jest|mocha|"
+    r"go\s+test|"
+    r"cargo\s+(?:\+\S+\s+)?test|"
+    r"(?:\./)?(?:mvn|mvnw)\s+(?:[^\s;&|]*\s+)*(?:test|verify|check)|"
+    r"(?:\./)?(?:gradle|gradlew)\s+(?:[^\s;&|]*\s+)*(?:test|check)|"
+    r"(?:bundle\s+exec\s+)?rspec|"
+    r"dotnet\s+test|phpunit|ctest|"
+    r"make\s+(?:-[A-Za-z0-9=]+\s+)*(?:test|check|ci)|"
+    r"tox|nox"
+    r")\b",
+    re.I,
+)
+_CI_NON_TEST_USES = re.compile(
+    r"(?:pr[-_]?template|pr[-_]?title|check[-_]?pr|lint|label|stale|docs|spell|"
+    r"format|prettier|eslint|cla|dco|license|codeql|dependabot|release[-_]?notes|"
+    r"changelog|greet|welcome|lock|triage)",
+    re.I,
+)
+_CI_REUSABLE_TEST_USES = re.compile(
+    r"(\.github/workflows/[^@\s]*(?:test|tests|unit|integration|e2e|verify|"
+    r"build[-_]?reusable|reusable[-_]?(?:build|test|ci)|(?:^|[/._-])ci(?:[._-]|$))[^@\s]*\.ya?ml|"
+    r"/(?:pytest|run-tests|go-test|cargo-test|junit|vitest|jest)[^@\s]*@)",
     re.I,
 )
 _CI_DEPLOY_CMD = re.compile(
@@ -61,16 +133,22 @@ _CI_DEPLOY_CMD = re.compile(
     re.I,
 )
 
-# --- Real test file naming & body patterns ---
+# --- Real test file naming & non-empty body patterns ---
 _TEST_FILE_RE = re.compile(
     r"(^|/)(tests?|__tests__|spec|specs)/|"
     r"(^|/)(test_[^/]+\.py|[^/]+_test\.(py|go|rs)|[^/]+\.(test|spec)\.(js|ts|jsx|tsx|mjs)|[^/]+Test\.(java|kt|cs))$",
     re.I,
 )
-_JS_TEST_BODY = re.compile(r"\b(describe|it|test)\s*\(|expect\s*\(")
-_GO_TEST_BODY = re.compile(r"\bfunc\s+Test[A-Z0-9_]*\s*\(")
-_RUST_TEST_BODY = re.compile(r"#\[(?:tokio::)?test\]")
-_JVM_TEST_BODY = re.compile(r"@Test\b|\[Fact\]|\[Test\]")
+_JS_TEST_BODY = re.compile(
+    r"\b(?:describe|it|test)\s*\([^)]*(?:=>|function\s*\([^)]*\))\s*\{[^}]*\S[^}]*\}|\bexpect\s*\(",
+    re.S,
+)
+_GO_TEST_BODY = re.compile(r"\bfunc\s+Test[A-Z0-9_]*\s*\([^)]*\)\s*\{[^}]*\S[^}]*\}", re.S)
+_RUST_TEST_BODY = re.compile(
+    r"#\[(?:tokio::)?test\][\s\S]{0,160}\bfn\s+\w+\s*\([^)]*\)[^{]*\{[^}]*\S[^}]*\}",
+    re.S,
+)
+_JVM_TEST_BODY = re.compile(r"(?:@Test\b|\[Fact\]|\[Test\])[\s\S]{0,200}\{[^}]*\S[^}]*\}", re.S)
 
 # --- Verified Mitigation Primitives (mapped 1:1 to CWE guardrail classes) ---
 _EDGE_WAF_CONFIG_RE = re.compile(
@@ -115,22 +193,57 @@ _APP_MIDDLEWARE_RE = re.compile(
     re.I,
 )
 
-# --- Word-boundary Crown-Jewel Path Tokens & Content Confirmers ---
-# Never matches substrings like 'AUTHORS.md' (auth), 'keyboard.py' (key), 'diameter.py' (iam)
-_CROWN_PATH_TOKENS: Dict[str, Set[str]] = {
-    "auth-identity": {"auth", "authn", "authz", "oauth", "oauth2", "jwt", "oidc", "saml", "sso", "rbac", "login", "session", "identity", "idp"},
-    "crypto-keys": {"crypto", "kms", "hsm", "vault", "signing", "keystore", "secrets", "secret", "tls", "mtls", "pkcs", "x509", "certs"},
-    "payments-ledger": {"billing", "payment", "payments", "stripe", "ledger", "wallet", "treasury", "invoice", "checkout", "payout"},
-    "control-plane-infra": {"terraform", "k8s", "kubernetes", "helm", "envoy", "istio", "gateway", "iam", "ingress", "cluster"},
-    "pii-health-gov": {"pii", "hipaa", "fedramp", "fisma", "clearance", "patient", "citizen", "ssn", "phi", "classified"},
+# --- High-precision Crown-Jewel Path Tokens & Content Confirmers ---
+# Ambiguous everyday words (secret, login, session, cluster, vault, invoice) are NOT trusted alone
+# in local code without code/IaC symbol confirmation, and benign non-security compounds are excluded.
+_CROWN_HIGH_CONF_TOKENS: Dict[str, Set[str]] = {
+    "auth-identity": {"authn", "authz", "oauth", "oauth2", "jwt", "oidc", "saml", "sso", "rbac", "idp"},
+    "crypto-keys": {"kms", "hsm", "keystore", "mtls", "pkcs", "x509"},
+    "payments-ledger": {"stripe", "braintree", "adyen", "plaid", "treasury", "payout"},
+    "control-plane-infra": {"terraform", "k8s", "kubernetes", "helm", "envoy", "istio", "iam"},
+    "pii-health-gov": {"pii", "hipaa", "fedramp", "fisma", "phi", "ssn", "classified"},
+}
+
+# Dedicated directory-only security domains (for remote path-only inspection)
+_CROWN_DIR_TOKENS: Dict[str, Set[str]] = {
+    "auth-identity": {"auth", "authn", "authz", "oauth", "oauth2", "oidc", "sso", "rbac", "identity", "idp"},
+    "crypto-keys": {"crypto", "kms", "hsm", "keystore", "secrets", "mtls", "certs"},
+    "payments-ledger": {"billing", "payment", "payments", "stripe", "ledger", "treasury", "checkout", "payout"},
+    "control-plane-infra": {"terraform", "k8s", "kubernetes", "helm", "envoy", "istio", "iam", "infra"},
+    "pii-health-gov": {"pii", "hipaa", "fedramp", "fisma", "clearance", "phi", "classified"},
+}
+
+_BENIGN_NON_SECURITY_TOKENS: Set[str] = {
+    "santa", "copy", "i18n", "l10n", "translation", "translations", "locale", "locales",
+    "text", "label", "labels", "strings", "timer", "stopwatch", "clock",
+    "kmeans", "clustering", "ml", "plot", "chart", "animation", "animations", "anim",
+    "icon", "icons", "svg", "css", "style", "styles", "theme", "template", "templates",
+    "mockup", "demo", "demos", "sample", "samples", "example", "examples",
+    "fixture", "fixtures", "storybook", "stories", "banner", "modal", "tooltip",
+    "button", "error", "errors",
 }
 
 _CROWN_CONTENT_RE: Dict[str, re.Pattern[str]] = {
-    "auth-identity": re.compile(r"\b(pyjwt|jsonwebtoken|authlib|passport|next-auth|oauth2|oidc|saml2|verify_jwt|check_permission)\b", re.I),
-    "crypto-keys": re.compile(r"\b(aws_kms_key|cryptography\.hazmat|nacl\.|hvac|kms\.encrypt|kms\.sign|ecdsa|ed25519|rsa\.generate)\b", re.I),
-    "payments-ledger": re.compile(r"\b(stripe\.|braintree|adyen|plaid|payment_intent|charge_card|ledger_entry)\b", re.I),
-    "control-plane-infra": re.compile(r"\b(aws_iam_role|aws_eks_cluster|kind:\s*(?:Deployment|Ingress|AuthorizationPolicy)|resource\s+\"aws_)\b", re.I),
-    "pii-health-gov": re.compile(r"\b(fedramp|fisma|hipaa|social_security|patient_record|pii_redact|govcloud)\b", re.I),
+    "auth-identity": re.compile(
+        r"\b(pyjwt|jsonwebtoken|authlib|passport|next-auth|oauth2|oidc|saml2|verify_jwt|check_permission)\b",
+        re.I,
+    ),
+    "crypto-keys": re.compile(
+        r"\b(aws_kms_key|cryptography\.hazmat|nacl\.|hvac|kms\.encrypt|kms\.sign|ecdsa|ed25519|rsa\.generate)\b",
+        re.I,
+    ),
+    "payments-ledger": re.compile(
+        r"\b(stripe\.|braintree|adyen|plaid|payment_intent|charge_card|ledger_entry)\b",
+        re.I,
+    ),
+    "control-plane-infra": re.compile(
+        r'\b(aws_iam_role|aws_eks_cluster|kind:\s*(?:Deployment|Ingress|AuthorizationPolicy)|resource\s+"aws_)\b',
+        re.I,
+    ),
+    "pii-health-gov": re.compile(
+        r"\b(fedramp|fisma|hipaa|social_security|patient_record|pii_redact|govcloud)\b",
+        re.I,
+    ),
 }
 
 _SERVICE_HINT_RE = re.compile(
@@ -138,6 +251,24 @@ _SERVICE_HINT_RE = re.compile(
     r"SpringBootApplication|uvicorn|gunicorn|EXPOSE\s+\d+|kind:\s*(?:Deployment|Service|Ingress))\b",
     re.I,
 )
+
+_YAML_DESC_KEYS = {
+    "description", "summary", "comment", "comments", "note", "notes",
+    "message", "title", "displayname", "help", "docs", "label", "placeholder",
+}
+
+_YAML_STRUCTURAL_KEYS = {
+    "kind", "apiversion", "type", "@type", "filter", "name", "egress",
+}
+
+_YAML_BLOCK_SCALAR_RE = re.compile(r"^[|>][+-]?\d*[+-]?$")
+
+_NON_TEST_SUPPORT_FILES = {
+    "__init__.py", "conftest.py", "compat.py",
+    "helpers.py", "helper.py", "utils.py", "util.py", "common.py", "fixtures.py",
+    "setup.py", "setup.js", "setup.ts", "helpers.js", "helpers.ts",
+    "helper.go", "helpers.go", "mod.rs", "common.rs",
+}
 
 
 @dataclass
@@ -173,7 +304,6 @@ class CodeInspection:
 
 def _tokenize_path(rel_path: str) -> Set[str]:
     """Split path into lowercase word-boundary tokens (including camelCase splitting)."""
-    # Split camelCase before lowercasing
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", rel_path)
     return {tok for tok in re.split(r"[^a-z0-9]+", spaced.lower()) if tok}
 
@@ -195,33 +325,889 @@ def _record(bucket: Dict[str, List[str]], key: str, item: str, cap: int = 5) -> 
         arr.append(item)
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """Strip inline `#` comments outside quotes in a YAML line."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_double and ch == "\\":
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx]
+    return line
+
+
+def _split_shell_subcommands(cmd: str) -> List[Tuple[str, str]]:
+    """Split a shell command line into (segment, following_sep) tuples on &&, ||, ;, | outside quotes."""
+    parts: List[Tuple[str, str]] = []
+    buf: List[str] = []
+    in_single = False
+    in_double = False
+    escaped = False
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            i += 1
+            continue
+        if in_double and ch == "\\":
+            buf.append(ch)
+            escaped = True
+            i += 1
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_single and not in_double:
+            if ch == "#" and (i == 0 or cmd[i - 1].isspace()):
+                break
+            if cmd[i:i + 2] in ("&&", "||"):
+                seg = "".join(buf).strip()
+                if seg:
+                    parts.append((seg, cmd[i:i + 2]))
+                buf = []
+                i += 2
+                continue
+            if ch in (";", "|"):
+                seg = "".join(buf).strip()
+                if seg:
+                    parts.append((seg, ch))
+                buf = []
+                i += 1
+                continue
+        buf.append(ch)
+        i += 1
+    seg = "".join(buf).strip()
+    if seg:
+        parts.append((seg, ""))
+    return parts
+
+
+_SHELL_ENV_ASSIGN_TOKEN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+_TWO_WORD_WRAPPERS: Dict[Tuple[str, str], Set[str]] = {
+    ("uv", "run"): {
+        "--group", "--only-group", "--no-group", "--extra", "--with", "--with-editable",
+        "--with-requirements", "--python", "-p", "--directory", "-C", "--project",
+        "--env-file", "--from", "--index", "--default-index", "--extra-index-url",
+        "--find-links", "-f", "--cache-dir", "--config-file", "-e", "--env",
+    },
+    ("poetry", "run"): {
+        "-C", "--directory", "-P", "--project", "-e", "--env", "--python", "-p",
+    },
+    ("pipenv", "run"): {
+        "--python", "--site-packages", "-e", "--env",
+    },
+    ("pdm", "run"): {
+        "-p", "--project", "-g", "--group", "-e", "--env", "-C", "--directory",
+    },
+    ("hatch", "run"): {
+        "-e", "--env", "--data-dir", "--cache-dir", "--config",
+    },
+    ("rye", "run"): {
+        "--pyproject", "-e", "--env",
+    },
+    ("mise", "run"): {
+        "-C", "--cd", "-E", "--env", "-j", "--jobs", "--raw",
+    },
+    ("mise", "exec"): {
+        "-C", "--cd", "-E", "--env", "-j", "--jobs",
+    },
+    ("asdf", "exec"): set(),
+    ("bundle", "exec"): {
+        "--gemfile", "-g",
+    },
+}
+
+_SINGLE_WORD_WRAPPERS: Dict[str, Set[str]] = {
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "npx": {"-p", "--package", "-c", "--call", "--cache", "--prefix"},
+    "pnpx": {"-p", "--package", "-c", "--call"},
+    "bunx": {"-p", "--package"},
+    "dlx": {"-p", "--package"},
+    "xvfb-run": {"-n", "--server-num", "-f", "--auth-file", "-e", "--error-file", "-s", "--server-args", "-w", "--wait"},
+    "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir", "-h", "--host", "-p", "--prompt"},
+    "timeout": {"-k", "--kill-after", "-s", "--signal"},
+    "stdbuf": {"-i", "--input", "-o", "--output", "-e", "--error"},
+    "time": set(),
+    "nohup": set(),
+    "command": set(),
+    "exec": {"-a"},
+}
+
+
+def _consume_wrapper_options(
+    tokens: List[str],
+    idx: int,
+    value_flags: Set[str],
+    *,
+    allow_env_assign: bool = False,
+    consume_one_positional: bool = False,
+) -> int:
+    """Advance idx past wrapper flags/flag-arguments (e.g. `--locked --group dev --`) cleanly."""
+    n = len(tokens)
+    while idx < n:
+        tok = tokens[idx]
+        if tok == "--":
+            idx += 1
+            break
+        if allow_env_assign and _SHELL_ENV_ASSIGN_TOKEN_RE.match(tok):
+            idx += 1
+            continue
+        if tok.startswith("-") and len(tok) > 1:
+            if "=" in tok:
+                idx += 1
+                continue
+            if tok in value_flags and idx + 1 < n:
+                idx += 2
+                continue
+            idx += 1
+            continue
+        break
+    if consume_one_positional and idx < n:
+        idx += 1
+    return idx
+
+
+def _normalize_shell_command(subcmd: str) -> str:
+    """Strip leading shell control keywords, env var assignments, and benign command wrappers with flags."""
+    s = subcmd.strip()
+    if not s:
+        return ""
+    try:
+        tokens = shlex.split(s)
+    except ValueError:
+        tokens = s.split()
+    if not tokens:
+        return ""
+
+    idx = 0
+    n = len(tokens)
+    while idx < n:
+        low = tokens[idx].lower()
+        # Strip leading shell keywords like `then`, `else`, `do`, `!`, `(`, `{`
+        if low in ("then", "else", "do", "!", "(", "{"):
+            idx += 1
+            continue
+        # Strip leading shell env assignments (`FOO=bar`)
+        if _SHELL_ENV_ASSIGN_TOKEN_RE.match(tokens[idx]):
+            idx += 1
+            continue
+
+        # Check two-word runner wrappers (`uv run`, `poetry run`, `bundle exec`, etc.), allowing pre-subcmd flags
+        matched_two = False
+        if any(runner == low for runner, _ in _TWO_WORD_WRAPPERS):
+            scan = idx + 1
+            while scan < n and tokens[scan].startswith("-") and tokens[scan] != "--":
+                scan += 1
+            if scan < n:
+                pair = (low, tokens[scan].lower())
+                if pair in _TWO_WORD_WRAPPERS:
+                    idx = _consume_wrapper_options(
+                        tokens,
+                        scan + 1,
+                        _TWO_WORD_WRAPPERS[pair],
+                        allow_env_assign=(low == "mise"),
+                    )
+                    matched_two = True
+        if matched_two:
+            continue
+
+        # Check single-word wrappers (`env`, `xvfb-run`, `npx`, `sudo`, `timeout`, `stdbuf`, etc.)
+        if low in _SINGLE_WORD_WRAPPERS:
+            idx = _consume_wrapper_options(
+                tokens,
+                idx + 1,
+                _SINGLE_WORD_WRAPPERS[low],
+                allow_env_assign=(low in ("env", "sudo")),
+                consume_one_positional=(low == "timeout"),
+            )
+            continue
+
+        break
+
+    if idx >= n:
+        return ""
+    return " ".join(tokens[idx:])
+
+
+def inspect_workflow_content(content: str, filename: str = "") -> Tuple[Optional[str], Optional[str]]:
+    """Inspect CI/CD workflow content strictly on executable `run:`/`script:`/`uses:` entries.
+
+    Returns (test_match_str, deploy_match_str). Immune to `#` comments, `echo`, `grep`, `true`, `if false`.
+    """
+    shell_blocks: List[List[str]] = []
+    uses_targets: List[str] = []
+
+    if filename.lower().endswith("jenkinsfile"):
+        cleaned = _strip_c_style_comments_and_strings(content, ext=".groovy", keep_import_strings=True)
+        shell_blocks.append([line.strip() for line in cleaned.splitlines() if line.strip()])
+    else:
+        in_block_scalar = False
+        block_indent = 0
+        current_block: List[str] = []
+        in_script_list = False
+        script_indent = 0
+
+        for raw_line in content.splitlines():
+            stripped_raw = raw_line.strip()
+            raw_indent = len(raw_line) - len(raw_line.lstrip(" "))
+
+            if in_block_scalar:
+                if not stripped_raw:
+                    continue
+                if raw_indent > block_indent:
+                    shell_line = _strip_yaml_comment(raw_line).strip()
+                    if shell_line:
+                        current_block.append(shell_line)
+                    continue
+                in_block_scalar = False
+                if current_block:
+                    shell_blocks.append(current_block)
+                    current_block = []
+
+            clean = _strip_yaml_comment(raw_line)
+            if not clean.strip():
+                continue
+
+            if in_script_list:
+                s_clean = clean.lstrip()
+                if (raw_indent > script_indent or (raw_indent == script_indent and s_clean.startswith("- "))) and s_clean.startswith("- "):
+                    item = s_clean[2:].strip()
+                    if len(item) >= 2 and item[0] == item[-1] and item[0] in ("'", '"'):
+                        item = item[1:-1]
+                    if item:
+                        shell_blocks.append([item])
+                    continue
+                in_script_list = False
+
+            m_uses = re.match(r"^\s*(?:-\s*)?uses:\s*(.+?)\s*$", clean)
+            if m_uses:
+                val = m_uses.group(1).strip().strip("'\"")
+                if val:
+                    uses_targets.append(val)
+                continue
+
+            m_run = re.match(r"^\s*(?:-\s*)?(run|script):\s*(.*?)\s*$", clean)
+            if m_run:
+                key = m_run.group(1)
+                val = m_run.group(2).strip()
+                if _YAML_BLOCK_SCALAR_RE.fullmatch(val):
+                    in_block_scalar = True
+                    block_indent = raw_indent
+                    current_block = []
+                elif not val and key == "script":
+                    in_script_list = True
+                    script_indent = raw_indent
+                elif val:
+                    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                        val = val[1:-1]
+                    if val:
+                        shell_blocks.append([val])
+
+        if current_block:
+            shell_blocks.append(current_block)
+
+    test_hit: Optional[str] = None
+    deploy_hit: Optional[str] = None
+
+    for block in shell_blocks:
+        skip_dead_if = False
+        for cmd in block:
+            skip_next_and = False
+            for subcmd, sep in _split_shell_subcommands(cmd):
+                if skip_next_and:
+                    skip_next_and = False
+                    if sep == "&&":
+                        skip_next_and = True
+                    continue
+
+                if skip_dead_if:
+                    if re.match(r"^fi\b", subcmd, re.I):
+                        skip_dead_if = False
+                        continue
+                    if re.match(r"^else\b", subcmd, re.I):
+                        skip_dead_if = False
+                        subcmd = re.sub(r"^else\b\s*", "", subcmd, flags=re.I)
+                        if not subcmd:
+                            continue
+                    elif re.match(r"^elif\b", subcmd, re.I):
+                        skip_dead_if = False
+                        if re.match(r"^elif\s+false\s*$", subcmd, re.I):
+                            skip_dead_if = True
+                            continue
+                    else:
+                        continue
+
+                if re.match(r"^(?:if|elif)\s+false\s*$", subcmd, re.I):
+                    skip_dead_if = True
+                    continue
+
+                norm = _normalize_shell_command(subcmd)
+                if not norm:
+                    continue
+                first_word = norm.split()[0].lower()
+                if first_word == "false" and sep == "&&":
+                    skip_next_and = True
+                    continue
+                if first_word in ("echo", "printf", ":", "true", "false", "grep", "egrep", "fgrep", "rg", "cat", "head", "tail"):
+                    continue
+
+                if test_hit is None:
+                    m_t = _CI_TEST_CMD.search(norm)
+                    if m_t:
+                        test_hit = m_t.group(0)
+                if deploy_hit is None:
+                    m_d = _CI_DEPLOY_CMD.search(norm)
+                    if m_d:
+                        deploy_hit = m_d.group(0)
+
+    for u in uses_targets:
+        if test_hit is None and _CI_REUSABLE_TEST_USES.search(u) and not _CI_NON_TEST_USES.search(u):
+            test_hit = f"uses:{u}"
+        if deploy_hit is None:
+            m_d = _CI_DEPLOY_CMD.search(u)
+            if m_d:
+                deploy_hit = m_d.group(0)
+
+    return test_hit, deploy_hit
+
+
+def _eval_const_expr(node: ast.expr) -> Tuple[bool, object]:
+    """Safely fold pure constant Python expressions (used to detect dead `if 1 == 2:` branches)."""
+    if isinstance(node, ast.Constant):
+        return True, node.value
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        vals = []
+        for elt in node.elts:
+            ok, v = _eval_const_expr(elt)
+            if not ok:
+                return False, None
+            vals.append(v)
+        if isinstance(node, ast.Tuple):
+            return True, tuple(vals)
+        if isinstance(node, ast.List):
+            return True, vals
+        try:
+            return True, set(vals)
+        except TypeError:
+            return False, None
+    if isinstance(node, ast.UnaryOp):
+        ok, v = _eval_const_expr(node.operand)
+        if not ok:
+            return False, None
+        try:
+            if isinstance(node.op, ast.Not):
+                return True, not bool(v)
+            if isinstance(node.op, ast.USub):
+                return True, -v  # type: ignore[operator]
+            if isinstance(node.op, ast.UAdd):
+                return True, +v  # type: ignore[operator]
+        except TypeError:
+            return False, None
+        return False, None
+    if isinstance(node, ast.BoolOp):
+        vals = []
+        for vnode in node.values:
+            ok, v = _eval_const_expr(vnode)
+            if not ok:
+                return False, None
+            vals.append(v)
+        if isinstance(node.op, ast.And):
+            return True, all(bool(x) for x in vals)
+        if isinstance(node.op, ast.Or):
+            return True, any(bool(x) for x in vals)
+        return False, None
+    if isinstance(node, ast.Compare):
+        ok_l, left = _eval_const_expr(node.left)
+        if not ok_l:
+            return False, None
+        cur = left
+        for op, comp in zip(node.ops, node.comparators):
+            ok_r, right = _eval_const_expr(comp)
+            if not ok_r:
+                return False, None
+            try:
+                if isinstance(op, ast.Eq):
+                    passed = cur == right
+                elif isinstance(op, ast.NotEq):
+                    passed = cur != right
+                elif isinstance(op, ast.Lt):
+                    passed = cur < right  # type: ignore[operator]
+                elif isinstance(op, ast.LtE):
+                    passed = cur <= right  # type: ignore[operator]
+                elif isinstance(op, ast.Gt):
+                    passed = cur > right  # type: ignore[operator]
+                elif isinstance(op, ast.GtE):
+                    passed = cur >= right  # type: ignore[operator]
+                elif isinstance(op, ast.In):
+                    passed = cur in right  # type: ignore[operator]
+                elif isinstance(op, ast.NotIn):
+                    passed = cur not in right  # type: ignore[operator]
+                elif isinstance(op, ast.Is):
+                    passed = cur is right
+                elif isinstance(op, ast.IsNot):
+                    passed = cur is not right
+                else:
+                    return False, None
+            except TypeError:
+                return False, None
+            if not passed:
+                return True, False
+            cur = right
+        return True, True
+    return False, None
+
+
+def _is_statically_false(test: ast.expr) -> bool:
+    if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+        return True
+    if isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING":
+        return True
+    ok, val = _eval_const_expr(test)
+    if ok:
+        return not bool(val)
+    return False
+
+
+def _is_statically_true(test: ast.expr) -> bool:
+    ok, val = _eval_const_expr(test)
+    if ok:
+        return bool(val)
+    return False
+
+
+def _walk_live_ast(node: ast.AST) -> Iterator[ast.AST]:
+    """Yield AST nodes while skipping statically dead branches (`if False:`, `if 1 == 2:`, `if TYPE_CHECKING:`)."""
+    yield node
+    if isinstance(node, ast.If):
+        if _is_statically_false(node.test):
+            for child in node.orelse:
+                yield from _walk_live_ast(child)
+            return
+        if _is_statically_true(node.test):
+            for child in node.body:
+                yield from _walk_live_ast(child)
+            return
+    for child in ast.iter_child_nodes(node):
+        yield from _walk_live_ast(child)
+
+
+def _is_substantive_stmt(stmt: ast.stmt) -> bool:
+    """Return False for stub-only statements (`pass`, bare constants `...`/`1`/`'doc'`, bare `return`, tautological `assert True`)."""
+    if isinstance(stmt, ast.Pass):
+        return False
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+        return False
+    if isinstance(stmt, ast.Return) and stmt.value is None:
+        return False
+    if isinstance(stmt, ast.Assert):
+        has_real_expr = any(
+            isinstance(n, (ast.Call, ast.Attribute, ast.Compare, ast.Subscript, ast.Name))
+            for n in ast.walk(stmt.test)
+        )
+        if not has_real_expr:
+            return False
+    return True
+
+
 def _python_file_has_tests(content: str) -> bool:
     try:
         tree = ast.parse(content)
     except SyntaxError:
-        return bool(re.search(r"^\s*def\s+test_", content, re.M))
-    for node in ast.walk(tree):
+        return False
+    for node in _walk_live_ast(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-            return True
-        if isinstance(node, ast.ClassDef):
-            for base in node.bases:
-                if isinstance(base, ast.Attribute) and base.attr == "TestCase":
-                    return True
-                if isinstance(base, ast.Name) and base.id == "TestCase":
-                    return True
+            if any(_is_substantive_stmt(stmt) for stmt in node.body):
+                return True
     return False
 
 
-def _strip_line_comments(content: str) -> str:
-    """Remove full-line # and // comments so commented-out directives cannot game inspection."""
-    return "\n".join(
-        line for line in content.splitlines()
-        if not line.lstrip().startswith(("#", "//", "/*", "*"))
-    )
+_RUST_CHAR_ESC_RE = re.compile(r"'\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]{1,6}\}|[^'\n])'")
+_RUST_LIFETIME_RE = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*")
+_RUST_RAW_STR_RE = re.compile(r"(?:[bc])?r(#*)\"")
+
+
+def _strip_c_style_comments_and_strings(
+    content: str,
+    *,
+    ext: str = "",
+    keep_import_strings: bool = True,
+) -> str:
+    """Strip `/* ... */`, `// ...`, and non-import string literals from JS/TS/Go/Rust/Java/C/PHP."""
+    out: List[str] = []
+    i = 0
+    n = len(content)
+    line_buf: List[str] = []
+    in_go_import_block = False
+    is_rust = ext == ".rs"
+    is_go = ext == ".go"
+
+    def _is_import_context() -> bool:
+        if not keep_import_strings:
+            return False
+        if is_go and in_go_import_block:
+            return True
+        prefix = "".join(line_buf)
+        # Strict statement-position import/require syntax only (never arbitrary `from` variable names)
+        if re.match(r"^\s*(?:import|export)\b.*?\bfrom\s*$", prefix):
+            return True
+        if re.match(r"^\s*import\s+(?:[A-Za-z0-9_.]+\s+)?$", prefix):
+            return True
+        if re.search(r"(?:^|[^A-Za-z0-9_$.])(?:require|import)\s*\(\s*$", prefix):
+            return True
+        return False
+
+    while i < n:
+        ch = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+
+        # Block comment /* ... */
+        if ch == "/" and nxt == "*":
+            end = content.find("*/", i + 2)
+            if end == -1:
+                break
+            chunk = content[i:end + 2]
+            if "\n" in chunk:
+                out.append("\n")
+                line_buf = []
+            else:
+                out.append(" ")
+            i = end + 2
+            continue
+
+        # Line comment // ...
+        if ch == "/" and nxt == "/":
+            nl = content.find("\n", i + 2)
+            if nl == -1:
+                break
+            out.append("\n")
+            line_buf = []
+            i = nl + 1
+            continue
+
+        # Rust raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#
+        if is_rust and ch in ("r", "b", "c") and (i == 0 or not (content[i - 1].isalnum() or content[i - 1] == "_")):
+            m_raw = _RUST_RAW_STR_RE.match(content, i)
+            if m_raw:
+                hashes = m_raw.group(1)
+                close_seq = '"' + hashes
+                end = content.find(close_seq, m_raw.end())
+                if end == -1:
+                    out.append('""')
+                    break
+                if "\n" in content[m_raw.end():end]:
+                    line_buf = []
+                out.append('""')
+                i = end + len(close_seq)
+                continue
+
+        # Rust lifetimes ('static, 'a) and char literals ('x', '\n', '\xNN', '\u{...}')
+        if is_rust and ch == "'":
+            m_esc = _RUST_CHAR_ESC_RE.match(content, i)
+            if m_esc:
+                out.append("''")
+                line_buf.append("''")
+                i = m_esc.end()
+                continue
+            if i + 2 < n and content[i + 1] not in ("'", "\\", "\n") and content[i + 2] == "'":
+                out.append("''")
+                line_buf.append("''")
+                i += 3
+                continue
+            m_lt = _RUST_LIFETIME_RE.match(content, i)
+            if m_lt:
+                tok = m_lt.group(0)
+                out.append(tok)
+                line_buf.append(tok)
+                i = m_lt.end()
+                continue
+            out.append(ch)
+            line_buf.append(ch)
+            i += 1
+            continue
+
+        # String / template literal
+        if ch in ('"', "'", "`"):
+            quote = ch
+            # Go backticks are raw (no backslash escaping); JS/TS backticks DO support backslash escaping
+            can_escape = (quote != "`") or (not is_go)
+            j = i + 1
+            while j < n:
+                if can_escape and content[j] == "\\":
+                    j += 2
+                    continue
+                if content[j] == quote:
+                    j += 1
+                    break
+                j += 1
+            if _is_import_context():
+                literal = content[i:j]
+                out.append(literal)
+                line_buf.append(literal)
+            else:
+                if "\n" in content[i:j]:
+                    line_buf = []
+                out.append('""')
+                line_buf.append('""')
+            i = j
+            continue
+
+        out.append(ch)
+        if ch == "\n":
+            line_str = "".join(line_buf).strip()
+            if is_go and re.match(r"^import\s*\($", line_str):
+                in_go_import_block = True
+            elif in_go_import_block and line_str.startswith(")"):
+                in_go_import_block = False
+            line_buf = []
+        else:
+            line_buf.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _strip_jsonc_comments(content: str) -> str:
+    """Strip ONLY `/* ... */` and `// ...` comments from JSON/JSONC while preserving all string literals/keys."""
+    out: List[str] = []
+    i = 0
+    n = len(content)
+    while i < n:
+        ch = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if content[j] == "\\":
+                    j += 2
+                    continue
+                if content[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(content[i:j])
+            i = j
+            continue
+        if ch == "/" and nxt == "*":
+            end = content.find("*/", i + 2)
+            if end == -1:
+                break
+            out.append(" ")
+            i = end + 2
+            continue
+        if ch == "/" and nxt == "/":
+            nl = content.find("\n", i + 2)
+            if nl == -1:
+                break
+            out.append("\n")
+            i = nl + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+_HCL_HEREDOC_RE = re.compile(r"<<(-?)([A-Za-z_][A-Za-z0-9_-]*)[ \t]*(?:\r?\n|$)")
+
+
+def _strip_hcl_comments_and_strings(content: str) -> str:
+    """Strip comments, heredocs (<<EOF/<<-EOF), and non-structural string literals from Terraform/HCL files."""
+    out: List[str] = []
+    i = 0
+    n = len(content)
+    while i < n:
+        ch = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "*":
+            end = content.find("*/", i + 2)
+            if end == -1:
+                break
+            out.append(" ")
+            i = end + 2
+            continue
+        if (ch == "/" and nxt == "/") or ch == "#":
+            nl = content.find("\n", i + 1)
+            if nl == -1:
+                break
+            out.append("\n")
+            i = nl + 1
+            continue
+        if ch == "<" and nxt == "<":
+            m_hd = _HCL_HEREDOC_RE.match(content, i)
+            if m_hd:
+                indented = bool(m_hd.group(1))
+                marker = m_hd.group(2)
+                pos = m_hd.end()
+                out.append('""\n')
+                while pos < n:
+                    nl = content.find("\n", pos)
+                    line_end = n if nl == -1 else nl
+                    line_txt = content[pos:line_end].rstrip("\r")
+                    pos = n if nl == -1 else nl + 1
+                    cmp_txt = line_txt.strip() if indented else line_txt
+                    if cmp_txt == marker:
+                        break
+                i = pos
+                continue
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if content[j] == "\\":
+                    j += 2
+                    continue
+                if content[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(content[i:j])
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+
+    cleaned_lines: List[str] = []
+    for line in "".join(out).splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        # Keep structural Terraform blocks (resource/data/module) and http_tokens = "required"
+        if re.match(r'^(resource|data|module)\s+"', s) or re.search(r'\bhttp_tokens\s*=\s*["\']required["\']', s):
+            cleaned_lines.append(line)
+            continue
+        # Skip descriptive key assignments
+        m_key = re.match(r'^([A-Za-z0-9_-]+)\s*=', s)
+        if m_key and m_key.group(1).lower() in _YAML_DESC_KEYS:
+            continue
+        # Strip arbitrary quoted string values on other attributes
+        cleaned_lines.append(re.sub(r'"(?:\\.|[^"\\])*"', '""', line))
+    return "\n".join(cleaned_lines)
+
+
+def _strip_yaml_comments_and_strings(content: str) -> str:
+    """Strip comments, block scalars (|/>), and non-structural key values from YAML."""
+    cleaned: List[str] = []
+    in_block_scalar = False
+    block_indent = 0
+
+    for raw_line in content.splitlines():
+        stripped_raw = raw_line.strip()
+        raw_indent = len(raw_line) - len(raw_line.lstrip(" "))
+
+        if in_block_scalar:
+            if not stripped_raw:
+                continue
+            if raw_indent > block_indent:
+                continue
+            in_block_scalar = False
+
+        line = _strip_yaml_comment(raw_line)
+        s = line.strip()
+        if not s:
+            continue
+
+        # Block scalar under a bare list item (e.g. `- |`)
+        if re.match(r"^-\s+[|>][+-]?\d*[+-]?$", s):
+            in_block_scalar = True
+            block_indent = raw_indent
+            continue
+
+        m_key = re.match(r"^(?:-\s*)?([@A-Za-z0-9_.-]+)\s*:\s*(.*)$", s)
+        if m_key:
+            key_raw = m_key.group(1)
+            key_low = key_raw.lower()
+            val = m_key.group(2).strip()
+
+            if _YAML_BLOCK_SCALAR_RE.fullmatch(val):
+                in_block_scalar = True
+                block_indent = raw_indent
+                continue
+
+            if key_low in _YAML_DESC_KEYS:
+                continue
+
+            # Only retain values on structural Kubernetes/Envoy/Cloudflare YAML keys
+            if key_low in _YAML_STRUCTURAL_KEYS:
+                cleaned.append(line)
+                continue
+
+            # Non-structural key: retain key token only (drop both quoted & unquoted values)
+            cleaned.append(f"{key_raw}:")
+            continue
+
+        # Drop arbitrary non-mapping scalar list items/values to prevent string poisoning
+        continue
+
+    return "\n".join(cleaned)
+
+
+def _strip_conf_comments_and_strings(content: str) -> str:
+    """Strip comments (#, //, /* */) and quoted string literals from nginx/vcl/conf/ini files."""
+    no_c = _strip_c_style_comments_and_strings(content, keep_import_strings=False)
+    lines: List[str] = []
+    for line in no_c.splitlines():
+        lines.append(_strip_yaml_comment(line))
+    return "\n".join(lines)
+
+
+def _strip_comments_and_strings(content: str, ext: str, fname: str) -> str:
+    """Language-aware comment & string stripping immune to comment/literal poisoning."""
+    low_fname = fname.lower()
+    if ext in _C_STYLE_EXTENSIONS:
+        return _strip_c_style_comments_and_strings(content, ext=ext, keep_import_strings=True)
+    if ext in (".tf", ".tfvars", ".hcl"):
+        return _strip_hcl_comments_and_strings(content)
+    if ext in (".yml", ".yaml"):
+        return _strip_yaml_comments_and_strings(content)
+    if ext in (".conf", ".cfg", ".ini", ".vcl") or low_fname in ("nginx.conf", "caddyfile"):
+        return _strip_conf_comments_and_strings(content)
+    if ext in (".json", ".jsonc"):
+        # Strip only comments (preserving keys); drop descriptive keys and arbitrary string values
+        no_c = _strip_jsonc_comments(content)
+        out_lines: List[str] = []
+        for line in no_c.splitlines():
+            m = re.match(r'^(\s*"([A-Za-z0-9_.-]+)"\s*:\s*)(.*)$', line)
+            if m:
+                if m.group(2).lower() in _YAML_DESC_KEYS:
+                    continue
+                val_part = m.group(3).strip()
+                if val_part.startswith('"'):
+                    out_lines.append(f'{m.group(1)}""')
+                    continue
+            out_lines.append(line)
+        return "\n".join(out_lines)
+    # Generic fallback (Ruby, TOML, Dockerfile, etc.): strip # comments and quoted strings
+    lines = []
+    for line in content.splitlines():
+        s = _strip_yaml_comment(line)
+        if not s.strip():
+            continue
+        lines.append(re.sub(r'"(?:\\.|[^"\\])*"|\'(?:[^\'\\]|\\.)*\'', '""', s))
+    return "\n".join(lines)
 
 
 def _inspect_python_ast(content: str, rel_path: str, res: CodeInspection) -> bool:
-    """Inspect Python source strictly via AST imports/calls (immune to regex/string-literal false positives).
+    """Inspect Python source strictly via live AST imports/calls (immune to dead branches, unused imports & strings).
 
     Returns True if the file imports or constructs a web/API service framework.
     """
@@ -230,22 +1216,27 @@ def _inspect_python_ast(content: str, rel_path: str, res: CodeInspection) -> boo
     except SyntaxError:
         return False
 
-    imports: Set[str] = set()
+    # Collect local bindings -> imported module tokens, and all live Name references
+    bound_imports: List[Tuple[str, Set[str]]] = []
+    used_names: Set[str] = set()
     calls: Set[str] = set()
     string_call_args: List[Tuple[str, str]] = []
 
-    for node in ast.walk(tree):
+    for node in _walk_live_ast(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 mod = alias.name.lower()
-                imports.add(mod)
-                imports.add(mod.split(".")[0])
+                local_name = alias.asname or alias.name.split(".")[0]
+                bound_imports.append((local_name, {mod, mod.split(".")[0]}))
         elif isinstance(node, ast.ImportFrom) and node.module:
             mod = node.module.lower()
-            imports.add(mod)
-            imports.add(mod.split(".")[0])
             for alias in node.names:
-                imports.add(f"{mod}.{alias.name.lower()}")
+                if alias.name == "*":
+                    continue
+                local_name = alias.asname or alias.name
+                bound_imports.append((local_name, {mod, mod.split(".")[0], f"{mod}.{alias.name.lower()}"}))
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            used_names.add(node.id)
         elif isinstance(node, ast.Call):
             fn_name = ""
             if isinstance(node.func, ast.Name):
@@ -257,9 +1248,15 @@ def _inspect_python_ast(content: str, rel_path: str, res: CodeInspection) -> boo
                 if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                     string_call_args.append((fn_name, node.args[0].value))
 
+    # Only credit imported modules whose local binding is actually referenced in live code (RT2-05)
+    imports: Set[str] = set()
+    for local_name, tokens in bound_imports:
+        if local_name in used_names:
+            imports.update(tokens)
+
     is_svc = bool(imports & {"fastapi", "flask", "django", "starlette", "sanic", "aiohttp", "tornado", "uvicorn", "gunicorn", "litestar"})
 
-    # Verified mitigation primitives via real imports & call sites
+    # Verified mitigation primitives via real live imports & call sites
     ff_hits = imports & {"ldclient", "openfeature", "unleashclient", "flagsmith", "statsig", "growthbook", "splitio"}
     if ff_hits:
         _record(res.guardrail_evidence, "feature-flag", f"{rel_path}: import {sorted(ff_hits)[0]}")
@@ -304,10 +1301,20 @@ def _inspect_workflows(repo_root: Path, res: CodeInspection) -> None:
     wf_files: List[Path] = []
     gh_wf = repo_root / ".github" / "workflows"
     if gh_wf.is_dir():
-        wf_files.extend(p for p in gh_wf.iterdir() if p.is_file() and p.suffix.lower() in (".yml", ".yaml"))
+        for p in sorted(gh_wf.iterdir()):
+            if p.is_file() and p.suffix.lower() in (".yml", ".yaml"):
+                try:
+                    p.resolve().relative_to(repo_root)
+                except (OSError, ValueError):
+                    continue
+                wf_files.append(p)
     for alt in (".gitlab-ci.yml", "Jenkinsfile", ".circleci/config.yml", "azure-pipelines.yml"):
         p = repo_root / alt
         if p.is_file():
+            try:
+                p.resolve().relative_to(repo_root)
+            except (OSError, ValueError):
+                continue
             wf_files.append(p)
 
     if wf_files:
@@ -315,16 +1322,116 @@ def _inspect_workflows(repo_root: Path, res: CodeInspection) -> None:
     for wf in wf_files[:30]:
         content = _read_bounded(wf)
         rel = str(wf.relative_to(repo_root))
-        m_test = _CI_TEST_CMD.search(content)
-        if m_test:
+        test_hit, deploy_hit = inspect_workflow_content(content, wf.name)
+        if test_hit:
             res.has_ci_test_execution = True
             if len(res.ci_evidence) < 6:
-                res.ci_evidence.append(f"{rel}: runs `{m_test.group(0)}`")
-        m_dep = _CI_DEPLOY_CMD.search(content)
-        if m_dep:
+                res.ci_evidence.append(f"{rel}: runs `{test_hit}`")
+        if deploy_hit:
             res.has_cd_deploy_pipeline = True
             if len(res.ci_evidence) < 6:
-                res.ci_evidence.append(f"{rel}: deploy `{m_dep.group(0)}`")
+                res.ci_evidence.append(f"{rel}: deploy `{deploy_hit}`")
+
+
+def _parse_toml_sections(text: str) -> Dict[str, List[str]]:
+    """Minimal zero-dep TOML section splitter mapping lowercase section header -> lines."""
+    sections: Dict[str, List[str]] = {"": []}
+    cur = ""
+    for raw_line in text.splitlines():
+        clean = _strip_yaml_comment(raw_line).strip()
+        if not clean:
+            continue
+        m_sec = re.match(r"^\[\[?\s*([A-Za-z0-9_.\"-]+)\s*\]?\]$", clean)
+        if m_sec:
+            cur = m_sec.group(1).strip('"').lower()
+            sections.setdefault(cur, [])
+            continue
+        sections.setdefault(cur, []).append(clean)
+    return sections
+
+
+def parse_manifest_content(filename: str, text: str) -> Tuple[Optional[Tuple[str, str]], bool, bool, bool]:
+    """Parse pyproject.toml / package.json / Cargo.toml text with strict section scoping.
+
+    Returns (detected_package_or_None, is_lib, is_cli, is_svc).
+    """
+    low = filename.lower()
+    pkg: Optional[Tuple[str, str]] = None
+    is_lib = False
+    is_cli = False
+    is_svc = False
+
+    if low == "pyproject.toml":
+        secs = _parse_toml_sections(text)
+        # Scope package name strictly to [project] (preferred) or [tool.poetry]
+        for sec_name in ("project", "tool.poetry"):
+            for line in secs.get(sec_name, []):
+                m_name = re.match(r'^name\s*=\s*["\']([A-Za-z0-9_.-]+)["\']$', line)
+                if m_name:
+                    pkg = ("pypi", m_name.group(1))
+                    is_lib = True
+                    break
+            if pkg:
+                break
+        if "project.scripts" in secs or "tool.poetry.scripts" in secs:
+            is_cli = True
+    elif low == "package.json":
+        try:
+            data = json.loads(text or "{}")
+            if isinstance(data, dict):
+                name = data.get("name")
+                if name and not data.get("private", False):
+                    pkg = ("npm", str(name))
+                    is_lib = True
+                if data.get("exports") or data.get("main") or data.get("types"):
+                    if not data.get("private", False):
+                        is_lib = True
+                if data.get("bin"):
+                    is_cli = True
+                # Only runtime dependencies classify as a deployed service (never devDependencies)
+                deps = data.get("dependencies")
+                if isinstance(deps, dict) and any(
+                    k in deps for k in ("express", "fastify", "hono", "next", "nuxt", "@nestjs/core", "koa")
+                ):
+                    is_svc = True
+        except json.JSONDecodeError:
+            pass
+    elif low == "cargo.toml":
+        secs = _parse_toml_sections(text)
+        pkg_lines = secs.get("package", [])
+        publish_false = any(re.match(r"^publish\s*=\s*false\b", line) for line in pkg_lines)
+        for line in pkg_lines:
+            m_name = re.match(r'^name\s*=\s*["\']([A-Za-z0-9_-]+)["\']$', line)
+            if m_name and not publish_false:
+                pkg = ("cargo", m_name.group(1))
+                is_lib = True
+                break
+        if "bin" in secs:
+            is_cli = True
+
+    return pkg, is_lib, is_cli, is_svc
+
+
+def _wrangler_has_entrypoint(wname: str, raw_text: str) -> bool:
+    """Verify Cloudflare Workers wrangler.toml / wrangler.json / wrangler.jsonc config safely."""
+    low = wname.lower()
+    keys = ("main", "routes", "compatibility_date", "workers_dev")
+    if low.endswith((".json", ".jsonc")):
+        no_comments = _strip_jsonc_comments(raw_text)
+        no_trailing = re.sub(r",\s*([}\]])", r"\1", no_comments)
+        try:
+            data = json.loads(no_trailing or "{}")
+            if isinstance(data, dict):
+                return any(k in data for k in keys)
+        except json.JSONDecodeError:
+            pass
+        return bool(re.search(r'"(?:main|routes|compatibility_date|workers_dev)"\s*:', no_comments))
+    # wrangler.toml
+    for line in raw_text.splitlines():
+        clean = _strip_yaml_comment(line).strip()
+        if re.match(r"^(?:main|routes|compatibility_date|workers_dev)\s*=", clean):
+            return True
+    return False
 
 
 def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, bool]:
@@ -336,59 +1443,58 @@ def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, 
     is_cli = False
     is_svc = False
 
-    # Python pyproject.toml
-    pyproject = scan_root / "pyproject.toml"
-    if pyproject.is_file():
-        txt = _read_bounded(pyproject)
-        m_name = re.search(r'^\s*name\s*=\s*["\']([A-Za-z0-9_.-]+)["\']', txt, re.M)
-        if m_name:
-            res.detected_packages.append(("pypi", m_name.group(1)))
-            is_lib = True
-        if "[project.scripts]" in txt or "[tool.poetry.scripts]" in txt:
-            is_cli = True
+    for fname in ("pyproject.toml", "package.json", "Cargo.toml"):
+        fpath = scan_root / fname
+        if fpath.is_file():
+            try:
+                fpath.resolve().relative_to(scan_root)
+            except (OSError, ValueError):
+                continue
+            pkg, flib, fcli, fsvc = parse_manifest_content(fname, _read_bounded(fpath))
+            if pkg:
+                res.detected_packages.append(pkg)
+            is_lib = is_lib or flib
+            is_cli = is_cli or fcli
+            is_svc = is_svc or fsvc
+            if fname == "Cargo.toml" and (scan_root / "src" / "main.rs").is_file():
+                is_cli = True
 
-    # Node package.json
-    pkg_json = scan_root / "package.json"
-    if pkg_json.is_file():
-        try:
-            data = json.loads(_read_bounded(pkg_json) or "{}")
-            if isinstance(data, dict):
-                name = data.get("name")
-                if name and not data.get("private", False):
-                    res.detected_packages.append(("npm", str(name)))
-                    is_lib = True
-                if data.get("exports") or data.get("main") or data.get("types"):
-                    if not data.get("private", False):
-                        is_lib = True
-                if data.get("bin"):
-                    is_cli = True
-                deps = {**(data.get("dependencies") or {}), **(data.get("devDependencies") or {})}
-                if any(k in deps for k in ("express", "fastify", "hono", "next", "nuxt", "@nestjs/core", "koa")):
-                    is_svc = True
-        except json.JSONDecodeError:
-            pass
-
-    # Rust Cargo.toml
-    cargo = scan_root / "Cargo.toml"
-    if cargo.is_file():
-        txt = _read_bounded(cargo)
-        m_name = re.search(r'^\s*name\s*=\s*["\']([A-Za-z0-9_-]+)["\']', txt, re.M)
-        if m_name and "publish = false" not in txt:
-            res.detected_packages.append(("cargo", m_name.group(1)))
-            is_lib = True
-        if (scan_root / "src" / "main.rs").is_file() or "[[bin]]" in txt:
-            is_cli = True
-
-    # Wrangler / Cloudflare Worker config
+    # Wrangler / Cloudflare Worker config (TOML, JSON, JSONC)
     for wname in ("wrangler.toml", "wrangler.json", "wrangler.jsonc"):
         wp = scan_root / wname
         if wp.is_file():
-            txt = _read_bounded(wp)
-            if re.search(r"\b(main|routes|compatibility_date|workers_dev)\b", txt):
+            try:
+                wp.resolve().relative_to(scan_root)
+            except (OSError, ValueError):
+                continue
+            if _wrangler_has_entrypoint(wname, _read_bounded(wp)):
                 is_svc = True
                 _record(res.guardrail_evidence, "edge-waf", f"{wname}: Cloudflare Workers edge entrypoint")
 
     return is_lib, is_cli, is_svc
+
+
+def _check_path_crown_jewels(rel_path: str, res: CodeInspection, *, allow_dir_tokens: bool) -> None:
+    """Emit crown-jewel markers only from high-confidence security tokens (excluding benign compounds)."""
+    path_tokens = _tokenize_path(rel_path)
+    if path_tokens & _BENIGN_NON_SECURITY_TOKENS:
+        return
+
+    for category, tok_set in _CROWN_HIGH_CONF_TOKENS.items():
+        matched = path_tokens & tok_set
+        if matched:
+            _record(res.crown_jewel_evidence, category, f"{rel_path} (token: {sorted(matched)[0]})")
+
+    if allow_dir_tokens:
+        dir_parts = Path(rel_path).parts[:-1]
+        dir_tokens: Set[str] = set()
+        for seg in dir_parts:
+            dir_tokens.update(_tokenize_path(seg))
+        if not (dir_tokens & _BENIGN_NON_SECURITY_TOKENS):
+            for category, tok_set in _CROWN_DIR_TOKENS.items():
+                matched = dir_tokens & tok_set
+                if matched:
+                    _record(res.crown_jewel_evidence, category, f"{rel_path} (dir: {sorted(matched)[0]})")
 
 
 def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> CodeInspection:
@@ -412,6 +1518,8 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
             raise ValueError(f"--path {subpath!r} escapes repository root") from exc
         if not candidate.exists():
             raise ValueError(f"--path {subpath!r} does not exist inside {root}")
+        if not candidate.is_dir():
+            raise ValueError(f"--path {subpath!r} must be a directory, not a file")
         scan_root = candidate
     else:
         scan_root = root
@@ -420,26 +1528,78 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
     iac_file_count = 0
     code_file_count = 0
 
-    for cur_dir, dirs, files in os.walk(scan_root):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+    for cur_dir, dirs, files in os.walk(scan_root, followlinks=False):
+        # Skip non-code/vendor/.github dirs and any symlink directory escaping scan_root/root
+        safe_dirs: List[str] = []
+        for d in sorted(dirs):
+            if d in _SKIP_DIRS or d == ".github":
+                continue
+            dpath = Path(cur_dir) / d
+            try:
+                dpath.resolve().relative_to(scan_root)
+            except (OSError, ValueError):
+                continue
+            safe_dirs.append(d)
+        dirs[:] = safe_dirs
+
         rel_dir = os.path.relpath(cur_dir, scan_root)
+        dir_segs_lower = {seg.lower() for seg in Path(rel_dir).parts if seg not in (".", "")}
+        in_non_prod_dir = bool(dir_segs_lower & _NON_PROD_DIRS)
+        in_test_dir = bool(dir_segs_lower & _TEST_DIR_NAMES)
+
         for fname in sorted(files):
             if res.files_scanned >= _MAX_FILES:
                 break
             fpath = Path(cur_dir) / fname
+
+            # Symlink escape protection (RT-06): never read files resolving outside scan_root / repo_root
+            try:
+                resolved_fpath = fpath.resolve()
+                resolved_fpath.relative_to(scan_root)
+                resolved_fpath.relative_to(root)
+            except (OSError, ValueError):
+                continue
+
             rel_path = fname if rel_dir == "." else f"{rel_dir}/{fname}"
             ext = fpath.suffix.lower()
-            is_doc = ext in _DOC_EXTENSIONS or rel_path.lower().startswith(("docs/", "doc/"))
-            is_test_path = bool(_TEST_FILE_RE.search(rel_path))
+            is_doc = ext in _DOC_EXTENSIONS or in_non_prod_dir
+            is_test_path = in_test_dir or bool(_TEST_FILE_RE.search(rel_path))
+
+            if is_doc:
+                continue
+
+            # Never let test fixtures/files poison IaC, crown jewels, or guardrails
+            if is_test_path:
+                res.files_scanned += 1
+                if ext in _CODE_EXTENSIONS:
+                    code_file_count += 1
+                    content = _read_bounded(fpath)
+                    if content:
+                        test_ok = False
+                        if ext == ".py":
+                            test_ok = _python_file_has_tests(content)
+                        else:
+                            stripped = _strip_comments_and_strings(content, ext, fname)
+                            if ext in (".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"):
+                                test_ok = bool(_JS_TEST_BODY.search(stripped))
+                            elif ext == ".go":
+                                test_ok = bool(_GO_TEST_BODY.search(stripped))
+                            elif ext == ".rs":
+                                test_ok = bool(_RUST_TEST_BODY.search(stripped))
+                            elif ext in (".java", ".kt", ".cs"):
+                                test_ok = bool(_JVM_TEST_BODY.search(stripped))
+                        if test_ok:
+                            res.has_verified_tests = True
+                            if len(res.test_evidence) < 5:
+                                res.test_evidence.append(rel_path)
+                continue
 
             if fname in ("Dockerfile", "docker-compose.yml", "docker-compose.yaml", "Chart.yaml") or ext in (".tf", ".hcl"):
                 res.has_container_or_iac = True
                 iac_file_count += 1
                 if fname in ("Dockerfile", "docker-compose.yml", "docker-compose.yaml", "Chart.yaml"):
-                    is_svc = True
-
-            if is_doc:
-                continue
+                    if rel_dir == "." or not is_lib:
+                        is_svc = True
 
             res.files_scanned += 1
             if ext in _CODE_EXTENSIONS:
@@ -449,40 +1609,15 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
             if not content:
                 continue
 
-            # 1. Verify real test definitions (never match 'latest.json' / 'attestation.txt')
-            if is_test_path and ext in _CODE_EXTENSIONS:
-                test_ok = False
-                if ext == ".py":
-                    test_ok = _python_file_has_tests(content)
-                elif ext in (".js", ".ts", ".jsx", ".tsx", ".mjs"):
-                    test_ok = bool(_JS_TEST_BODY.search(content))
-                elif ext == ".go":
-                    test_ok = bool(_GO_TEST_BODY.search(content))
-                elif ext == ".rs":
-                    test_ok = bool(_RUST_TEST_BODY.search(content))
-                elif ext in (".java", ".kt", ".cs"):
-                    test_ok = bool(_JVM_TEST_BODY.search(content))
-                if test_ok:
-                    res.has_verified_tests = True
-                    if len(res.test_evidence) < 5:
-                        res.test_evidence.append(rel_path)
-                # Do not let test fixtures poison production crown jewels or guardrail primitives
-                continue
-
             # 2. Verify real mitigation primitives & crown jewels
             if ext == ".py":
                 if _inspect_python_ast(content, rel_path, res):
                     is_svc = True
-                # Word-boundary path token check still applies (ignores string/regex literals)
-                path_tokens = _tokenize_path(rel_path)
-                for category, tok_set in _CROWN_PATH_TOKENS.items():
-                    matched_toks = path_tokens & tok_set
-                    if matched_toks:
-                        _record(res.crown_jewel_evidence, category, f"{rel_path} (token: {sorted(matched_toks)[0]})")
+                _check_path_crown_jewels(rel_path, res, allow_dir_tokens=False)
                 continue
 
-            active_content = _strip_line_comments(content)
-            if not active_content:
+            active_content = _strip_comments_and_strings(content, ext, fname)
+            if not active_content.strip():
                 continue
 
             if ext in _CONFIG_EXTENSIONS or fname.lower() in ("dockerfile", "nginx.conf", "envoy.yaml", "caddyfile"):
@@ -518,14 +1653,10 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
                 if _SERVICE_HINT_RE.search(active_content):
                     is_svc = True
 
-            # 3. Precision crown-jewel detection (word-boundary path OR verified import/resource)
-            path_tokens = _tokenize_path(rel_path)
-            for category, tok_set in _CROWN_PATH_TOKENS.items():
-                matched_toks = path_tokens & tok_set
-                if matched_toks:
-                    _record(res.crown_jewel_evidence, category, f"{rel_path} (token: {sorted(matched_toks)[0]})")
-                    continue
-                cm = _CROWN_CONTENT_RE[category].search(active_content)
+            # 3. Precision crown-jewel detection (verified code/IaC symbol OR high-confidence security token)
+            _check_path_crown_jewels(rel_path, res, allow_dir_tokens=False)
+            for category, regex in _CROWN_CONTENT_RE.items():
+                cm = regex.search(active_content)
                 if cm:
                     _record(res.crown_jewel_evidence, category, f"{rel_path} (symbol: {cm.group(0)})")
 
@@ -547,17 +1678,37 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
     return res
 
 
+def normalize_remote_subpath(subpath: Optional[str]) -> Optional[str]:
+    """Normalize a remote subpath (strip leading ./ and /, reject .. traversal)."""
+    if not subpath:
+        return None
+    s = subpath.strip().replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    s = s.strip("/")
+    if not s or s == ".":
+        return None
+    parts = [p for p in s.split("/") if p and p != "."]
+    if any(p == ".." for p in parts):
+        raise ValueError(f"--path {subpath!r} escapes repository root")
+    return "/".join(parts) if parts else None
+
+
 def inspect_remote_tree_paths(
     paths: List[str],
     *,
     subpath: Optional[str] = None,
 ) -> CodeInspection:
     """Precision path-only fallback when scanning a remote GitHub repo without local checkout."""
-    res = CodeInspection(scoped_path=subpath)
-    norm_sub = subpath.strip("/").rstrip("/") + "/" if subpath else None
+    norm_clean = normalize_remote_subpath(subpath)
+    res = CodeInspection(scoped_path=norm_clean)
+    norm_sub = (norm_clean + "/") if norm_clean else None
+
     iac_count = 0
-    has_dockerfile = False
-    has_pkg_manifest = False
+    has_root_dockerfile = False
+    has_root_worker_config = False
+    has_root_pkg_manifest = False
+    has_any_pkg_manifest = False
 
     for p in paths:
         low = p.lower()
@@ -568,45 +1719,73 @@ def inspect_remote_tree_paths(
         if low in (".github/dependabot.yml", ".github/dependabot.yaml", "renovate.json"):
             res.has_dependabot_or_renovate = True
 
-        if norm_sub and not p.startswith(norm_sub):
+        # Never scan .github/ files for crown jewels or guardrails
+        if low.startswith(".github/"):
             continue
-        rel_p = p[len(norm_sub):] if norm_sub else p
-        rel_low = rel_p.lower()
+
+        if norm_sub:
+            if not p.startswith(norm_sub):
+                continue
+            rel_p = p[len(norm_sub):]
+        else:
+            rel_p = p
+
+        if not rel_p:
+            continue
+
+        rel_parts = [seg.lower() for seg in Path(rel_p).parts]
+        dir_parts = rel_parts[:-1]
+        fname = rel_parts[-1]
         ext = Path(rel_p).suffix.lower()
-        if ext in _DOC_EXTENSIONS or rel_low.startswith(("docs/", "doc/")):
+
+        # Filter vendor/skip dirs and non-prod dirs (examples, bench, evals, fixtures, docs, errors)
+        if any(seg in _SKIP_DIRS or seg in _NON_PROD_DIRS for seg in dir_parts):
+            continue
+        if ext in _DOC_EXTENSIONS:
+            continue
+
+        # Handle test files/dirs: detect real code tests (excluding support/fixture helpers), then ALWAYS skip
+        in_test_dir = any(seg in _TEST_DIR_NAMES for seg in dir_parts)
+        if in_test_dir or _TEST_FILE_RE.search(rel_p):
+            res.files_scanned += 1
+            is_support_file = fname in _NON_TEST_SUPPORT_FILES or bool(re.match(r"^helpers?\.", fname))
+            if ext in _CODE_EXTENSIONS and not is_support_file:
+                res.has_verified_tests = True
+                if len(res.test_evidence) < 5:
+                    res.test_evidence.append(f"{rel_p} (remote path)")
             continue
 
         res.files_scanned += 1
-        if _TEST_FILE_RE.search(rel_p) and ext in _CODE_EXTENSIONS:
-            res.has_verified_tests = True
-            if len(res.test_evidence) < 5:
-                res.test_evidence.append(f"{rel_p} (remote path)")
-            continue
+        is_top_level = len(dir_parts) == 0
 
-        fname = Path(rel_p).name.lower()
+        if fname in ("pyproject.toml", "package.json", "cargo.toml", "setup.py", "go.mod"):
+            has_any_pkg_manifest = True
+            if is_top_level:
+                has_root_pkg_manifest = True
+
         if fname in ("dockerfile", "docker-compose.yml", "docker-compose.yaml", "chart.yaml") or ext in (".tf", ".hcl"):
             res.has_container_or_iac = True
             iac_count += 1
-            if fname in ("dockerfile", "docker-compose.yml", "chart.yaml"):
-                has_dockerfile = True
-        if fname in ("pyproject.toml", "package.json", "cargo.toml", "setup.py"):
-            has_pkg_manifest = True
-        if fname in ("wrangler.toml", "wrangler.jsonc", "nginx.conf", "envoy.yaml"):
+            if is_top_level and fname in ("dockerfile", "docker-compose.yml", "docker-compose.yaml", "chart.yaml"):
+                has_root_dockerfile = True
+
+        if fname in ("wrangler.toml", "wrangler.json", "wrangler.jsonc", "nginx.conf", "envoy.yaml"):
             _record(res.guardrail_evidence, "edge-waf", f"{rel_p} (remote config)")
+            if is_top_level and fname in ("wrangler.toml", "wrangler.json", "wrangler.jsonc"):
+                has_root_worker_config = True
 
-        # Word-boundary crown-jewel detection only (never matches AUTHORS.md / keyboard.py / diameter.py)
-        tokens = _tokenize_path(rel_p)
-        for category, tok_set in _CROWN_PATH_TOKENS.items():
-            hit = tokens & tok_set
-            if hit:
-                _record(res.crown_jewel_evidence, category, f"{rel_p} (token: {sorted(hit)[0]})")
+        # High-precision crown-jewel detection (excludes benign compounds & docs/examples/tests)
+        _check_path_crown_jewels(rel_p, res, allow_dir_tokens=True)
 
-    if has_dockerfile:
+    # Root library manifest takes precedence over nested Dockerfiles (RT-09); root wrangler config marks service
+    if has_root_worker_config or (has_root_dockerfile and not has_root_pkg_manifest):
         res.detected_archetype = "service"
-    elif iac_count > 0 and not has_pkg_manifest:
+    elif iac_count > 0 and not has_any_pkg_manifest:
         res.detected_archetype = "infra"
-    elif has_pkg_manifest:
+    elif has_any_pkg_manifest:
         res.detected_archetype = "library"
+    elif has_root_dockerfile:
+        res.detected_archetype = "service"
     else:
         res.detected_archetype = "unknown"
 

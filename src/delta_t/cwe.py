@@ -95,6 +95,9 @@ _PROFILES: Dict[int, CWEProfile] = dict([
     _p(494, "Download of Code Without Integrity Check", "supply-chain", 5, 4, 4, 5,
        ("iam-egress", "feature-flag"),
        "Pin cryptographic digest/signature verification and restrict outbound artifact egress"),
+    _p(506, "Embedded Malicious Code", "supply-chain", 5, 4, 4, 5,
+       ("code-rebuild-only",),
+       "Quarantine compromised build artifacts/packages immediately, revoke signing credentials, and rebuild from verified clean source"),
 
     # --- Data & Query Injection / XXE ---
     _p(89, "SQL Injection", "data-exfil", 5, 5, 5, 4,
@@ -307,9 +310,12 @@ def get_cwe_profile(cwe_input: Union[str, Sequence[str], None]) -> CWEProfile:
         )
 
     resolved: List[CWEProfile] = []
+    cataloged: List[CWEProfile] = []
     for num in nums:
         if num in _PROFILES:
-            resolved.append(_PROFILES[num])
+            prof = _PROFILES[num]
+            resolved.append(prof)
+            cataloged.append(prof)
         else:
             cid = f"CWE-{num}"
             resolved.append(
@@ -330,14 +336,15 @@ def get_cwe_profile(cwe_input: Union[str, Sequence[str], None]) -> CWEProfile:
     if len(resolved) == 1:
         return resolved[0]
 
-    # Multi-CWE composition: worst-case priors across listed CWEs, primary profile = highest threat
+    # Multi-CWE composition: prefer cataloged CWE profiles over uncataloged generic fallbacks (RT-12)
+    scoring_pool = cataloged if cataloged else resolved
     primary = max(
-        resolved,
+        scoring_pool,
         key=lambda p: (p.recuperability_floor + p.weaponization_prior + p.effect_floor, p.recognizability_prior),
     )
-    # Guardrails: intersect if non-empty, else take primary's guardrail classes
-    common_guards = set(resolved[0].guardrail_classes)
-    for prof in resolved[1:]:
+    # Guardrails: intersect across scoring_pool if non-empty, else take primary's guardrail classes
+    common_guards = set(scoring_pool[0].guardrail_classes)
+    for prof in scoring_pool[1:]:
         common_guards &= set(prof.guardrail_classes)
     guards = tuple(sorted(common_guards)) if common_guards else primary.guardrail_classes
 
@@ -345,10 +352,10 @@ def get_cwe_profile(cwe_input: Union[str, Sequence[str], None]) -> CWEProfile:
         cwe_id=primary.cwe_id,
         name=f"{primary.name} (+{len(resolved) - 1} related)",
         family=primary.family,
-        recuperability_floor=max(p.recuperability_floor for p in resolved),
-        weaponization_prior=max(p.weaponization_prior for p in resolved),
-        recognizability_prior=max(p.recognizability_prior for p in resolved),
-        effect_floor=max(p.effect_floor for p in resolved),
+        recuperability_floor=max(p.recuperability_floor for p in scoring_pool),
+        weaponization_prior=max(p.weaponization_prior for p in scoring_pool),
+        recognizability_prior=max(p.recognizability_prior for p in scoring_pool),
+        effect_floor=max(p.effect_floor for p in scoring_pool),
         guardrail_classes=guards,
         fast_guardrail_hint=primary.fast_guardrail_hint,
         member_cwes=tuple(p.cwe_id for p in resolved),

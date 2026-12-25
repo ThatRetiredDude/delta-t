@@ -15,7 +15,7 @@ Static vulnerability severity frameworks (`CVSS` + `CWE`) score flaws in a labor
 **`Δt` (`delta-t`)** formalizes two interoperable layers:
 
 1. **Standalone Mitigation Tempo (`MT`) Overlay:** A drop-in `/MT:<1-5>` suffix compatible with existing `CVSS:3.0`, `CVSS:3.1`, and `CVSS:4.0` vectors (and numeric-only `CBS` scores) for compliance-bound organizations.
-2. **Full `CARVER-V/MT` + `Δt` Operational Scoring Engine:** A deterministic 6-axis DHS/SOF **CARVER** target-acquisition matrix paired with a unified clock-time OODA model ($\tau_D, \tau_A, \Delta t, \rho, \lambda_A, \eta$) and a faithful 4-factor **CISA SSVC** Deployer Decision Tree.
+2. **Full `CARVER-V/MT` + `Δt` Operational Scoring Engine:** A deterministic 6-axis DHS/SOF **CARVER** target-acquisition matrix paired with a unified clock-time OODA model ($\tau_D, \tau_A, \Delta t, \rho, \lambda_A, \eta$) and the official 36-row 4-factor **CISA SSVC Coordinator/Federal Decision Tree** (`cisa_coordinator_2_0_3`).
 
 ---
 
@@ -63,13 +63,15 @@ When a caller supplies only a bare numeric score (`0.0`–`10.0`) with no CVSS v
 | **`prefix`** | `CBS:8.8/MT:4` | `CBS:8.8/MT:4` | Single non-null token pipelines without `CVSS:` version guessing. |
 | **`compat`** | `CVSS:<ver>/CBS:8.8/MT:4` | `CVSS:<ver>/CBS:8.8/MT:4` | Opt-in fallback for legacy pipelines whose regexes strictly require `^CVSS:` (`<ver>` configurable via `--cvss-version 3.0\|3.1\|4.0`). |
 
+For `delta-t manual --json` (where no CVSS input exists), `cvss_plus_mt_vector` is `null` and `mt_overlay` carries the full `CARVER-V:1.0/C:.../MT:<1-5>` vector.
+
 ---
 
 ## 3. Exact CVSS v3.0 / v3.1 / v4.0 Handling
 
-1. **CVSS v3.0 & v3.1:** Computed using FIRST.org's exact Impact/Exploitability equations with version-accurate rounding (`ceil` in v3.0; integer `Roundup` in v3.1). Temporal (`E`, `RL`, `RC`) and modified Environmental (`M*`) metrics are parsed and reflected in `effective_score` and `exploit_maturity`.
-2. **CVSS v4.0:** Computed using the **exact FIRST.org MacroVector (`EQ1`–`EQ6`) 270-entry lookup table and max-severity distance interpolation** (`ROUND_HALF_UP` to 1 decimal place). Threat (`E`) and Supplemental (`AU`, `R`, `S`, `RE`, `V`) metrics feed directly into CARVER-V and SSVC without discarding data.
-3. **Strict Validation:** Malformed vectors, missing mandatory base metrics, duplicate keys, or out-of-range scores MUST raise a hard validation error rather than silently returning `0.0`.
+1. **CVSS v3.0 & v3.1:** Computed using FIRST.org's exact Base, Temporal, and Environmental equations with version-accurate rounding (`ceil` in v3.0; integer `Roundup` in v3.1) and version-specific Environmental `ModifiedImpact` (`^15` in v3.0 vs. `0.9731`/`^13` in v3.1). Temporal (`E`, `RL`, `RC`) and Environmental (`M*`, `CR`/`IR`/`AR`) metrics are parsed and reflected in `effective_score` and `exploit_maturity`.
+2. **CVSS v4.0:** Computed using the **exact FIRST.org MacroVector (`EQ1`–`EQ6`) 270-entry lookup table and exact rational / `Decimal` max-severity distance interpolation** (`ROUND_HALF_UP` to 1 decimal place, zero IEEE-754 float-tie errors). Threat (`E`) and Supplemental (`AU`, `R`, `S`, `RE`, `V`, `U` Title Case) metrics feed directly into CARVER-V and SSVC without discarding data.
+3. **Strict Validation & Round-Trip:** Malformed vectors, misplaced/duplicate `CVSS:` prefixes, empty `//` segments, duplicate `/MT:` tokens, missing mandatory base metrics, duplicate keys, or out-of-range scores MUST raise a hard validation error rather than silently returning `0.0`. `CVSS:<3.0|3.1|4.0>/CBS:<score>(/MT:<1-5>)` compat tokens round-trip cleanly with `metrics_known = false`.
 4. **No Synthetic CIA Fabrication:** Numeric-only `CBS` inputs MUST set `metrics_known = false` and MUST NOT synthesize `C:H/I:H/A:H` (which would otherwise corrupt Recuperability for Availability-only weaknesses like `CWE-400`).
 
 ---
@@ -106,10 +108,18 @@ $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
 - **$\rho < 0.67$ (`BEHIND`)**: Adversary operates inside the defender's loop; automate guardrails or isolate immediately.
 
 ### 4.4 Survival Hazard Rate ($\lambda_A$) & Guardrail Risk Reduction ($\eta$)
-When FIRST.org `EPSS` ($p \in [0, 1]$ over 30 days = $43{,}200$ minutes) is available:
-$$\lambda_A = -\frac{\ln(1 - p)}{43{,}200\text{ min}}$$
-Over a 14-day CISA BOD 22-01 baseline window ($\tau_{\text{full}} = 20{,}160$ minutes), the unmitigated breach probability is $P_{14\text{d}} = 1 - e^{-\lambda_A \tau_{\text{full}}}$. Deploying an $\eta = 0.80$ containment guardrail at $\tau_D$ yields piecewise-constant hazard survival probability:
-$$P_{\text{guarded}} = 1 - \exp\!\Big(-\lambda_A \big[\min(\tau_D, \tau_{\text{full}}) + (1 - \eta)\max(0, \tau_{\text{full}} - \tau_D)\big]\Big)$$
+When FIRST.org `EPSS` ($p \in [0, 1]$, finite) over a 30-day horizon ($30\text{ d} = 43{,}200\text{ min}$) is available:
+$$\lambda_{\text{min}} = -\frac{\ln(1 - p)}{43{,}200\text{ min}} \qquad \lambda_{\text{day}} = 1{,}440 \cdot \lambda_{\text{min}} = -\frac{\ln(1 - p)}{30\text{ d}}$$
+JSON payloads report `survival.lambda_per_day` ($\text{day}^{-1}$). At the analytic boundary $p = 1.0$, $\lambda_A \to \infty$ (`lambda_per_day = null`), $P_{14\text{d}} = P_{\text{pre}} = P_{\text{guarded}} = 1.0$, and `relative_14d_risk_reduction = 0.0`.
+
+Over a 14-day CISA BOD 22-01 baseline window ($\tau_{\text{full}} = 20{,}160$ minutes):
+- Unmitigated breach probability: $P_{14\text{d}} = 1 - e^{-\lambda_{\text{min}} \tau_{\text{full}}}$ (`p_breach_14d_unmitigated`).
+- Pre-guardrail breach probability (clamped to the 14-day BOD 22-01 horizon): $P_{\text{pre}} = 1 - e^{-\lambda_{\text{min}} \min(\tau_D, \tau_{\text{full}})}$ (`p_breach_pre_guardrail`, guaranteeing $P_{\text{pre}} \le P_{14\text{d}}$).
+- Deploying an $\eta = 0.80$ containment guardrail at $\tau_D$ yields piecewise-constant hazard survival probability (`p_breach_14d_guarded`):
+$$P_{\text{guarded}} = 1 - \exp\!\Big(-\lambda_{\text{min}} \big[\min(\tau_D, \tau_{\text{full}}) + (1 - \eta)\max(0, \tau_{\text{full}} - \tau_D)\big]\Big)$$
+- Relative 14-day risk reduction: `relative_14d_risk_reduction` $= (P_{14\text{d}} - P_{\text{guarded}}) / P_{14\text{d}}$ (or `0.0` when $P_{14\text{d}} = 0$).
+
+> **Air-Gapped Upper-Bound Caveat:** Because FIRST.org EPSS measures internet-wide exploitation probability, survival probabilities computed for air-gapped (`A = 1`) or tightly segmented enclaves represent a conservative **upper bound** (while $\tau_A$ already incorporates the physical/air-gapped accessibility cap).
 
 ---
 
@@ -119,24 +129,24 @@ Every axis is scored `1–5` (raw sum $\Sigma \in [6, 30]$, normalized index $10
 
 ### Mandatory Anti-Gaming Invariants
 1. **Private Federal HVA Dominance:** A 0-star private `hvasset` repository MUST always score `C = 5` and `E >= 4` (`E = 5` for non-availability or `secrets-pii`), and MUST NEVER score below a 500-star public `sandbox` repository on `C` or `E`.
-2. **Archetype Separation (`service` vs. `library` vs. `infra` vs. `cli`):** Raw GitHub stars MUST NEVER force `E = 5` or `C = 5`. Supply-chain fan-out (`E`) uses verified package registry 30-day downloads (PyPI/npm/crates.io), 14-day clones, and forks; deployed services weight mission tier, data sensitivity, and cross-boundary scope.
+2. **Archetype Separation (`service` vs. `library` vs. `infra` vs. `cli`):** Raw GitHub stars MUST NEVER force `E = 5` or `C = 5`. Reaching `E = 5` via library supply-chain fan-out requires verified package registry 30-day downloads (PyPI/npm/crates.io $\ge 1\text{M}$); unverified fork/clone counts alone are capped at `E <= 4`. Deployed services weight mission tier, data sensitivity, and high-impact cross-boundary scope.
 3. **Unknown Visibility Conservatism:** A local/air-gapped repository without a verified public remote MUST report `visibility = "unknown"` (never silently `"public"`), preventing false `Rz` / `C` inflation.
-4. **Exposure Cannot Violate Attack Vector:** `--exposure internet` MUST NEVER promote CVSS `AV:L` (`A <= 2`) or `AV:P` (`A = 1`) into `A = 5`.
+4. **Exposure Cannot Violate Attack Vector or PR/UI Barriers:** `--exposure internet` MUST NEVER promote CVSS `AV:L` (`A <= 2`), `AV:P` (`A = 1`), or `AV:A` (`A <= 3`), and when CVSS metrics are known MUST NOT raise `A` above CVSS-derived `A` (preserving `PR:H` and `UI:R`/`UI:P`/`UI:A` barriers; `PR:L` applies a compound `-1` only with active/required `UI:R`/`UI:A`, not passive `UI:P`).
 5. **Verified `MT` Primitives & CWE Feasibility:**
-   - Empty `.github/workflows/` directories or lint-only workflows MUST NOT award `+1` CI credit; workflows MUST invoke a verified test runner.
-   - Test detection MUST verify real test definitions (e.g., Python AST `def test_*`/`TestCase`, JS/Go/Rust/JVM test bodies), never substring matching `"test"` in filenames like `latest.json` or `attestation.txt`.
-   - Guardrail credit (`+1`) requires a verified config/code primitive (`edge-waf`, `rate-limit`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`) that is **compatible with the vulnerability's CWE guardrail classes**. Non-edge rebuild-only flaws (`code-rebuild-only`) cap `MT <= 3`.
-6. **Word-Boundary & Monorepo-Scoped Crown Jewels:** Crown-jewel matching uses path token boundaries and code/IaC symbol confirmation (never matching `AUTHORS.md`, `keyboard.py`, or `diameter.py`) and supports `--path <subdir>` isolation for monorepos.
+   - Empty `.github/workflows/` directories, `#`-commented commands, `echo` strings, or lint-only workflows MUST NOT award `+1` CI credit; workflows MUST invoke a verified test runner or reusable test workflow on executable `run:`/`script:`/`uses:` lines.
+   - Test detection MUST verify real non-empty test definitions (e.g., Python AST substantive `def test_*` bodies rejecting `pass`/`...`/docstring-only stubs; comment- and string-stripped JS/TS/Go/Rust/JVM non-empty test bodies), never substring matching `"test"` in filenames like `latest.json` or `attestation.txt`.
+   - Guardrail credit (`+1`) requires a verified, comment-/string-stripped, live-branch config/code primitive (`edge-waf`, `rate-limit`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`) that is **compatible with the vulnerability's CWE guardrail classes**. CWEs containing `code-rebuild-only` without a verified compatible guardrail cap `MT <= 3`; memory-safety CWEs always cap `MT <= 3` unless the operator explicitly confirms a runtime toggle on the affected path (`--waf`).
+6. **Code-Confirmed & Symlink-Safe Crown Jewels:** Crown-jewel matching strips comments/strings, ignores `.github/workflows/`, tests, docs, examples, and benign everyday filenames (`secret_santa`, `login_copy`, `session_timer`, `cluster_kmeans`, `vault_animation`, `invoice_template`), enforces symlink-escape confinement within `repo_root`/`scan_root`, and supports `--path <subdir>` isolation for monorepos.
 7. **Low-EPSS Dampening:** `EPSS < 0.01` without active KEV/PoC/Exploit Maturity dampens `V` by `-1`.
 
 ---
 
-## 6. CISA SSVC Deployer Decision Tree & 2D Dispatch
+## 6. CISA SSVC Coordinator/Federal Decision Tree & 2D Dispatch
 
-Instead of linear sum cutoffs, `delta-t` evaluates CISA's 4 orthogonal SSVC decision points:
+Instead of linear sum cutoffs, `delta-t` evaluates the exact 36-row **CISA SSVC Coordinator/Federal Decision Tree** (`cisa_coordinator_2_0_3`) across 4 orthogonal decision points:
 - **Exploitation (`active` | `poc` | `none`):** `active` = KEV, `CVSS E:A`, or `EPSS >= 0.70`; `poc` = confirmed PoC, `CVSS E:P`, or `EPSS >= 0.15`; else `none`.
 - **Automatable (`yes` | `no`):** Explicit `CVSS 4.0 AU:Y/N`, else `yes` iff `A >= 4`, `V >= 4`, `Rz >= 4`.
-- **Technical Impact (`total` | `partial`):** `total` = (`C:H` & `I:H`), `scope_changed`, `R >= 5`, or (`E >= 5` & `R >= 4`).
-- **Mission & Well-Being (`high` | `medium` | `low`):** `low` for `sandbox` (unless safety impact); `high` for `hvasset`, `safety_impact`, or `C >= 5`; else `medium` (`C >= 3`) or `low`.
+- **Technical Impact (`total` | `partial`):** `total` = (`C:H` & `I:H`), high-impact scope/subsequent change (`CVSS 3.x S:C` with `C:H` or `I:H`, or `CVSS 4.0 SC:H`, `SI:H`, `MSI:S`, or `MSA:S`), `R >= 5`, or (`E >= 5` & `R >= 4`). Minor client-side `S:C/C:L/I:L/A:N` XSS/Open Redirect and pure-availability subsequent impact (`S:C/C:N/I:N/A:H` or `SC:N/SI:N/SA:H` without `MSI:S`/`MSA:S` safety impact) stay `partial`.
+- **Mission & Well-Being (`high` | `medium` | `low`):** `low` for `sandbox` (unless physical safety impact); `high` for `hvasset`, `safety_impact`, or `C >= 5`; else `medium` (`C >= 3`) or `low`.
 
-`ACT` is strictly gated on `active` exploitation with `high` (or `medium` + `automatable` + `total`) mission impact; `sandbox` assets can never reach `ACT`. Operational SLAs strictly respect $\tau_D$ ceilings (`MT:5 < 15m`, `MT:4 < 4h`, `MT:3 < 24-72h`), and SSVC is paired with `MT` in a 2D `operational_dispatch` directive.
+`ACT` is strictly gated on `active` exploitation with `high` (or `medium` + `automatable` + `total`) mission impact; `sandbox` assets can never reach `ACT` unless physical safety impact (`CVSS 4.0 S:P` / `MSI:S` / `MSA:S`) triggers the safety override. Operational SLAs strictly respect $\tau_D$ ceilings (`MT:5 < 15m`, `MT:4 < 4h`, `MT:3 < 24-72h`, `ATTEND + MT:1` uses interim isolation `< 72h` + architectural redesign `> 30d`), and SSVC is paired with `MT` in a 2D `operational_dispatch` directive.

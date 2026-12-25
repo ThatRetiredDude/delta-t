@@ -1,5 +1,6 @@
 """Δt (delta-t) — Defender vs. Attacker Time Margin & CARVER-V/MT core package."""
 
+from ._version import __version__
 from .calculator import AutoAssessment, assess_vulnerability
 from .code_inspector import CodeInspection, inspect_local_codebase
 from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss, strip_mt_token
@@ -18,7 +19,6 @@ from .model import (
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
 from .sarif import assessment_to_sarif
 
-__version__ = "0.2.0"
 __all__ = [
     "__version__",
     "AuditEntry",

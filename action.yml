@@ -51,10 +51,34 @@ inputs:
     description: "Data sensitivity: auto | secrets-pii | regulated | standard | public."
     required: false
     default: "auto"
+  epss:
+    description: "Optional EPSS probability override in [0.0, 1.0]."
+    required: false
+    default: ""
+  kev:
+    description: "Explicitly flag CISA KEV listing ('true' or 'false')."
+    required: false
+    default: ""
+  poc:
+    description: "Explicitly flag deterministic PoC / exploit availability ('true' or 'false')."
+    required: false
+    default: ""
+  waf:
+    description: "Explicitly confirm edge WAF / gateway / feature-flag guardrail capability ('true' or 'false')."
+    required: false
+    default: ""
+  kev-file:
+    description: "Optional path to local CISA KEV JSON catalog (for air-gapped enclaves)."
+    required: false
+    default: ""
   mt-overlay-mode:
     description: "Numeric CBS overlay mode: hybrid | prefix | compat."
     required: false
     default: "hybrid"
+  cvss-version:
+    description: "CVSS version prefix used only with mt-overlay-mode='compat' on numeric CBS: 3.0 | 3.1 | 4.0."
+    required: false
+    default: "3.1"
   mt-only:
     description: "Emit only standalone Mitigation Tempo overlay ('true' or 'false')."
     required: false
@@ -107,7 +131,7 @@ outputs:
     description: "OODA loop status: INSIDE | CONTESTED | BEHIND."
     value: ${{ steps.run-delta-t.outputs.ooda_status }}
   ssvc-decision:
-    description: "CISA SSVC Deployer Decision: ACT | ATTEND | TRACK* | TRACK."
+    description: "CISA SSVC Coordinator/Federal Decision: ACT | ATTEND | TRACK* | TRACK."
     value: ${{ steps.run-delta-t.outputs.ssvc_decision }}
   raw-total:
     description: "CARVER-V raw sum (6-30)."
@@ -146,7 +170,13 @@ runs:
         INPUT_EXPOSURE: ${{ inputs.exposure }}
         INPUT_MISSION_TIER: ${{ inputs.mission-tier }}
         INPUT_DATA_SENSITIVITY: ${{ inputs.data-sensitivity }}
+        INPUT_EPSS: ${{ inputs.epss }}
+        INPUT_KEV: ${{ inputs.kev }}
+        INPUT_POC: ${{ inputs.poc }}
+        INPUT_WAF: ${{ inputs.waf }}
+        INPUT_KEV_FILE: ${{ inputs.kev-file }}
         INPUT_MT_OVERLAY_MODE: ${{ inputs.mt-overlay-mode }}
+        INPUT_CVSS_VERSION: ${{ inputs.cvss-version }}
         INPUT_MT_ONLY: ${{ inputs.mt-only }}
         INPUT_OFFLINE: ${{ inputs.offline }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
@@ -157,6 +187,8 @@ runs:
         import os
         from pathlib import Path
         import sys
+        import tempfile
+        import uuid
 
         from delta_t.calculator import assess_vulnerability
         from delta_t.cli import _SSVC_RANK, _render_markdown
@@ -166,39 +198,95 @@ runs:
             val = os.environ.get(name, "").strip()
             return val or None
 
-        mt_only = os.environ.get("INPUT_MT_ONLY", "false").lower() == "true"
-        offline = os.environ.get("INPUT_OFFLINE", "false").lower() == "true"
+        def opt_bool(name: str):
+            val = opt(name)
+            if val is None:
+                return None
+            low = val.lower()
+            if low == "true":
+                return True
+            if low == "false":
+                return False
+            print(f"::error::Invalid boolean for {name}: {val!r} (expected 'true' or 'false')")
+            sys.exit(1)
 
-        res = assess_vulnerability(
-            repo_target=opt("INPUT_TARGET_REPO") or ".",
-            subpath=opt("INPUT_SUBPATH"),
-            cve=opt("INPUT_CVE"),
-            ghsa=opt("INPUT_GHSA"),
-            cwe=opt("INPUT_CWE"),
-            cvss=opt("INPUT_CVSS"),
-            asset_type=opt("INPUT_ASSET_TYPE") or "auto",
-            package=opt("INPUT_PACKAGE"),
-            exposure=opt("INPUT_EXPOSURE") or "auto",
-            mission_tier=opt("INPUT_MISSION_TIER") or "auto",
-            data_sensitivity=opt("INPUT_DATA_SENSITIVITY") or "auto",
-            mt_overlay_mode=opt("INPUT_MT_OVERLAY_MODE") or "hybrid",
-            offline=offline,
-        )
+        runner_temp = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()).resolve()
+        runner_temp.mkdir(parents=True, exist_ok=True)
+        md_path = (runner_temp / "delta-t-summary.md").resolve()
+        try:
+            md_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+        fail_on_raw = opt("INPUT_FAIL_ON_SSVC")
+        fail_on = fail_on_raw.upper() if fail_on_raw else None
+        if fail_on is not None and fail_on not in _SSVC_RANK:
+            valid = ", ".join(_SSVC_RANK.keys())
+            print(f"::error::Invalid fail-on-ssvc value {fail_on_raw!r}; expected one of: {valid}")
+            sys.exit(1)
+
+        epss_raw = opt("INPUT_EPSS")
+        epss_val = None
+        if epss_raw is not None:
+            try:
+                epss_val = float(epss_raw)
+            except ValueError:
+                print(f"::error::Invalid epss value {epss_raw!r}; expected float in [0.0, 1.0]")
+                sys.exit(1)
+
+        mt_only = bool(opt_bool("INPUT_MT_ONLY"))
+        offline = bool(opt_bool("INPUT_OFFLINE"))
+
+        try:
+            res = assess_vulnerability(
+                repo_target=opt("INPUT_TARGET_REPO") or ".",
+                subpath=opt("INPUT_SUBPATH"),
+                cve=opt("INPUT_CVE"),
+                ghsa=opt("INPUT_GHSA"),
+                cwe=opt("INPUT_CWE"),
+                cvss=opt("INPUT_CVSS"),
+                asset_type=opt("INPUT_ASSET_TYPE") or "auto",
+                package=opt("INPUT_PACKAGE"),
+                exposure=opt("INPUT_EXPOSURE") or "auto",
+                mission_tier=opt("INPUT_MISSION_TIER") or "auto",
+                data_sensitivity=opt("INPUT_DATA_SENSITIVITY") or "auto",
+                epss=epss_val,
+                in_kev=opt_bool("INPUT_KEV"),
+                has_poc=opt_bool("INPUT_POC"),
+                has_waf_or_flag=opt_bool("INPUT_WAF"),
+                kev_file=opt("INPUT_KEV_FILE"),
+                mt_overlay_mode=opt("INPUT_MT_OVERLAY_MODE") or "hybrid",
+                compat_cvss_version=opt("INPUT_CVSS_VERSION") or "3.1",
+                offline=offline,
+            )
+        except ValueError as exc:
+            print(f"::error::delta-t error: {exc}")
+            sys.exit(1)
 
         payload = res.to_dict()
-        json_path = Path("delta-t-report.json").resolve()
-        json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        if mt_only:
+            payload = {
+                "schema_version": payload["schema_version"],
+                "tool": payload["tool"],
+                "target_repo": payload["target_repo"],
+                "delta_t": payload["delta_t"],
+                "standalone_mitigation_tempo": payload["standalone_mitigation_tempo"],
+            }
+        json_path = (runner_temp / "delta-t-report.json").resolve()
+        json_path.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
         sarif_target = opt("INPUT_SARIF_FILE")
         sarif_resolved = ""
         if sarif_target:
             sarif_path = Path(sarif_target).resolve()
             sarif_path.parent.mkdir(parents=True, exist_ok=True)
-            sarif_path.write_text(json.dumps(assessment_to_sarif(res), indent=2) + "\n", encoding="utf-8")
+            sarif_path.write_text(
+                json.dumps(assessment_to_sarif(res), indent=2, allow_nan=False) + "\n",
+                encoding="utf-8",
+            )
             sarif_resolved = str(sarif_path)
 
         md = _render_markdown(res, mt_only=mt_only)
-        md_path = Path("delta-t-summary.md").resolve()
         md_path.write_text(md + "\n", encoding="utf-8")
 
         step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -225,31 +313,36 @@ runs:
                 "sarif_path": sarif_resolved,
                 "json_path": str(json_path),
             }
+            delim = f"EOF_{uuid.uuid4().hex}"
             with open(gh_out, "a", encoding="utf-8") as fh:
                 for k, v in outputs.items():
-                    fh.write(f"{k}={v}\n")
+                    fh.write(f"{k}<<{delim}\n{v}\n{delim}\n")
 
         print(md)
 
-        fail_on = opt("INPUT_FAIL_ON_SSVC")
-        if fail_on and fail_on in _SSVC_RANK:
+        if fail_on is not None:
             if _SSVC_RANK[cv.ssvc_decision] >= _SSVC_RANK[fail_on]:
                 print(f"::error::delta-t policy gate failed: SSVC={cv.ssvc_decision} >= {fail_on}")
                 sys.exit(2)
         PYEOF
 
     - name: Post or update sticky PR/Issue comment
-      if: ${{ always() && inputs.comment == 'true' && (github.event_name == 'pull_request' || github.event_name == 'issues') }}
+      if: ${{ !cancelled() && always() && inputs.comment == 'true' && (github.event_name == 'pull_request' || github.event_name == 'issues') }}
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         REPO: ${{ github.repository }}
         ISSUE_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
       run: |
+        SUMMARY_FILE="${RUNNER_TEMP}/delta-t-summary.md"
+        if [ ! -f "${SUMMARY_FILE}" ]; then
+          echo "delta-t summary file not found; skipping PR/Issue comment."
+          exit 0
+        fi
         MARKER="<!-- delta-t-triage-comment -->"
-        BODY="${MARKER}"$'\n'"$(cat delta-t-summary.md)"
-        EXISTING_ID=$(gh api "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
-          --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1 || true)
+        BODY="${MARKER}"$'\n'"$(cat "${SUMMARY_FILE}")"
+        EXISTING_ID=$(gh api --paginate --slurp "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+          --jq "add | map(select((.body // \"\") | contains(\"${MARKER}\"))) | .[0].id // \"\"")
         if [ -n "${EXISTING_ID}" ]; then
           gh api --method PATCH "repos/${REPO}/issues/comments/${EXISTING_ID}" -f body="${BODY}" > /dev/null
         else

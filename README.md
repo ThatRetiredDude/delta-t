@@ -11,9 +11,10 @@ $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
 
 * **$\tau_D$** — **Defender Time Constant** (minutes to deploy an $\eta = 80\%$ containment guardrail, inferred from verified CI tests, WAF/gateway/feature-flag primitives, and CWE feasibility → **`MT:1–5`**).
 * **$\tau_A$** — **Adversary Time Constant** (minutes to discover, weaponize, and reach the flaw, derived via **CARVER-V** + live **CISA KEV / FIRST EPSS / PoC** telemetry).
-* **$\Delta t > 0$ ($\rho \ge 1.5\times$):** Defender operates **inside** the adversary's OODA loop.
-* **$\Delta t < 0$ ($\rho < 0.67\times$):** Adversary operates **inside** the defender's loop — human 14-day patch queues will be overrun.
-* When live **EPSS** is present, `delta-t` computes the exact survival hazard rate $\lambda_A = -\ln(1-\text{EPSS})/30\text{d}$ and quantifies the exact 14-day window breach-risk drop of shipping an 80% guardrail at $\tau_D$ vs. waiting for a 100% patch.
+* **$\rho \ge 1.5\times$ (`INSIDE`):** Defender operates **inside** the adversary's OODA loop.
+* **$0.67\times \le \rho < 1.5\times$ (`CONTESTED`):** Tempo parity — deploy the 80% containment guardrail immediately before adversary weaponization pulls ahead.
+* **$\rho < 0.67\times$ (`BEHIND`):** Adversary operates **inside** the defender's loop — human 14-day patch queues will be overrun.
+* When live **EPSS** is present, `delta-t` computes the exact survival hazard rate $\lambda_{\text{day}} = -\ln(1-\text{EPSS})/30\text{d}$ (`lambda_per_day`, conservative upper bound for air-gapped assets) and quantifies the exact 14-day window breach-risk drop of shipping an 80% guardrail at $\tau_D$ vs. waiting for a 100% patch.
 
 ---
 
@@ -43,7 +44,7 @@ CBS:8.8/MT:4   # Numeric-only CVSS Base Score (never fabricates a CVSS version!)
 | **`MT:1`** | **Architectural** | **`> 30 days`** | Protocol, firmware, or hardware redesign |
 
 ### Mode 2: Full `CARVER-V/MT` + `Δt` Automated Target Matrix
-Point `delta-t` at any GitHub repository (`owner/repo`, URL, or local checkout, with `--path` for monorepos) + a `--cve` / `--ghsa` (or explicit `--cwe` + `--cvss`). Under the hood, **CARVER-V** adapts the U.S. Special Operations / DHS **CARVER** matrix into a deterministic, auditable 6-axis operational vector mapped cleanly to the **4-factor CISA SSVC Deployer Decision Tree**:
+Point `delta-t` at any GitHub repository (`owner/repo`, URL, or local checkout, with `--path` for monorepos) + a `--cve` / `--ghsa` (or explicit `--cwe` + `--cvss`). Under the hood, **CARVER-V** adapts the U.S. Special Operations / DHS **CARVER** matrix into a deterministic, auditable 6-axis operational vector mapped cleanly to the official 36-row **4-factor CISA SSVC Coordinator/Federal Decision Tree**:
 
 ```text
 CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m | ρ=2.00x INSIDE]
@@ -103,16 +104,24 @@ delta-t assess \
   --offline
 ```
 
-### 3. Standalone `MT` Overlay + SARIF Export
+### 3. Standalone `MT` Overlay (and Optional Full SARIF Export)
 ```bash
+# Trim stdout (text / json / markdown) to the standalone MT overlay:
 delta-t assess \
   --repo . \
   --cwe CWE-89 \
   --cvss 8.8 \
   --mt-overlay-mode hybrid \
-  --mt-only \
+  --mt-only
+
+# Export full SARIF v2.1.0 for GitHub Code Scanning alongside stdout:
+delta-t assess \
+  --repo . \
+  --cwe CWE-89 \
+  --cvss 8.8 \
   --sarif-out results/delta-t.sarif
 ```
+*(Note: `--mt-only` trims text, JSON, and Markdown stdout to the standalone `MT` overlay; `--sarif-out` always emits a complete SARIF v2.1.0 report.)*
 
 ### 4. Reusable GitHub Action
 ```yaml

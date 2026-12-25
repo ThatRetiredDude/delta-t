@@ -23,16 +23,31 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ._version import __version__
+
 _DEFAULT_CACHE_DIR = Path.home() / ".cache" / "delta-t"
 _NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 _EPSS_URL = "https://api.first.org/data/v1/epss"
 _KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 _GH_API_URL = "https://api.github.com"
 
-_POC_URL_PATTERNS = re.compile(
-    r"(exploit-db\.com|packetstormsecurity|metasploit|projectdiscovery/nuclei-templates|poc|exploit)",
+_POC_URL_EXCLUDE_RE = re.compile(
+    r"(known[-_]?exploited[-_]?vulnerabilities|not[-_]?exploit(?:able)?|unexploit(?:able|ed)?|\bepoch\b)",
     re.I,
 )
+_POC_URL_PATTERNS = re.compile(
+    r"(exploit-db\.com|packetstormsecurity|metasploit|projectdiscovery/nuclei-templates|"
+    r"(?:^|[/\-_.?=&])(?:poc|exploit|exploits)(?:$|[/\-_.?=&]))",
+    re.I,
+)
+
+
+def _is_poc_url(url: str) -> bool:
+    if not url:
+        return False
+    if _POC_URL_EXCLUDE_RE.search(url):
+        return False
+    return bool(_POC_URL_PATTERNS.search(url))
 
 
 @dataclass
@@ -122,7 +137,7 @@ def _http_get_json(
     if offline:
         return None
 
-    req_headers = {"User-Agent": "delta-t/0.2.0 (+https://github.com/ThatRetiredDude/delta-t)"}
+    req_headers = {"User-Agent": f"delta-t/{__version__} (+https://github.com/ThatRetiredDude/delta-t)"}
     if headers:
         req_headers.update(headers)
 
@@ -157,7 +172,7 @@ def _gh_api_get(
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "delta-t/0.2.0",
+        "User-Agent": f"delta-t/{__version__}",
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -261,7 +276,7 @@ def _extract_ghsa_fields(adv: Dict[str, Any], intel: AdvisoryIntel) -> None:
 
     for ref in adv.get("references") or []:
         url = ref if isinstance(ref, str) else (ref.get("url") if isinstance(ref, dict) else "")
-        if url and _POC_URL_PATTERNS.search(url) and url not in intel.poc_references:
+        if _is_poc_url(url) and url not in intel.poc_references:
             intel.poc_references.append(url)
 
 
@@ -324,7 +339,7 @@ def _extract_nvd_fields(payload: Dict[str, Any], intel: AdvisoryIntel) -> None:
             continue
         url = str(ref.get("url") or "")
         tags = [str(t).lower() for t in (ref.get("tags") or [])]
-        if ("exploit" in tags or _POC_URL_PATTERNS.search(url)) and url and url not in intel.poc_references:
+        if ("exploit" in tags or _is_poc_url(url)) and url and not _POC_URL_EXCLUDE_RE.search(url) and url not in intel.poc_references:
             intel.poc_references.append(url)
 
 
@@ -550,7 +565,14 @@ def enrich_advisory(
             offline=offline,
             use_cache=use_cache,
         )
-        if kev_file or not offline or _read_cache("cisa_kev_catalog", 12 * 3600, allow_stale=True) is not None:
+        kev_consulted = False
+        if kev_file:
+            kev_consulted = Path(kev_file).expanduser().is_file()
+        elif not offline:
+            kev_consulted = True
+        elif use_cache:
+            kev_consulted = _read_cache("cisa_kev_catalog", 12 * 3600, allow_stale=True) is not None
+        if kev_consulted:
             intel.sources_consulted.append("cisa-kev-file" if kev_file else "cisa-kev")
         if kev_rec:
             intel.in_kev = True
