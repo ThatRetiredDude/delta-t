@@ -17,6 +17,12 @@ $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
 
 ---
 
+<p align="center">
+  <img src="assets/delta-t-demo.png" alt="delta-t live terminal assessment" width="900">
+</p>
+
+---
+
 ## Two Ways to Adopt (Trojan-Horse Modularity)
 
 ### Mode 1: Drop-In `MT` Overlay on Existing CVSS / EPSS / SSVC
