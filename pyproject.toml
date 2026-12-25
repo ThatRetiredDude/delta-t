@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "carver-v"
+version = "0.1.0"
+description = "CARVER-V + Mitigation Tempo (CARVER-V/MT): Automated target-centric vulnerability triage & CISA/DoD-ready action scoring."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "ThatRetiredDude" }]
+requires-python = ">=3.9"
+keywords = ["cvss", "cwe", "carver", "ssvc", "cisa", "vulnerability-management", "cyber-defense", "ooda"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Information Technology",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+]
+
+[project.scripts]
+carver-v = "carver_v.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

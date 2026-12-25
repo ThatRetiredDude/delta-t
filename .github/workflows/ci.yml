@@ -1,0 +1,37 @@
+name: CARVER-V Self-Audit & Unit Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      cwe:
+        description: "CWE ID (e.g. CWE-89)"
+        required: true
+        default: "CWE-89"
+      cvss:
+        description: "CVSS v3.1 / v4.0 vector or numeric score"
+        required: true
+        default: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+
+jobs:
+  test-and-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install carver-v (zero external runtime deps)
+        run: pip install -e .
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Demo automated repo assessment
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          carver-v assess \
+            --repo . \
+            --cwe "${{ inputs.cwe || 'CWE-89' }}" \
+            --cvss "${{ inputs.cvss || 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }}"
