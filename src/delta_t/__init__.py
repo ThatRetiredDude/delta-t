@@ -16,11 +16,12 @@
 """Δt (delta-t) — Defender vs. Attacker Time Margin & CARVER-V/MT core package."""
 
 from ._version import __version__
+from .batch import BatchAssessment, assess_batch_report, parse_scanner_report
 from .calculator import AutoAssessment, assess_vulnerability
 from .code_inspector import CodeInspection, inspect_local_codebase
 from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss, strip_mt_token
 from .cwe import CWEProfile, catalog_size, get_cwe_profile
-from .intel import AdvisoryIntel, RegistryTelemetry, enrich_advisory
+from .intel import AdvisoryIntel, RegistryTelemetry, enrich_advisory, fetch_epss_batch, load_kev_index
 from .model import (
     AuditEntry,
     CarverVScore,
@@ -32,13 +33,15 @@ from .model import (
     evaluate_manual,
 )
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
-from .sarif import assessment_to_sarif
+from .sarif import assessment_to_sarif, assessments_to_sarif
+from .vrt import VRTProfile, list_vrt_ids, resolve_vrt
 
 __all__ = [
     "__version__",
     "AuditEntry",
     "AutoAssessment",
     "AdvisoryIntel",
+    "BatchAssessment",
     "CarverVScore",
     "CodeInspection",
     "CWEProfile",
@@ -49,16 +52,24 @@ __all__ = [
     "RegistryTelemetry",
     "RepoTelemetry",
     "SSVCInputs",
+    "VRTProfile",
+    "assess_batch_report",
     "assess_vulnerability",
     "assessment_to_sarif",
+    "assessments_to_sarif",
     "catalog_size",
     "collect_repo_telemetry",
     "compute_ooda_metrics",
     "enrich_advisory",
     "evaluate_manual",
+    "fetch_epss_batch",
     "format_mt_overlay",
     "get_cwe_profile",
     "inspect_local_codebase",
+    "list_vrt_ids",
+    "load_kev_index",
     "parse_cvss",
+    "parse_scanner_report",
+    "resolve_vrt",
     "strip_mt_token",
 ]

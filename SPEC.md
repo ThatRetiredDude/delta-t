@@ -99,7 +99,9 @@ Adversary tempo $T_A = (A + V + R_z) / 3 \in [1.0, 5.0]$ (bounded when physical/
 - $T_A = 4.0 \to 240\text{m}$ (`4h`)
 - $T_A = 5.0 \to 60\text{m}$ (`1h`)
 
-If `in_kev` or `CVSS E:A` with $A \ge 4$, $\tau_A \le 30\text{m}$. If `has_poc` or `CVSS E:P` with $A \ge 4$, $\tau_A \le 120\text{m}$.
+If `kev_ransomware` is confirmed with $A \ge 4$, $\tau_A \le 15\text{m}$ ($\le 30\text{m}$ when $A = 3$). If `in_kev` or `CVSS E:A` with $A \ge 4$, $\tau_A \le 30\text{m}$. If `has_poc` or `CVSS E:P` with $A \ge 4$, $\tau_A \le 120\text{m}$.
+
+Deterministic uncertainty bounds $[\Delta t_{p10}, \Delta t_{p90}]$ scale $\tau_A$ and $\tau_D$ by `telemetry_confidence` (`high`: $\pm 25\%$, `medium`: $\pm 40\%$, `low`: $\pm 60\%$).
 
 ### 4.3 Clock Margin ($\Delta t$) & Dimensionless Dominance Ratio ($\rho$)
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
@@ -139,6 +141,8 @@ Every axis is scored `1–5` (raw sum $\Sigma \in [6, 30]$, normalized index $10
 6. **Code-Confirmed & Symlink-Safe Crown Jewels:** Crown-jewel matching strips comments/strings, ignores `.github/workflows/`, tests, docs, examples, and benign everyday filenames (`secret_santa`, `login_copy`, `session_timer`, `cluster_kmeans`, `vault_animation`, `invoice_template`), enforces symlink-escape confinement within `repo_root`/`scan_root`, and supports `--path <subdir>` isolation for monorepos.
 7. **Low-EPSS Dampening:** `EPSS < 0.01` without active KEV/PoC/Exploit Maturity dampens `V` by `-1`.
 8. **Zero- & Low-Impact CVSS Fidelity:** When explicit CVSS metrics confirm zero technical impact (`base_score == 0.0` with no safety impact, e.g., informational / Bugcrowd `P5` vectors), `R`, `V` (unless active KEV/PoC), and `E` clamp to `1` rather than inheriting high CWE floors. When explicit CVSS metrics have strictly Low/None CIA impact (`C/I/A != H`, no high subsequent impact, no safety impact, and not actively exploited in CISA KEV / `E:A`), CWE-derived baseline `R` and `E` are bounded (`R <= 2` when `C:N`, `R <= 3` when `C:L`, baseline `E <= 3` prior to mission/registry/scope elevation).
+9. **Manifest & AST Dependency Reachability Pruning:** On local checkouts, if an affected dependency is confined exclusively to `devDependencies` / optional dev-test groups or test-only imports, `A` and `E` cap at `<= 2` (`A-DEV-DEP-ONLY`, `E-DEV-DEP-ONLY`). If declared in runtime dependencies for a scanned language ecosystem (`pypi`, `npm`, `cargo`, `go`) with zero live runtime imports, `A` is dampened by `-1` and capped at `<= 3` (`A-PKG-UNIMPORTED`).
+10. **2D Tempo Gate & Pre-Exploit Tempo Deficit:** When `SSVC` is `TRACK`/`TRACK*` (no active/PoC exploitation yet) on a reachable non-sandbox asset ($A \ge 4, C \ge 3$) whose defender tempo is severely overrun ($\rho \le 0.25\times$, `BEHIND`), `pre_exploit_tempo_deficit = true` flags the structural patch-queue deficit before a PoC drops, and `--fail-on-tempo BEHIND|CONTESTED` enforces OODA tempo gates independently of static SSVC.
 
 ---
 

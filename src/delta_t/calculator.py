@@ -7,9 +7,11 @@ import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from ._version import __version__
+from .code_inspector import normalize_dep_tokens
 from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss
 from .cwe import CWEProfile, get_cwe_profile
 from .intel import AdvisoryIntel, enrich_advisory
+from .vrt import VRTProfile, resolve_vrt
 from .model import (
     AuditEntry,
     CarverVScore,
@@ -165,6 +167,7 @@ class AutoAssessment:
                 "priority_tier": cv.priority_tier,
                 "gov_cisa_ssvc_decision": cv.ssvc_decision,
                 "ssvc_decision_tree": cv.ssvc_inputs.to_dict(),
+                "pre_exploit_tempo_deficit": cv.pre_exploit_tempo_deficit,
                 "operational_dispatch": cv.operational_dispatch,
                 "recommended_sla": cv.bod_22_01_sla,
                 "ooda_tempo_status": cv.ooda_advantage,
@@ -185,13 +188,16 @@ def assess_vulnerability(
     cvss: Optional[str] = None,
     cve: Optional[str] = None,
     ghsa: Optional[str] = None,
+    vrt: Optional[str] = None,             # Optional Bugcrowd VRT tier ('P1'..'P5') or VRT ID
     subpath: Optional[str] = None,
     asset_type: str = "auto",              # auto, service, library, infra, cli
     exposure: str = "auto",                # auto, internet, auth-internet, internal, airgapped
     mission_tier: str = "auto",            # auto, hvasset, prod, internal, sandbox
     data_sensitivity: str = "auto",        # auto, secrets-pii, regulated, standard, public
     epss: Optional[float] = None,          # 0.0 .. 1.0
+    epss_percentile: Optional[float] = None,
     in_kev: Optional[bool] = None,         # None = use advisory intel (default False)
+    kev_ransomware: Optional[bool] = None, # None = use advisory intel (default False)
     has_poc: Optional[bool] = None,        # None = use advisory intel (default False)
     has_waf_or_flag: Optional[bool] = None,# Explicit override for edge/flag guardrail
     mt_overlay_mode: str = "hybrid",       # hybrid | prefix | compat
@@ -202,6 +208,7 @@ def assess_vulnerability(
     kev_file: Optional[str] = None,
     offline: bool = False,
     use_cache: bool = True,
+    precollected_repo: Optional[RepoTelemetry] = None,
 ) -> AutoAssessment:
     """Compute Δt + CARVER-V/MT with line-by-line auditability, anti-gaming invariants, and live enrichment."""
     if epss is not None:
@@ -217,6 +224,8 @@ def assess_vulnerability(
     if data_sensitivity not in ("auto", "secrets-pii", "regulated", "standard", "public"):
         raise ValueError(f"Invalid data_sensitivity: {data_sensitivity!r}")
 
+    vrt_prof: Optional[VRTProfile] = resolve_vrt(vrt) if vrt else None
+
     # 0. Advisory auto-enrichment (--cve / --ghsa)
     advisory: Optional[AdvisoryIntel] = None
     if cve or ghsa:
@@ -230,10 +239,12 @@ def assess_vulnerability(
             use_cache=use_cache,
         )
 
-    # Resolve effective CWE, CVSS, EPSS, KEV, PoC (explicit caller flags override advisory intel)
+    # Resolve effective CWE, CVSS, EPSS, KEV, PoC (explicit caller flags override advisory intel, then VRT defaults)
     effective_cwe_input: Union[str, Sequence[str], None] = cwe
     if not effective_cwe_input and advisory and advisory.cwes:
         effective_cwe_input = advisory.cwes
+    if not effective_cwe_input and vrt_prof:
+        effective_cwe_input = vrt_prof.default_cwe
 
     effective_cvss_input: Optional[str] = cvss
     if not effective_cvss_input and advisory:
@@ -241,24 +252,56 @@ def assess_vulnerability(
             effective_cvss_input = advisory.cvss_vector
         elif advisory.cvss_score is not None:
             effective_cvss_input = str(advisory.cvss_score)
+    if not effective_cvss_input and vrt_prof:
+        effective_cvss_input = vrt_prof.default_cvss_v40 if compat_cvss_version == "4.0" else vrt_prof.default_cvss_v31
     if not effective_cvss_input:
         raise ValueError(
-            "CVSS score/vector is required (provide --cvss directly, or --cve/--ghsa with reachable advisory data)."
+            "CVSS score/vector is required (provide --cvss directly, --vrt, or --cve/--ghsa with reachable advisory data)."
         )
 
-    effective_epss = float(epss) if epss is not None else (advisory.epss if advisory else None)
+    effective_epss: Optional[float]
+    if epss is not None:
+        effective_epss = float(epss)
+    elif advisory and advisory.epss is not None:
+        effective_epss = advisory.epss
+    elif vrt_prof:
+        effective_epss = vrt_prof.baseline_epss
+    else:
+        effective_epss = None
+
+    effective_epss_pct = (
+        float(epss_percentile)
+        if epss_percentile is not None
+        else (advisory.epss_percentile if advisory else None)
+    )
     effective_kev = bool(in_kev) if in_kev is not None else bool(advisory.in_kev if advisory else False)
-    effective_poc = bool(has_poc) if has_poc is not None else bool(advisory.has_poc_reference if advisory else False)
+    effective_ransomware = (
+        bool(kev_ransomware)
+        if kev_ransomware is not None
+        else bool(advisory and str(advisory.kev_ransomware or "").lower() == "known")
+    )
+    if has_poc is not None:
+        effective_poc = bool(has_poc)
+    elif advisory is not None:
+        effective_poc = bool(advisory.has_poc_reference)
+    elif vrt_prof is not None:
+        effective_poc = vrt_prof.default_has_poc
+    else:
+        effective_poc = False
 
     pkg_override = _parse_package_override(package)
-    tel = collect_repo_telemetry(
-        repo_target,
-        subpath=subpath,
-        github_token=github_token,
-        package_override=pkg_override,
-        advisory_packages=advisory.affected_packages if advisory else None,
-        offline=offline,
-        use_cache=use_cache,
+    tel = (
+        precollected_repo
+        if precollected_repo is not None
+        else collect_repo_telemetry(
+            repo_target,
+            subpath=subpath,
+            github_token=github_token,
+            package_override=pkg_override,
+            advisory_packages=advisory.affected_packages if advisory else None,
+            offline=offline,
+            use_cache=use_cache,
+        )
     )
     cwe_prof = get_cwe_profile(effective_cwe_input)
     cvss_parsed = parse_cvss(effective_cvss_input)
@@ -399,6 +442,62 @@ def assess_vulnerability(
             a_score = max(a_score, 5)
             _log("A_accessibility", "A-EXP-INET", "Confirmed internet-facing network ingress (numeric CBS)", "floor=5", "context")
 
+    # Dependency reachability & devDependency / test-only pruning (0.3.0)
+    dev_dep_only_pruned = False
+    target_pkgs: List[Tuple[str, str]] = []
+    if pkg_override:
+        target_pkgs.append(pkg_override)
+    elif advisory and advisory.affected_packages:
+        target_pkgs.extend(advisory.affected_packages)
+
+    if target_pkgs and tel.inspection.files_scanned > 0 and tel.traffic_source == "local-filesystem-only":
+        own_pkg_tokens: Set[str] = normalize_dep_tokens(tel.full_name.split("/")[-1])
+        for _, own_name in tel.inspection.detected_packages:
+            own_pkg_tokens.update(normalize_dep_tokens(own_name))
+
+        cand_tokens: Set[str] = set()
+        cand_ecos: Set[str] = set()
+        cand_labels: List[str] = []
+        for eco, pname in target_pkgs:
+            ptoks = normalize_dep_tokens(pname)
+            if ptoks and not (ptoks & own_pkg_tokens):
+                cand_tokens.update(ptoks)
+                cand_ecos.add(eco.lower())
+                if pname not in cand_labels:
+                    cand_labels.append(pname)
+
+        if cand_tokens:
+            in_runtime_deps = bool(cand_tokens & tel.inspection.runtime_dependencies)
+            in_dev_only_deps = bool(cand_tokens & tel.inspection.dev_only_dependencies) and not in_runtime_deps
+            in_runtime_imps = bool(cand_tokens & tel.inspection.runtime_imports)
+            in_test_only_imps = bool(cand_tokens & tel.inspection.test_only_imports) and not in_runtime_imps and not in_runtime_deps
+
+            pkg_lbl = ", ".join(cand_labels[:2])
+            if in_dev_only_deps or in_test_only_imps:
+                dev_dep_only_pruned = True
+                a_score = min(a_score, 2)
+                _log(
+                    "A_accessibility",
+                    "A-DEV-DEP-ONLY",
+                    f"Affected package ({pkg_lbl}) confined to devDependencies / test-only imports",
+                    "cap=2",
+                    "reachability",
+                )
+            elif (
+                not in_runtime_imps
+                and (in_runtime_deps or bool(pkg_override))
+                and bool(cand_ecos & tel.inspection.ecosystems_scanned)
+                and len(tel.inspection.runtime_imports) > 0
+            ):
+                a_score = min(a_score, max(1, a_score - 1), 3)
+                _log(
+                    "A_accessibility",
+                    "A-PKG-UNIMPORTED",
+                    f"Affected package ({pkg_lbl}) has no direct import in scanned runtime source",
+                    "-1 (cap=3)",
+                    "reachability",
+                )
+
     a_score = _clamp(a_score)
 
     # --- 3. RECUPERABILITY (R) [5 = irreversible exfil / burned keys; 1 = stateless restart] ---
@@ -486,7 +585,10 @@ def assess_vulnerability(
         v_score -= 1
         _log("V_vulnerability", "V-CVSS4-AUN", "CVSS 4.0 Automatable=No (AU:N)", "-1", "cvss4")
 
-    if effective_kev or cvss_parsed.exploit_maturity == "A":
+    if effective_ransomware:
+        v_score = 5
+        _log("V_vulnerability", "V-KEV-RANSOMWARE", "Confirmed CISA KEV ransomware campaign weaponization", "set=5", "cisa-kev")
+    elif effective_kev or cvss_parsed.exploit_maturity == "A":
         v_score = 5
         _log("V_vulnerability", "V-ACTIVE", "Active exploitation confirmed (CISA KEV or CVSS E:A)", "set=5", "threat-intel")
     elif effective_poc or cvss_parsed.exploit_maturity == "P":
@@ -500,6 +602,9 @@ def assess_vulnerability(
         elif effective_epss >= 0.15:
             v_score = max(v_score, 4)
             _log("V_vulnerability", "V-EPSS-ELEV", f"Elevated EPSS probability ({effective_epss:.4f})", "floor=4", "first-epss")
+        elif effective_epss_pct is not None and effective_epss_pct >= 0.95 and effective_epss >= 0.03:
+            v_score = max(v_score, 4)
+            _log("V_vulnerability", "V-EPSS-PCT95", f"Top-5% global EPSS percentile ({effective_epss_pct:.1%})", "floor=4", "first-epss")
         elif effective_epss < 0.01 and not (effective_kev or effective_poc or cvss_parsed.exploit_maturity in ("A", "P")):
             v_score -= 1
             _log("V_vulnerability", "V-EPSS-LOW", f"Very low EPSS exploitation probability ({effective_epss:.4f})", "-1", "first-epss")
@@ -565,6 +670,9 @@ def assess_vulnerability(
 
     if zero_impact_cvss:
         e_score = 1
+    elif dev_dep_only_pruned and not cvss_parsed.safety_impact:
+        e_score = min(e_score, 2)
+        _log("E_effect", "E-DEV-DEP-ONLY", "Dev/test-only dependency constrains production blast radius", "cap=2", "reachability")
     e_score = _clamp(e_score)
 
     # --- 6. RECOGNIZABILITY / MACHINE DISCOVERABILITY (Rz) ---
@@ -583,7 +691,10 @@ def assess_vulnerability(
     else:
         _log("Rz_recognizability", "RZ-VIS-UNK", "Repository visibility unknown (local/offline); no public inflation applied", "no-change", "invariant")
 
-    if effective_kev or (effective_epss is not None and effective_epss >= 0.30):
+    if effective_ransomware:
+        rz_score = 5
+        _log("Rz_recognizability", "RZ-RANSOMWARE", "Active ransomware campaign exploitation cataloged in CISA KEV", "set=5", "cisa-kev")
+    elif effective_kev or (effective_epss is not None and effective_epss >= 0.30):
         rz_score = 5
         _log("Rz_recognizability", "RZ-FEED", "Publicly fingerprinted across active threat feeds (KEV / high EPSS)", "set=5", "threat-intel")
 
@@ -738,10 +849,12 @@ def assess_vulnerability(
         vulnerability=v_score,
         recognizability=rz_score,
         in_kev=effective_kev,
+        kev_ransomware=effective_ransomware,
         has_poc=effective_poc,
         exploit_maturity=cvss_parsed.exploit_maturity,
         epss=effective_epss,
         eta=0.80,
+        telemetry_confidence=tel.telemetry_confidence,
     )
 
     tempo = MitigationTempo(
@@ -791,13 +904,17 @@ def assess_vulnerability(
         extra_factors={
             "cve": advisory.cve_id if advisory else cve,
             "ghsa": advisory.ghsa_id if advisory else ghsa,
+            "vrt": vrt_prof.to_dict() if vrt_prof else None,
+            "package": package,
             "subpath": subpath,
             "asset_type": asset_type,
             "exposure": exposure,
             "mission_tier": mission_tier,
             "data_sensitivity": data_sensitivity,
             "epss": effective_epss,
+            "epss_percentile": effective_epss_pct,
             "in_kev": effective_kev,
+            "kev_ransomware": effective_ransomware,
             "has_poc": effective_poc,
             "has_waf_or_flag": has_waf_or_flag,
             "offline": offline,

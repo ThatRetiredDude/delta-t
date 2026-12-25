@@ -5,7 +5,7 @@
 > **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and CISA SSVC scoring — pure zero-dependency Python stdlib.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Status: Alpha 0.2.0](https://img.shields.io/badge/Status-Pre--Beta%200.2.0-orange.svg)](SPEC.md)
+[![Status: Alpha 0.3.0](https://img.shields.io/badge/Status-Pre--Beta%200.3.0-orange.svg)](SPEC.md)
 
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
 
@@ -62,13 +62,13 @@ CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m
 
 ---
 
-## Key Capabilities in `0.2.0`
+## Key Capabilities in `0.3.0`
 
-- **Exact FIRST.org CVSS v4.0 MacroVector Engine (`EQ1–EQ6`)** + exact CVSS v3.0/v3.1 scoring — zero external dependencies.
-- **Direct `--cve` / `--ghsa` Auto-Enrichment:** Pulls live NIST NVD v2, GitHub Advisory Database, FIRST.org EPSS, CISA KEV (plus `--kev-file` and `--offline` for air-gapped SCIFs), and PyPI/npm/crates.io 30-day download velocity.
-- **AST & Config Codebase Inspector:** Inspects workflow YAML commands, Python AST / multi-language test bodies, real Terraform/K8s/Envoy/Nginx/Wrangler/Feature-Flag configs, and monorepo `--path` isolation.
-- **Standards-Ready Outputs:** Human text, structured JSON (validated against [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)), **SARIF v2.1.0** (`--format sarif` / `--sarif-out`), Markdown, and CI policy gates (`--fail-on ACT`).
-- **Reusable GitHub Action (`action.yml`):** Point any repo at itself or another repo to comment on PRs/Issues, populate `$GITHUB_STEP_SUMMARY`, and upload SARIF to GitHub Code Scanning.
+- **Native Multi-Scanner Batch Triage (`delta-t batch --from ...`):** Auto-detects **Trivy, Grype, OSV-Scanner, GitHub Dependabot, `pip-audit`, SARIF v2.1.0, and JSONL/CVE lists** — scans the repo once, batch-queries FIRST.org EPSS (100 CVEs/call) + CISA KEV, collapses high-CVSS noise, and ranks findings warfighter-first.
+- **Dependency Reachability & `devDependency` Pruning:** Cross-checks manifests (`package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml`, `go.mod`) and live AST imports so `devDependencies` / test-only / unimported packages get deterministically pruned (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`).
+- **2D Policy Gates (`--fail-on` + `--fail-on-tempo`) & Pre-Exploit Tempo Deficit Alerts:** Exposes `[Δt_p10 .. Δt_p90]` confidence intervals, CISA KEV ransomware 15m velocity floors, and flags reachable `MT:1–2` repos that are `SSVC: TRACK` today but structurally `BEHIND` (`ρ <= 0.25x`) once a PoC drops.
+- **154-CWE Catalog + Native Bugcrowd VRT (`--vrt P1..P5 | idor | sqli | ...`):** Empirically calibrated and blind-holdout validated across **4,400 real NVD / GHSA / KEV / EPSS / Bugcrowd VRT cases** (`98.0%` KEV recall vs `37.1%` for `CVSS >= 9.0`, `100%` high-CVSS/low-EPSS noise compression, `100%` v3.1↔v4.0 SSVC parity, `0.85` Spearman VRT correlation — see [`benchmarks/README.md`](benchmarks/README.md)).
+- **Exact FIRST.org CVSS v4.0 MacroVector Engine (`EQ1–EQ6`)** + exact CVSS v3.0/v3.1 scoring, **SARIF v2.1.0** (`--format sarif` / `--sarif-out`), and reusable **GitHub Action (`action.yml`)** — 100% zero external dependencies.
 
 ---
 
@@ -147,6 +147,22 @@ delta-t assess \
 <p align="center">
   <img src="assets/delta-t-ci-gate.png" alt="delta-t GitHub Action PR summary, SARIF v2.1.0, and CI policy gate" width="900">
 </p>
+
+### 5. Multi-Scanner Batch Triage & Bugcrowd VRT Mode
+```bash
+# Ingest a full Trivy / Grype / OSV-Scanner / Dependabot / SARIF report in one pass:
+delta-t batch \
+  --repo . \
+  --from trivy-results.json \
+  --exposure internet \
+  --mission-tier prod \
+  --sarif-out delta-t-batch.sarif \
+  --fail-on ACT \
+  --fail-on-tempo BEHIND
+
+# Score a bug-bounty / pentest finding directly by Bugcrowd VRT ID or P1-P5 tier:
+delta-t assess --repo . --vrt idor --exposure internet --mission-tier prod
+```
 
 ---
 

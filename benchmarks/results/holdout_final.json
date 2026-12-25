@@ -1,7 +1,7 @@
 {
   "total_cases": 120,
-  "elapsed_sec": 2.076,
-  "cases_per_sec": 57.8,
+  "elapsed_sec": 0.134,
+  "cases_per_sec": 895.1,
   "kev_evaluation": {
     "kev_total": 15,
     "delta_t_act_attend_recall": 100.0,
@@ -28,16 +28,16 @@
   },
   "bugcrowd_vrt_monotonicity": {
     "evaluated_n": 30,
-    "spearman_carver_vs_vrt": 0.8601,
+    "spearman_carver_vs_vrt": 0.8483,
     "spearman_ssvc_vs_vrt": 0.6325,
     "by_tier": {
       "P1": {
         "n": 6,
         "mean_cvss": 8.75,
-        "mean_carver": 26.5,
-        "median_carver": 26.5,
+        "mean_carver": 27.17,
+        "median_carver": 28.0,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": -2.5,
+        "mean_delta_t_h": -2.7,
         "ssvc": {
           "TRACK*": 5,
           "TRACK": 1
@@ -46,10 +46,10 @@
       "P2": {
         "n": 6,
         "mean_cvss": 7.95,
-        "mean_carver": 21.5,
-        "median_carver": 22.0,
+        "mean_carver": 22.67,
+        "median_carver": 23.0,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": 52.6,
+        "mean_delta_t_h": 32.3,
         "ssvc": {
           "TRACK": 6
         }
@@ -57,10 +57,10 @@
       "P3": {
         "n": 6,
         "mean_cvss": 5.83,
-        "mean_carver": 20.17,
-        "median_carver": 20.0,
+        "mean_carver": 20.83,
+        "median_carver": 22.0,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": 76.5,
+        "mean_delta_t_h": 57.3,
         "ssvc": {
           "TRACK": 6
         }
@@ -68,10 +68,10 @@
       "P4": {
         "n": 6,
         "mean_cvss": 4.13,
-        "mean_carver": 18,
+        "mean_carver": 19,
         "median_carver": 19.0,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": 116.7,
+        "mean_delta_t_h": 99.0,
         "ssvc": {
           "TRACK": 6
         }
@@ -79,10 +79,10 @@
       "P5": {
         "n": 6,
         "mean_cvss": 1.33,
-        "mean_carver": 15.83,
-        "median_carver": 15.0,
+        "mean_carver": 16.67,
+        "median_carver": 17.0,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": 113.7,
+        "mean_delta_t_h": 96.2,
         "ssvc": {
           "TRACK": 6
         }
@@ -106,7 +106,7 @@
     "cvss_31": {
       "n": 30,
       "mean_cvss": 7.14,
-      "mean_carver": 23.97,
+      "mean_carver": 24.03,
       "ssvc_counts": {
         "ACT": 7,
         "ATTEND": 5,
@@ -126,15 +126,15 @@
     "cvss_40": {
       "n": 30,
       "mean_cvss": 6.97,
-      "mean_carver": 21.2,
+      "mean_carver": 21.7,
       "ssvc_counts": {
         "ACT": 1,
         "TRACK": 29
       },
       "ooda_counts": {
         "BEHIND": 9,
-        "INSIDE": 18,
-        "CONTESTED": 3
+        "CONTESTED": 6,
+        "INSIDE": 15
       },
       "kev_n": 1,
       "kev_recall_act_attend": 1.0,
@@ -145,11 +145,11 @@
     "cvss_30": {
       "n": 30,
       "mean_cvss": 7.28,
-      "mean_carver": 22.83,
+      "mean_carver": 23,
       "ssvc_counts": {
         "ACT": 5,
-        "TRACK": 23,
-        "TRACK*": 2
+        "TRACK*": 3,
+        "TRACK": 22
       },
       "ooda_counts": {
         "BEHIND": 14,
@@ -165,15 +165,15 @@
     "bugcrowd_vrt": {
       "n": 30,
       "mean_cvss": 5.6,
-      "mean_carver": 20.4,
+      "mean_carver": 21.27,
       "ssvc_counts": {
         "TRACK*": 5,
         "TRACK": 25
       },
       "ooda_counts": {
-        "BEHIND": 7,
-        "INSIDE": 22,
-        "CONTESTED": 1
+        "BEHIND": 8,
+        "INSIDE": 18,
+        "CONTESTED": 4
       },
       "kev_n": 0,
       "kev_recall_act_attend": null,

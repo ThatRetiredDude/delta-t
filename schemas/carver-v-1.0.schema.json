@@ -129,13 +129,17 @@
           "properties": {
             "cve": { "type": ["string", "null"] },
             "ghsa": { "type": ["string", "null"] },
+            "vrt": { "type": ["object", "null"] },
+            "package": { "type": ["string", "null"] },
             "subpath": { "type": ["string", "null"] },
             "asset_type": { "type": "string", "enum": ["auto", "service", "library", "infra", "cli"] },
             "exposure": { "type": "string", "enum": ["auto", "internet", "auth-internet", "internal", "airgapped"] },
             "mission_tier": { "type": "string", "enum": ["auto", "hvasset", "prod", "internal", "sandbox"] },
             "data_sensitivity": { "type": "string", "enum": ["auto", "secrets-pii", "regulated", "standard", "public"] },
             "epss": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+            "epss_percentile": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
             "in_kev": { "type": "boolean" },
+            "kev_ransomware": { "type": "boolean" },
             "has_poc": { "type": "boolean" },
             "has_waf_or_flag": { "type": ["boolean", "null"] },
             "offline": { "type": "boolean" }
@@ -194,6 +198,11 @@
         "tau_a_human": { "type": "string" },
         "delta_t_minutes": { "type": "number" },
         "delta_t_human": { "type": "string" },
+        "delta_t_p10_minutes": { "type": "number" },
+        "delta_t_p90_minutes": { "type": "number" },
+        "delta_t_ci_human": { "type": "string" },
+        "telemetry_confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+        "kev_ransomware": { "type": "boolean" },
         "rho": { "type": "number", "exclusiveMinimum": 0 },
         "log10_rho": { "type": "number" },
         "eta": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
@@ -275,6 +284,7 @@
             "decision": { "type": "string", "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"] }
           }
         },
+        "pre_exploit_tempo_deficit": { "type": "boolean" },
         "operational_dispatch": { "type": "string" },
         "recommended_sla": { "type": "string" },
         "ooda_tempo_status": { "type": "string" }

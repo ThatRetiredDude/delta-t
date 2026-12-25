@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from delta_t.calculator import assess_vulnerability  # noqa: E402
+from delta_t.repo_intel import collect_repo_telemetry  # noqa: E402
 
 CORPORA_PATH = Path(__file__).resolve().parent / ".cache" / "corpora.json"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -178,6 +179,10 @@ def evaluate_split(
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     default_repo = repo_paths["MT4_CI_SERVICE"]
+    precollected = {
+        key: collect_repo_telemetry(path, offline=True, use_cache=False)
+        for key, path in repo_paths.items()
+    }
 
     records_out: List[Dict[str, Any]] = []
     paired_parity: List[Dict[str, Any]] = []
@@ -202,6 +207,7 @@ def evaluate_split(
                 has_poc=True if item.get("has_poc") else None,
                 offline=True,
                 use_cache=False,
+                precollected_repo=precollected.get(repo_key, precollected["MT4_CI_SERVICE"]),
             )
             cv = res.carver_v
             assert cv.ooda is not None
@@ -257,6 +263,7 @@ def evaluate_split(
                     has_poc=True if item.get("has_poc") else None,
                     offline=True,
                     use_cache=False,
+                    precollected_repo=precollected.get(repo_key, precollected["MT4_CI_SERVICE"]),
                 )
                 r4_rank = SSVC_RANK[cv.ssvc_decision]
                 r3_rank = SSVC_RANK[res31.carver_v.ssvc_decision]

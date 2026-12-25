@@ -148,6 +148,11 @@ class OODATempoMetrics:
     eta: float                             # Guardrail efficiency (default 0.80)
     status: str                            # INSIDE | CONTESTED | BEHIND
     summary: str
+    # Uncertainty bounds & threat-velocity flags (0.3.0)
+    delta_t_p10_minutes: float = 0.0       # Pessimistic (fast attacker / slow defender)
+    delta_t_p90_minutes: float = 0.0       # Optimistic (slow attacker / fast defender)
+    telemetry_confidence: str = "high"     # high | medium | low
+    kev_ransomware: bool = False
     # Survival-analysis fields (populated when EPSS is available)
     lambda_per_day: Optional[float] = None
     p_breach_14d_unmitigated: Optional[float] = None
@@ -158,6 +163,18 @@ class OODATempoMetrics:
     @property
     def delta_t_human(self) -> str:
         return format_duration_signed(self.delta_t_minutes)
+
+    @property
+    def delta_t_p10_human(self) -> str:
+        return format_duration_signed(self.delta_t_p10_minutes)
+
+    @property
+    def delta_t_p90_human(self) -> str:
+        return format_duration_signed(self.delta_t_p90_minutes)
+
+    @property
+    def delta_t_ci_human(self) -> str:
+        return f"[{self.delta_t_p10_human} .. {self.delta_t_p90_human}]"
 
     @property
     def tau_d_human(self) -> str:
@@ -175,6 +192,11 @@ class OODATempoMetrics:
             "tau_a_human": self.tau_a_human,
             "delta_t_minutes": round(self.delta_t_minutes, 1),
             "delta_t_human": self.delta_t_human,
+            "delta_t_p10_minutes": round(self.delta_t_p10_minutes, 1),
+            "delta_t_p90_minutes": round(self.delta_t_p90_minutes, 1),
+            "delta_t_ci_human": self.delta_t_ci_human,
+            "telemetry_confidence": self.telemetry_confidence,
+            "kev_ransomware": self.kev_ransomware,
             "rho": round(self.rho, 3),
             "log10_rho": round(self.log10_rho, 3),
             "eta": self.eta,
@@ -220,6 +242,7 @@ def _interp_adversary_tau_a(
     recognizability: int,
     *,
     in_kev: bool = False,
+    kev_ransomware: bool = False,
     has_poc: bool = False,
     exploit_maturity: Optional[str] = None,
 ) -> float:
@@ -245,12 +268,19 @@ def _interp_adversary_tau_a(
             tau_a = 10.0 ** log_y
             break
 
-    if (in_kev or exploit_maturity == "A") and accessibility >= 4:
+    if kev_ransomware and accessibility >= 4:
+        tau_a = min(tau_a, 15.0)
+    elif kev_ransomware and accessibility == 3:
+        tau_a = min(tau_a, 30.0)
+    elif (in_kev or exploit_maturity == "A") and accessibility >= 4:
         tau_a = min(tau_a, 30.0)
     elif (has_poc or exploit_maturity == "P") and accessibility >= 4:
         tau_a = min(tau_a, 120.0)
 
     return round(tau_a, 1)
+
+
+_CONFIDENCE_SPREAD = {"high": 0.25, "medium": 0.40, "low": 0.60}
 
 
 def compute_ooda_metrics(
@@ -261,10 +291,12 @@ def compute_ooda_metrics(
     vulnerability: int,
     recognizability: int,
     in_kev: bool = False,
+    kev_ransomware: bool = False,
     has_poc: bool = False,
     exploit_maturity: Optional[str] = None,
     epss: Optional[float] = None,
     eta: float = 0.80,
+    telemetry_confidence: str = "high",
 ) -> OODATempoMetrics:
     tau_d = float(tau_d_minutes if tau_d_minutes is not None else MT_TAU_D_MINUTES[mt_score])
     if not (math.isfinite(tau_d) and tau_d > 0.0):
@@ -281,10 +313,15 @@ def compute_ooda_metrics(
         vulnerability,
         recognizability,
         in_kev=in_kev,
+        kev_ransomware=kev_ransomware,
         has_poc=has_poc,
         exploit_maturity=exploit_maturity,
     )
     delta_t = tau_a - tau_d
+    conf_norm = (telemetry_confidence or "high").lower()
+    spread = _CONFIDENCE_SPREAD.get(conf_norm, 0.40)
+    delta_t_p10 = (tau_a * (1.0 - spread)) - (tau_d * (1.0 + spread))
+    delta_t_p90 = (tau_a * (1.0 + spread)) - (tau_d * max(0.20, 1.0 - spread))
     rho = tau_a / tau_d
     log10_rho = math.log10(max(rho, 1e-6))
 
@@ -345,6 +382,10 @@ def compute_ooda_metrics(
         eta=eta,
         status=status,
         summary=summary,
+        delta_t_p10_minutes=delta_t_p10,
+        delta_t_p90_minutes=delta_t_p90,
+        telemetry_confidence=conf_norm if conf_norm in _CONFIDENCE_SPREAD else "medium",
+        kev_ransomware=bool(kev_ransomware),
         lambda_per_day=lambda_per_day,
         p_breach_14d_unmitigated=p_14d,
         p_breach_pre_guardrail=p_pre,
@@ -456,6 +497,19 @@ class CarverVScore:
         return self.ssvc_inputs.evaluate()
 
     @property
+    def pre_exploit_tempo_deficit(self) -> bool:
+        """True when SSVC is TRACK/TRACK* today, yet defender OODA speed is severely overrun (ρ <= 0.25x) on a reachable non-sandbox asset."""
+        if self.ooda is None:
+            return False
+        return (
+            self.ssvc_decision in ("TRACK", "TRACK*")
+            and self.ooda.status == "BEHIND"
+            and self.ooda.rho <= 0.25
+            and self.accessibility >= 4
+            and self.criticality >= 3
+        )
+
+    @property
     def priority_tier(self) -> str:
         ssvc = self.ssvc_decision
         if ssvc == "ACT":
@@ -463,7 +517,11 @@ class CarverVScore:
         if ssvc == "ATTEND":
             return "TIER-2: RAPID 80% GUARDRAIL (ATTEND)"
         if ssvc == "TRACK*":
+            if self.pre_exploit_tempo_deficit:
+                return "TIER-3!: SPRINT PATCH + PRE-EXPLOIT TEMPO DEFICIT (TRACK*)"
             return "TIER-3: SCHEDULED SPRINT PATCH (TRACK*)"
+        if self.pre_exploit_tempo_deficit:
+            return "TIER-4!: PRE-EXPLOIT TEMPO DEFICIT — STAGE GUARDRAIL (TRACK)"
         return "TIER-4: BACKLOG / BATCH HARDENING (TRACK)"
 
     @property
@@ -490,7 +548,11 @@ class CarverVScore:
         if ssvc == "TRACK*":
             if mt == 5:
                 return "OPPORTUNISTIC 15m GUARDRAIL RECOMMENDED; FULL PATCH NEXT SPRINT (<14d)"
+            if self.pre_exploit_tempo_deficit:
+                return "PRE-EXPLOIT TEMPO DEFICIT: STAGE COMPENSATING GUARDRAIL NOW; SCHEDULE FIX IN CURRENT SPRINT (<14d)"
             return "SCHEDULE FIX IN CURRENT SPRINT (<14d)"
+        if self.pre_exploit_tempo_deficit:
+            return "PRE-EXPLOIT TEMPO DEFICIT (ρ<=0.25x): STAGE 80% GUARDRAIL / AUTOMATE CI BEFORE POC DROPS; PATCH <30d"
         return "QUEUE IN STANDARD HARDENING BACKLOG (<30-90d)"
 
     @property

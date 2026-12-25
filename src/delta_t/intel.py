@@ -373,6 +373,103 @@ def fetch_epss(
         return None
 
 
+def fetch_epss_batch(
+    cve_ids: List[str],
+    *,
+    offline: bool = False,
+    use_cache: bool = True,
+) -> Dict[str, Tuple[float, Optional[float], Optional[str]]]:
+    """Fetch FIRST.org EPSS probabilities for many CVEs in chunked 100-CVE batch requests."""
+    out: Dict[str, Tuple[float, Optional[float], Optional[str]]] = {}
+    unique_cves: List[str] = []
+    seen: set[str] = set()
+    for raw in cve_ids:
+        c = (raw or "").strip().upper()
+        if re.fullmatch(r"CVE-\d{4}-\d{4,}", c) and c not in seen:
+            seen.add(c)
+            unique_cves.append(c)
+
+    missing: List[str] = []
+    for c in unique_cves:
+        if use_cache:
+            cached = _read_cache(f"epss_{c}", 6 * 3600, allow_stale=offline)
+            if isinstance(cached, dict) and cached.get("data"):
+                row = cached["data"][0]
+                try:
+                    out[c] = (
+                        float(row["epss"]),
+                        float(row["percentile"]) if row.get("percentile") is not None else None,
+                        str(row["date"]) if row.get("date") else None,
+                    )
+                    continue
+                except (KeyError, TypeError, ValueError):
+                    pass
+        missing.append(c)
+
+    if offline or not missing:
+        return out
+
+    for idx in range(0, len(missing), 100):
+        chunk = missing[idx : idx + 100]
+        url = f"{_EPSS_URL}?cve=" + ",".join(urllib.parse.quote(c) for c in chunk)
+        payload = _http_get_json(url, cache_key=None, offline=False, use_cache=False, timeout=12)
+        if not isinstance(payload, dict):
+            continue
+        for row in payload.get("data") or []:
+            if not isinstance(row, dict) or not row.get("cve"):
+                continue
+            cid = str(row["cve"]).upper()
+            try:
+                val = float(row["epss"])
+                pct = float(row["percentile"]) if row.get("percentile") is not None else None
+                dt = str(row["date"]) if row.get("date") else None
+                out[cid] = (val, pct, dt)
+                if use_cache:
+                    _write_cache(f"epss_{cid}", {"data": [row]})
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
+def load_kev_index(
+    *,
+    kev_file: Optional[str] = None,
+    offline: bool = False,
+    use_cache: bool = True,
+) -> Dict[str, Dict[str, str]]:
+    """Load the entire CISA KEV catalog once into an O(1) CVE -> metadata dict."""
+    catalog: Optional[Dict[str, Any]] = None
+    if kev_file:
+        path = Path(kev_file).expanduser()
+        if path.is_file():
+            try:
+                catalog = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                catalog = None
+    else:
+        catalog = _http_get_json(
+            _KEV_URL,
+            cache_key="cisa_kev_catalog",
+            ttl_seconds=12 * 3600,
+            offline=offline,
+            use_cache=use_cache,
+            timeout=10,
+        )
+    if not isinstance(catalog, dict):
+        return {}
+    index: Dict[str, Dict[str, str]] = {}
+    for item in catalog.get("vulnerabilities") or []:
+        if isinstance(item, dict) and item.get("cveID"):
+            cid = str(item["cveID"]).upper()
+            index[cid] = {
+                "cveID": cid,
+                "dateAdded": str(item.get("dateAdded") or ""),
+                "dueDate": str(item.get("dueDate") or ""),
+                "knownRansomwareCampaignUse": str(item.get("knownRansomwareCampaignUse") or "Unknown"),
+            }
+    return index
+
+
 def check_cisa_kev(
     cve_id: str,
     *,

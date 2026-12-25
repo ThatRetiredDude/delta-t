@@ -292,6 +292,12 @@ class CodeInspection:
     detected_packages: List[Tuple[str, str]] = field(default_factory=list)
     ci_evidence: List[str] = field(default_factory=list)
     test_evidence: List[str] = field(default_factory=list)
+    # Dependency & import reachability tracking (0.3.0)
+    runtime_dependencies: Set[str] = field(default_factory=set)
+    dev_only_dependencies: Set[str] = field(default_factory=set)
+    runtime_imports: Set[str] = field(default_factory=set)
+    test_only_imports: Set[str] = field(default_factory=set)
+    ecosystems_scanned: Set[str] = field(default_factory=set)
 
     @property
     def verified_guardrail_classes(self) -> Set[str]:
@@ -1253,6 +1259,12 @@ def _inspect_python_ast(content: str, rel_path: str, res: CodeInspection) -> boo
     for local_name, tokens in bound_imports:
         if local_name in used_names:
             imports.update(tokens)
+        # Track all live-branch imported root packages for dependency reachability
+        for tok in tokens:
+            root_mod = tok.split(".")[0]
+            if root_mod:
+                res.runtime_imports.add(root_mod)
+                res.runtime_imports.add(root_mod.replace("_", "-"))
 
     is_svc = bool(imports & {"fastapi", "flask", "django", "starlette", "sanic", "aiohttp", "tornado", "uvicorn", "gunicorn", "litestar"})
 
@@ -1434,6 +1446,223 @@ def _wrangler_has_entrypoint(wname: str, raw_text: str) -> bool:
     return False
 
 
+_PYPI_IMPORT_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "pyyaml": ("yaml",),
+    "pillow": ("pil",),
+    "beautifulsoup4": ("bs4",),
+    "scikit-learn": ("sklearn",),
+    "pyjwt": ("jwt",),
+    "python-jose": ("jose",),
+    "python-dateutil": ("dateutil",),
+    "opencv-python": ("cv2",),
+    "opencv-python-headless": ("cv2",),
+    "pycryptodome": ("crypto",),
+    "pycryptodomex": ("cryptodome",),
+    "python-dotenv": ("dotenv",),
+    "psycopg2-binary": ("psycopg2",),
+    "attrs": ("attr", "attrs"),
+    "graphql-core": ("graphql",),
+}
+
+_JS_IMPORT_SPEC_RE = re.compile(
+    r"""(?:(?:\bfrom|\bimport)\s*["']([^"']+)["']|\b(?:require|import)\s*\(\s*["']([^"']+)["']\s*\))"""
+)
+_GO_IMPORT_SPEC_RE = re.compile(r'"([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)"')
+_RUST_USE_CRATE_RE = re.compile(r"\b(?:use|extern\s+crate)\s+(?:::)?([A-Za-z_][A-Za-z0-9_]*)\b")
+_REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)")
+
+
+def normalize_dep_tokens(name: str) -> Set[str]:
+    """Return canonical lowercase package/module alias tokens for cross-matching manifests & imports."""
+    raw = (name or "").strip().lower()
+    if not raw:
+        return set()
+    # Strip version specifiers / extras if present
+    raw = re.split(r"[<>=!~;\[\s]", raw, maxsplit=1)[0].strip()
+    if not raw:
+        return set()
+    toks = {raw}
+    hy = re.sub(r"[-_.]+", "-", raw)
+    un = re.sub(r"[-_.]+", "_", raw)
+    toks.add(hy)
+    toks.add(un)
+    if raw.startswith("@") and "/" in raw:
+        # Scoped npm package `@scope/pkg` -> keep full scoped name (never bare `core` to avoid collisions)
+        toks.add(raw)
+    elif "/" in raw:
+        # Go module path `github.com/gin-gonic/gin` -> also index last segment `gin` & `owner/repo`
+        segs = [s for s in raw.split("/") if s and not re.fullmatch(r"v\d+", s)]
+        if segs:
+            toks.add(segs[-1])
+            if len(segs) >= 2:
+                toks.add(f"{segs[-2]}/{segs[-1]}")
+    for alias in _PYPI_IMPORT_ALIASES.get(hy, ()):
+        toks.add(alias)
+    return toks
+
+
+def _extract_imports_from_source(content: str, stripped: str, ext: str) -> Set[str]:
+    """Extract imported package/module names from a single source file."""
+    found: Set[str] = set()
+    if ext == ".py":
+        try:
+            tree = ast.parse(content)
+        except SyntaxError:
+            return found
+        for node in _walk_live_ast(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_m = alias.name.lower().split(".")[0]
+                    found.update(normalize_dep_tokens(root_m))
+            elif isinstance(node, ast.ImportFrom) and node.module and (node.level or 0) == 0:
+                root_m = node.module.lower().split(".")[0]
+                found.update(normalize_dep_tokens(root_m))
+    elif ext in (".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"):
+        for m in _JS_IMPORT_SPEC_RE.finditer(stripped):
+            spec = (m.group(1) or m.group(2) or "").strip()
+            if not spec or spec.startswith((".", "/")):
+                continue
+            if spec.startswith("@"):
+                parts = spec.split("/")
+                pkg_name = "/".join(parts[:2]) if len(parts) >= 2 else spec
+            else:
+                pkg_name = spec.split("/")[0]
+            found.update(normalize_dep_tokens(pkg_name))
+    elif ext == ".go":
+        for m in _GO_IMPORT_SPEC_RE.finditer(stripped):
+            found.update(normalize_dep_tokens(m.group(1)))
+    elif ext == ".rs":
+        for m in _RUST_USE_CRATE_RE.finditer(stripped):
+            crate = m.group(1).lower()
+            if crate not in ("std", "core", "alloc", "self", "super", "crate"):
+                found.update(normalize_dep_tokens(crate))
+    return found
+
+
+def _extract_manifest_dependencies(scan_root: Path, res: CodeInspection) -> None:
+    """Populate `runtime_dependencies` and `dev_only_dependencies` from repo manifests."""
+    run_deps: Set[str] = set()
+    dev_deps: Set[str] = set()
+
+    pkg_json = scan_root / "package.json"
+    if pkg_json.is_file():
+        try:
+            pkg_json.resolve().relative_to(scan_root)
+            data = json.loads(_read_bounded(pkg_json) or "{}")
+            if isinstance(data, dict):
+                for key in ("dependencies", "peerDependencies", "optionalDependencies"):
+                    blk = data.get(key)
+                    if isinstance(blk, dict):
+                        for k in blk:
+                            run_deps.update(normalize_dep_tokens(k))
+                dblk = data.get("devDependencies")
+                if isinstance(dblk, dict):
+                    for k in dblk:
+                        dev_deps.update(normalize_dep_tokens(k))
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+
+    pyproj = scan_root / "pyproject.toml"
+    if pyproj.is_file():
+        try:
+            pyproj.resolve().relative_to(scan_root)
+            raw_py = _read_bounded(pyproj)
+            secs = _parse_toml_sections(raw_py)
+            # [project] dependencies = [ "pkg>=1.0", ... ]
+            in_deps_arr = False
+            for line in secs.get("project", []):
+                if re.match(r"^dependencies\s*=\s*\[", line):
+                    in_deps_arr = True
+                if in_deps_arr:
+                    for q in re.findall(r'["\']([^"\']+)["\']', line):
+                        m = _REQ_NAME_RE.match(q)
+                        if m:
+                            run_deps.update(normalize_dep_tokens(m.group(1)))
+                    if "]" in line:
+                        in_deps_arr = False
+            for line in secs.get("tool.poetry.dependencies", []):
+                m = re.match(r'^([A-Za-z0-9_.-]+)\s*=', line)
+                if m and m.group(1).lower() != "python":
+                    run_deps.update(normalize_dep_tokens(m.group(1)))
+            # Optional/dev sections
+            for sec_name, lines in secs.items():
+                if sec_name in (
+                    "project.optional-dependencies",
+                    "dependency-groups",
+                    "tool.poetry.dev-dependencies",
+                    "tool.poetry.group.dev.dependencies",
+                    "tool.poetry.group.test.dependencies",
+                ):
+                    for line in lines:
+                        if sec_name in ("tool.poetry.dev-dependencies", "tool.poetry.group.dev.dependencies", "tool.poetry.group.test.dependencies"):
+                            m = re.match(r'^([A-Za-z0-9_.-]+)\s*=', line)
+                            if m:
+                                dev_deps.update(normalize_dep_tokens(m.group(1)))
+                        else:
+                            for q in re.findall(r'["\']([^"\']+)["\']', line):
+                                m = _REQ_NAME_RE.match(q)
+                                if m:
+                                    dev_deps.update(normalize_dep_tokens(m.group(1)))
+        except (OSError, ValueError):
+            pass
+
+    for req_name, target_set in (
+        ("requirements.txt", run_deps),
+        ("requirements-prod.txt", run_deps),
+        ("requirements-dev.txt", dev_deps),
+        ("requirements-test.txt", dev_deps),
+        ("dev-requirements.txt", dev_deps),
+    ):
+        rp = scan_root / req_name
+        if rp.is_file():
+            try:
+                rp.resolve().relative_to(scan_root)
+                for raw_ln in _read_bounded(rp).splitlines():
+                    ln = _strip_yaml_comment(raw_ln).strip()
+                    if not ln or ln.startswith("-"):
+                        continue
+                    m = _REQ_NAME_RE.match(ln)
+                    if m:
+                        target_set.update(normalize_dep_tokens(m.group(1)))
+            except (OSError, ValueError):
+                pass
+
+    cargo_toml = scan_root / "Cargo.toml"
+    if cargo_toml.is_file():
+        try:
+            cargo_toml.resolve().relative_to(scan_root)
+            secs = _parse_toml_sections(_read_bounded(cargo_toml))
+            for sec_name, lines in secs.items():
+                if sec_name == "dependencies" or sec_name.endswith(".dependencies"):
+                    is_dev_sec = "dev-dependencies" in sec_name or "build-dependencies" in sec_name
+                    for line in lines:
+                        m = re.match(r'^([A-Za-z0-9_-]+)\s*=', line)
+                        if m:
+                            (dev_deps if is_dev_sec else run_deps).update(normalize_dep_tokens(m.group(1)))
+                elif sec_name in ("dev-dependencies", "build-dependencies"):
+                    for line in lines:
+                        m = re.match(r'^([A-Za-z0-9_-]+)\s*=', line)
+                        if m:
+                            dev_deps.update(normalize_dep_tokens(m.group(1)))
+        except (OSError, ValueError):
+            pass
+
+    go_mod = scan_root / "go.mod"
+    if go_mod.is_file():
+        try:
+            go_mod.resolve().relative_to(scan_root)
+            for raw_ln in _read_bounded(go_mod).splitlines():
+                ln = raw_ln.split("//", 1)[0].strip()
+                m = re.match(r"^(?:require\s+)?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)\s+v", ln)
+                if m:
+                    run_deps.update(normalize_dep_tokens(m.group(1)))
+        except (OSError, ValueError):
+            pass
+
+    res.runtime_dependencies.update(run_deps)
+    res.dev_only_dependencies.update(dev_deps - run_deps)
+
+
 def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, bool]:
     """Extract package identifiers & archetype hints from standard manifests.
 
@@ -1471,6 +1700,7 @@ def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, 
                 is_svc = True
                 _record(res.guardrail_evidence, "edge-waf", f"{wname}: Cloudflare Workers edge entrypoint")
 
+    _extract_manifest_dependencies(scan_root, res)
     return is_lib, is_cli, is_svc
 
 
@@ -1527,6 +1757,7 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
     is_lib, is_cli, is_svc = _parse_manifests(scan_root, res)
     iac_file_count = 0
     code_file_count = 0
+    test_imports_accum: Set[str] = set()
 
     for cur_dir, dirs, files in os.walk(scan_root, followlinks=False):
         # Skip non-code/vendor/.github dirs and any symlink directory escaping scan_root/root
@@ -1578,8 +1809,10 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
                         test_ok = False
                         if ext == ".py":
                             test_ok = _python_file_has_tests(content)
+                            test_imports_accum.update(_extract_imports_from_source(content, "", ext))
                         else:
                             stripped = _strip_comments_and_strings(content, ext, fname)
+                            test_imports_accum.update(_extract_imports_from_source(content, stripped, ext))
                             if ext in (".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"):
                                 test_ok = bool(_JS_TEST_BODY.search(stripped))
                             elif ext == ".go":
@@ -1611,12 +1844,22 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
 
             # 2. Verify real mitigation primitives & crown jewels
             if ext == ".py":
+                res.ecosystems_scanned.add("pypi")
                 if _inspect_python_ast(content, rel_path, res):
                     is_svc = True
                 _check_path_crown_jewels(rel_path, res, allow_dir_tokens=False)
                 continue
 
             active_content = _strip_comments_and_strings(content, ext, fname)
+            if ext in (".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"):
+                res.ecosystems_scanned.add("npm")
+                res.runtime_imports.update(_extract_imports_from_source(content, active_content, ext))
+            elif ext == ".go":
+                res.ecosystems_scanned.add("go")
+                res.runtime_imports.update(_extract_imports_from_source(content, active_content, ext))
+            elif ext == ".rs":
+                res.ecosystems_scanned.add("cargo")
+                res.runtime_imports.update(_extract_imports_from_source(content, active_content, ext))
             if not active_content.strip():
                 continue
 
@@ -1662,6 +1905,9 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
 
         if res.files_scanned >= _MAX_FILES:
             break
+
+    res.dev_only_dependencies -= res.runtime_dependencies
+    res.test_only_imports = test_imports_accum - res.runtime_imports
 
     # Determine asset archetype cleanly
     if iac_file_count > 0 and code_file_count == 0:

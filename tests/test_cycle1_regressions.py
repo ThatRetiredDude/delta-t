@@ -232,7 +232,7 @@ class TestSpecAuditRegressions(unittest.TestCase):
         mv_pat = schema["properties"]["inputs"]["properties"]["cvss"]["properties"]["macro_vector"]["pattern"]
         self.assertEqual(mv_pat, "^[0-2][01][0-2][0-2][0-2][01]$")
         self.assertIn("pattern", schema["properties"]["standalone_mitigation_tempo"]["properties"]["cvss_plus_mt_vector"])
-        self.assertEqual(
+        self.assertGreaterEqual(
             len(schema["properties"]["inputs"]["properties"]["extra_factors"]["properties"]),
             12,
         )

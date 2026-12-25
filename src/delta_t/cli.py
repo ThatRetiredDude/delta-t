@@ -9,11 +9,13 @@ import sys
 from typing import List, Optional
 
 from ._version import __version__
+from .batch import BatchAssessment, assess_batch_report
 from .calculator import AutoAssessment, assess_vulnerability
 from .model import evaluate_manual
-from .sarif import assessment_to_sarif
+from .sarif import assessment_to_sarif, assessments_to_sarif
 
 _SSVC_RANK = {"TRACK": 1, "TRACK*": 2, "ATTEND": 3, "ACT": 4}
+_TEMPO_RANK = {"INSIDE": 1, "CONTESTED": 2, "BEHIND": 3}
 
 _ASCII_LOGO_LINES = (
     r"     /\       _   ",
@@ -79,7 +81,7 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
         f" Weakness & CVSS      : {res.cwe.cwe_id} ({res.cwe.name}) | {cvss_desc}{adv_str}",
         "------------------------------------------------------------------------------",
         " [Δt — DEFENDER vs. ATTACKER TIME MARGIN (Δt = τ_A − τ_D)]:",
-        f"   Clock Margin (Δt)   : {cv.ooda.delta_t_human}  (τ_A={cv.ooda.tau_a_human} vs. τ_D={cv.ooda.tau_d_human})",
+        f"   Clock Margin (Δt)   : {cv.ooda.delta_t_human}  {cv.ooda.delta_t_ci_human}  (τ_A={cv.ooda.tau_a_human} vs. τ_D={cv.ooda.tau_d_human})",
         f"   OODA Ratio (ρ)      : {cv.ooda.rho:.2f}x  (log10 ρ = {cv.ooda.log10_rho:+.2f}) — {cv.ooda.status}",
         f"   OODA Loop Status    : {cv.ooda.summary}",
     ]
@@ -183,6 +185,71 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
     return "\n".join(rows)
 
 
+def _render_batch_text(batch: BatchAssessment) -> str:
+    sc = batch.ssvc_counts
+    oc = batch.ooda_counts
+    lines = [
+        "==============================================================================",
+        f" Δt (delta-t) BATCH DISPATCH :: {batch.target_repo}  [format={batch.source_format}]",
+        "==============================================================================",
+        f" Findings Assessed    : {len(batch.assessments)} unique ({batch.total_raw_findings} raw, {len(batch.skipped)} skipped)",
+        f" CISA SSVC Dispatch   : ACT={sc['ACT']} | ATTEND={sc['ATTEND']} | TRACK*={sc['TRACK*']} | TRACK={sc['TRACK']}",
+        f" OODA Tempo Regimes   : BEHIND={oc['BEHIND']} | CONTESTED={oc['CONTESTED']} | INSIDE={oc['INSIDE']}",
+        f" Pre-Exploit Deficits : {batch.pre_exploit_deficit_count}  |  High-CVSS Noise Compressed: {batch.noise_reduction_pct:.1f}%",
+        "------------------------------------------------------------------------------",
+        f" {'#':>2}  {'FINDING / PKG':<30} {'CVSS':>4}  {'CARVER-V':<8} {'MT':<4} {'Δt':>7}  {'OODA':<9} {'SSVC':<7}",
+        "------------------------------------------------------------------------------",
+    ]
+    for idx, a in enumerate(batch.assessments, 1):
+        cv = a.carver_v
+        assert cv.ooda is not None
+        fid = (
+            a.advisory.cve_id
+            if a.advisory and a.advisory.cve_id
+            else (a.advisory.ghsa_id if a.advisory and a.advisory.ghsa_id else a.cwe.cwe_id)
+        )
+        pkg = a.extra_factors.get("package")
+        label = f"{fid} ({pkg.split(':', 1)[-1]})" if isinstance(pkg, str) and pkg else str(fid)
+        if len(label) > 30:
+            label = label[:29] + "…"
+        ssvc_lbl = f"{cv.ssvc_decision}!" if cv.pre_exploit_tempo_deficit else cv.ssvc_decision
+        lines.append(
+            f" {idx:>2}  {label:<30} {a.cvss.base_score:>4.1f}  "
+            f"{cv.raw_total:>2}/30    MT:{cv.mitigation_tempo.score} {cv.ooda.delta_t_human:>7}  "
+            f"{cv.ooda.status:<9} {ssvc_lbl:<7}"
+        )
+    lines.append("==============================================================================")
+    return "\n".join(lines)
+
+
+def _render_batch_markdown(batch: BatchAssessment) -> str:
+    sc = batch.ssvc_counts
+    oc = batch.ooda_counts
+    rows = [
+        f"## Δt (`delta-t`) Batch Vulnerability Tempo Dispatch — `{batch.target_repo}`",
+        "",
+        f"> **Assessed:** `{len(batch.assessments)}` (`{batch.source_format}`) · **`ACT`: `{sc['ACT']}`** · **`ATTEND`: `{sc['ATTEND']}`** · **Pre-Exploit Deficits: `{batch.pre_exploit_deficit_count}`** · **High-CVSS Noise Compressed: `{batch.noise_reduction_pct:.1f}%`** (`BEHIND={oc['BEHIND']}`, `CONTESTED={oc['CONTESTED']}`, `INSIDE={oc['INSIDE']}`)",
+        "",
+        "| # | Finding | CWE | CVSS | CARVER-V | `MT` | `Δt` (`[p10..p90]`) | OODA | CISA SSVC |",
+        "| :-: | :--- | :--- | :---: | :---: | :-: | :---: | :---: | :---: |",
+    ]
+    for idx, a in enumerate(batch.assessments, 1):
+        cv = a.carver_v
+        assert cv.ooda is not None
+        fid = (
+            a.advisory.cve_id
+            if a.advisory and a.advisory.cve_id
+            else (a.advisory.ghsa_id if a.advisory and a.advisory.ghsa_id else a.cwe.cwe_id)
+        )
+        ssvc_cell = f"**`{cv.ssvc_decision}`**" + (" ⚠️" if cv.pre_exploit_tempo_deficit else "")
+        rows.append(
+            f"| {idx} | `{fid}` | `{a.cwe.cwe_id}` | `{a.cvss.base_score:.1f}` | "
+            f"`{cv.raw_total}/30` | `MT:{cv.mitigation_tempo.score}` | "
+            f"`{cv.ooda.delta_t_human}` (`{cv.ooda.delta_t_ci_human}`) | `{cv.ooda.status}` | {ssvc_cell} |"
+        )
+    return "\n".join(rows)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="delta-t",
@@ -209,7 +276,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_assess.add_argument("--cve", default=None, help="CVE ID (e.g., CVE-2024-3094) for live NVD/GHSA/EPSS/KEV enrichment.")
     p_assess.add_argument("--ghsa", default=None, help="GitHub Security Advisory ID (e.g., GHSA-xxxx-xxxx-xxxx).")
-    p_assess.add_argument("--cwe", default=None, help="CWE identifier(s), e.g. 'CWE-89' or 'CWE-89,CWE-20' (auto-filled by --cve/--ghsa if omitted).")
+    p_assess.add_argument(
+        "--vrt",
+        default=None,
+        help="Bugcrowd VRT priority ('P1'..'P5') or VRT ID/alias (e.g. 'idor', 'sqli', 'ssrf', 'stored_xss').",
+    )
+    p_assess.add_argument("--cwe", default=None, help="CWE identifier(s), e.g. 'CWE-89' or 'CWE-89,CWE-20' (auto-filled by --cve/--ghsa/--vrt if omitted).")
     p_assess.add_argument(
         "--cvss",
         default=None,
@@ -246,6 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_assess.add_argument("--epss", type=float, default=None, help="Optional EPSS probability in [0.0, 1.0].")
     p_assess.add_argument("--kev", action="store_true", default=None, help="Flag if listed in CISA KEV.")
+    p_assess.add_argument("--ransomware", action="store_true", default=None, help="Flag confirmed CISA KEV ransomware campaign exploitation.")
     p_assess.add_argument("--poc", action="store_true", default=None, help="Flag if a deterministic PoC / exploit exists.")
     p_assess.add_argument("--waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail capability.")
     p_assess.add_argument(
@@ -279,6 +352,43 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Exit with code 2 if CISA SSVC decision meets or exceeds this threshold (for CI policy gates).",
     )
+    p_assess.add_argument(
+        "--fail-on-tempo",
+        choices=["BEHIND", "CONTESTED"],
+        default=None,
+        help="Exit with code 2 if OODA tempo status is BEHIND (or CONTESTED/BEHIND) — 2D tempo gate.",
+    )
+
+    # 2. `batch`
+    p_batch = sub.add_parser(
+        "batch",
+        help="Ingest Trivy, Grype, OSV-Scanner, Dependabot, pip-audit, SARIF, or CVE list and rank by Δt & SSVC.",
+    )
+    p_batch.add_argument("--repo", required=True, help="Target repo ('owner/repo', URL, or local directory path).")
+    p_batch.add_argument(
+        "--from",
+        "--input",
+        dest="report_path",
+        required=True,
+        help="Path to scanner report (Trivy, Grype, OSV-Scanner, Dependabot, pip-audit, SARIF, JSONL, or CVE list).",
+    )
+    p_batch.add_argument("--path", dest="subpath", default=None, help="Optional monorepo subpath.")
+    p_batch.add_argument("--asset-type", choices=["auto", "service", "library", "infra", "cli"], default="auto")
+    p_batch.add_argument("--exposure", choices=["auto", "internet", "auth-internet", "internal", "airgapped"], default="auto")
+    p_batch.add_argument("--mission-tier", choices=["auto", "hvasset", "prod", "internal", "sandbox"], default="auto")
+    p_batch.add_argument("--data", choices=["auto", "secrets-pii", "regulated", "standard", "public"], default="auto")
+    p_batch.add_argument("--waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail.")
+    p_batch.add_argument("--mt-overlay-mode", choices=["hybrid", "prefix", "compat"], default="hybrid")
+    p_batch.add_argument("--cvss-version", choices=["3.0", "3.1", "4.0"], default="3.1")
+    p_batch.add_argument("--kev-file", default=None, help="Path to local CISA KEV JSON catalog.")
+    p_batch.add_argument("--offline", action="store_true", help="Disable outbound network calls.")
+    p_batch.add_argument("--no-cache", action="store_true", help="Bypass local ~/.cache/delta-t enrichment cache.")
+    p_batch.add_argument("--format", choices=["text", "json", "sarif", "markdown"], default="text")
+    p_batch.add_argument("--json", action="store_true", help="Shortcut for --format json.")
+    p_batch.add_argument("--sarif-out", default=None, help="Write combined multi-finding SARIF v2.1.0 report.")
+    p_batch.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner in text output.")
+    p_batch.add_argument("--fail-on", choices=["ACT", "ATTEND", "TRACK*", "TRACK"], default=None)
+    p_batch.add_argument("--fail-on-tempo", choices=["BEHIND", "CONTESTED"], default=None)
 
     # 2. `manual`
     p_man = sub.add_parser("manual", help="Score an explicit CARVER-V + MT vector directly (1-5 per axis).")
@@ -313,6 +423,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 cvss=args.cvss,
                 cve=args.cve,
                 ghsa=args.ghsa,
+                vrt=args.vrt,
                 subpath=args.subpath,
                 asset_type=args.asset_type,
                 exposure=args.exposure,
@@ -320,6 +431,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 data_sensitivity=args.data,
                 epss=args.epss,
                 in_kev=True if args.kev else None,
+                kev_ransomware=True if args.ransomware else None,
                 has_poc=True if args.poc else None,
                 has_waf_or_flag=True if args.waf else None,
                 mt_overlay_mode=args.mt_overlay_mode,
@@ -364,6 +476,61 @@ def main(argv: Optional[List[str]] = None) -> int:
             cur = _SSVC_RANK[assessment.carver_v.ssvc_decision]
             thresh = _SSVC_RANK[args.fail_on]
             if cur >= thresh:
+                return 2
+        if args.fail_on_tempo and assessment.carver_v.ooda is not None:
+            if _TEMPO_RANK[assessment.carver_v.ooda.status] >= _TEMPO_RANK[args.fail_on_tempo]:
+                return 2
+        return 0
+
+    if args.command == "batch":
+        try:
+            batch_res = assess_batch_report(
+                repo_target=args.repo,
+                report_path=args.report_path,
+                subpath=args.subpath,
+                asset_type=args.asset_type,
+                exposure=args.exposure,
+                mission_tier=args.mission_tier,
+                data_sensitivity=args.data,
+                has_waf_or_flag=True if args.waf else None,
+                mt_overlay_mode=args.mt_overlay_mode,
+                compat_cvss_version=args.cvss_version,
+                kev_file=args.kev_file,
+                offline=args.offline,
+                use_cache=not args.no_cache,
+            )
+        except ValueError as exc:
+            print(f"delta-t error: {exc}", file=sys.stderr)
+            return 1
+
+        if args.sarif_out:
+            sarif_doc = assessments_to_sarif(batch_res.assessments)
+            out_path = Path(args.sarif_out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(sarif_doc, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+        fmt = "json" if args.json else args.format
+        if fmt == "json":
+            print(json.dumps(batch_res.to_dict(), indent=2, allow_nan=False))
+        elif fmt == "sarif":
+            print(json.dumps(assessments_to_sarif(batch_res.assessments), indent=2, allow_nan=False))
+        elif fmt == "markdown":
+            print(_render_batch_markdown(batch_res))
+        else:
+            if not args.no_banner:
+                print(render_startup_banner())
+            print(_render_batch_text(batch_res))
+
+        if args.fail_on:
+            thresh = _SSVC_RANK[args.fail_on]
+            if any(_SSVC_RANK[a.carver_v.ssvc_decision] >= thresh for a in batch_res.assessments):
+                return 2
+        if args.fail_on_tempo:
+            t_thresh = _TEMPO_RANK[args.fail_on_tempo]
+            if any(
+                a.carver_v.ooda is not None and _TEMPO_RANK[a.carver_v.ooda.status] >= t_thresh
+                for a in batch_res.assessments
+            ):
                 return 2
         return 0
 

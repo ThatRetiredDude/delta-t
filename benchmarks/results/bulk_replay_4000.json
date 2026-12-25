@@ -1,7 +1,7 @@
 {
   "total_cases": 4000,
-  "elapsed_sec": 74.57,
-  "cases_per_sec": 53.6,
+  "elapsed_sec": 0.492,
+  "cases_per_sec": 8137.3,
   "kev_evaluation": {
     "kev_total": 302,
     "delta_t_act_attend_recall": 98.01,
@@ -28,16 +28,16 @@
   },
   "bugcrowd_vrt_monotonicity": {
     "evaluated_n": 100,
-    "spearman_carver_vs_vrt": 0.8519,
+    "spearman_carver_vs_vrt": 0.8558,
     "spearman_ssvc_vs_vrt": 0.6172,
     "by_tier": {
       "P1": {
         "n": 20,
         "mean_cvss": 9.12,
-        "mean_carver": 26.15,
-        "median_carver": 25.0,
+        "mean_carver": 26.95,
+        "median_carver": 27.5,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": -2.3,
+        "mean_delta_t_h": -2.6,
         "ssvc": {
           "TRACK*": 16,
           "TRACK": 4
@@ -46,10 +46,10 @@
       "P2": {
         "n": 20,
         "mean_cvss": 8.32,
-        "mean_carver": 24.4,
-        "median_carver": 24.0,
+        "mean_carver": 24.85,
+        "median_carver": 25.0,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": 22.6,
+        "mean_delta_t_h": 13.5,
         "ssvc": {
           "TRACK": 20
         }
@@ -57,10 +57,10 @@
       "P3": {
         "n": 20,
         "mean_cvss": 6.7,
-        "mean_carver": 21,
-        "median_carver": 21.0,
+        "mean_carver": 21.6,
+        "median_carver": 22.0,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": 33.1,
+        "mean_delta_t_h": 21.6,
         "ssvc": {
           "TRACK": 20
         }
@@ -68,10 +68,10 @@
       "P4": {
         "n": 20,
         "mean_cvss": 5.4,
-        "mean_carver": 19.2,
-        "median_carver": 19.0,
+        "mean_carver": 19.7,
+        "median_carver": 20.0,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": 49.4,
+        "mean_delta_t_h": 33.7,
         "ssvc": {
           "TRACK": 20
         }
@@ -79,10 +79,10 @@
       "P5": {
         "n": 20,
         "mean_cvss": 0.48,
-        "mean_carver": 15.5,
-        "median_carver": 15.0,
+        "mean_carver": 16.1,
+        "median_carver": 15.5,
         "urgent_pct": 0.0,
-        "mean_delta_t_h": 56.0,
+        "mean_delta_t_h": 48.7,
         "ssvc": {
           "TRACK": 20
         }
@@ -106,7 +106,7 @@
     "cvss_31": {
       "n": 1000,
       "mean_cvss": 7.2,
-      "mean_carver": 23.65,
+      "mean_carver": 23.82,
       "ssvc_counts": {
         "TRACK": 651,
         "TRACK*": 67,
@@ -114,9 +114,9 @@
         "ATTEND": 89
       },
       "ooda_counts": {
-        "INSIDE": 353,
-        "BEHIND": 547,
-        "CONTESTED": 100
+        "INSIDE": 312,
+        "BEHIND": 575,
+        "CONTESTED": 113
       },
       "kev_n": 285,
       "kev_recall_act_attend": 0.9789,
@@ -127,15 +127,15 @@
     "cvss_40": {
       "n": 1000,
       "mean_cvss": 7.25,
-      "mean_carver": 21.65,
+      "mean_carver": 22.02,
       "ssvc_counts": {
         "TRACK": 998,
         "TRACK*": 2
       },
       "ooda_counts": {
-        "INSIDE": 547,
-        "BEHIND": 227,
-        "CONTESTED": 226
+        "INSIDE": 428,
+        "BEHIND": 264,
+        "CONTESTED": 308
       },
       "kev_n": 0,
       "kev_recall_act_attend": null,
@@ -146,7 +146,7 @@
     "cvss_30": {
       "n": 1000,
       "mean_cvss": 7.1,
-      "mean_carver": 22.59,
+      "mean_carver": 22.74,
       "ssvc_counts": {
         "TRACK": 836,
         "TRACK*": 144,
@@ -154,9 +154,9 @@
         "ATTEND": 9
       },
       "ooda_counts": {
-        "BEHIND": 480,
-        "INSIDE": 410,
-        "CONTESTED": 110
+        "BEHIND": 506,
+        "INSIDE": 378,
+        "CONTESTED": 116
       },
       "kev_n": 17,
       "kev_recall_act_attend": 1.0,
@@ -167,16 +167,16 @@
     "bugcrowd_vrt": {
       "n": 1000,
       "mean_cvss": 5.81,
-      "mean_carver": 20.43,
+      "mean_carver": 21.09,
       "ssvc_counts": {
-        "TRACK": 710,
-        "TRACK*": 209,
-        "ATTEND": 81
+        "TRACK": 707,
+        "TRACK*": 202,
+        "ATTEND": 91
       },
       "ooda_counts": {
-        "INSIDE": 500,
-        "BEHIND": 313,
-        "CONTESTED": 187
+        "INSIDE": 432,
+        "BEHIND": 355,
+        "CONTESTED": 213
       },
       "kev_n": 0,
       "kev_recall_act_attend": null,
