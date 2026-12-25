@@ -9,7 +9,7 @@
 
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
 
-* **$\tau_D$** — **Defender Time Constant** (minutes to deploy an $\eta = 80\%$ containment guardrail, inferred from verified CI tests, WAF/gateway/feature-flag primitives, and CWE feasibility → **`MT:1–5`**).
+* **$\tau_D$** — **Defender Time Constant** (minutes to deploy an $\eta = 80$% containment guardrail, inferred from verified CI tests, WAF/gateway/feature-flag primitives, and CWE feasibility → **`MT:1–5`**).
 * **$\tau_A$** — **Adversary Time Constant** (minutes to discover, weaponize, and reach the flaw, derived via **CARVER-V** + live **CISA KEV / FIRST EPSS / PoC** telemetry).
 * **$\rho \ge 1.5\times$ (`INSIDE`):** Defender operates **inside** the adversary's OODA loop.
 * **$0.67\times \le \rho < 1.5\times$ (`CONTESTED`):** Tempo parity — deploy the 80% containment guardrail immediately before adversary weaponization pulls ahead.
