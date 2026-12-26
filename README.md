@@ -270,6 +270,7 @@ delta-t ledger --repo owner/payments-api --escalated-only
 - **Comprehensive Wiki & Operator Manual (Live GitHub Wiki + Offline Mirror):** https://github.com/ThatRetiredDude/delta-t/wiki · [`docs/wiki/Home.md`](docs/wiki/Home.md)
   - [`01 — Quickstart Guide`](docs/wiki/01-Quickstart-Guide.md) · [`02 — Math & CARVER-V Engine`](docs/wiki/02-Math-and-CARVER-V-Engine.md) · [`03 — Fusion Center & BYO-LLM`](docs/wiki/03-Fusion-Center-and-BYO-LLM.md) · [`04 — CI/CD, Batch & Cloudflare`](docs/wiki/04-CI-CD-Batch-and-Cloudflare-Companion.md) · [`05 — Complete A–Z & 96-Rule Index`](docs/wiki/05-CLI-Env-and-Rule-Index.md)
 - **Formal Draft Standard:** [`SPEC.md`](SPEC.md)
+- **Security & Coordinated Disclosure Policy:** [`SECURITY.md`](SECURITY.md) ([Report Privately](https://github.com/ThatRetiredDude/delta-t/security/advisories/new))
 - **JSON Schema (Draft 2020-12):** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
 - **License & Attribution:** [Apache License 2.0](LICENSE) — Copyright 2026 `@ThatRetiredDude`; see [`NOTICE`](NOTICE) and [`CITATION.cff`](CITATION.cff) (FIRST.org CVSS v4.0 lookup tables in `src/delta_t/cvss4_tables.py` under BSD-2-Clause).
 
