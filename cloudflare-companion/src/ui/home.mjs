@@ -321,8 +321,8 @@ export function renderHomePage(origin) {
           <a class="btn btn-secondary" href="/ledger">428k Ledger</a>
         </div>
         <div class="install-bar">
-          <div class="install-cmd" id="hero-install"><span class="prompt">$</span>git clone https://github.com/ThatRetiredDude/delta-t.git &amp;&amp; cd delta-t &amp;&amp; pip install -e .</div>
-          <button class="copy-btn" type="button" data-copy="git clone https://github.com/ThatRetiredDude/delta-t.git && cd delta-t && pip install -e .">Copy</button>
+          <div class="install-cmd" id="hero-install"><span class="prompt">$</span>brew install ThatRetiredDude/tap/delta-t</div>
+          <button class="copy-btn" type="button" data-copy="brew install ThatRetiredDude/tap/delta-t">Copy</button>
         </div>
       </div>
 
@@ -567,9 +567,8 @@ export function renderHomePage(origin) {
           <span id="qs-title">Live point-and-shoot assessment against any GitHub repo or local directory</span>
           <button class="copy-btn" type="button" data-copy-target="qs-code">Copy Snippet</button>
         </div>
-        <pre class="code-pre"><code id="qs-code"># Install (zero external dependencies, Python 3.10+)
-git clone https://github.com/ThatRetiredDude/delta-t.git &amp;&amp; cd delta-t
-pip install -e .
+        <pre class="code-pre"><code id="qs-code"># Install via Homebrew (macOS &amp; Linux) — or see /docs#install for uv/pipx/pip/source
+brew install ThatRetiredDude/tap/delta-t
 
 # Assess any CVE or GHSA against a target repo (with optional &lt;5ms D1 mirror)
 delta-t assess \\
@@ -679,9 +678,8 @@ document.querySelectorAll('[data-race]').forEach(btn => {
 const QS_SNIPPETS = {
   cve: {
     title: 'Live point-and-shoot assessment against any GitHub repo or local directory',
-    code: \`# Install (zero external dependencies, Python 3.10+)
-git clone https://github.com/ThatRetiredDude/delta-t.git && cd delta-t
-pip install -e .
+    code: \`# Install via Homebrew (macOS & Linux) — or see /docs#install for uv/pipx/pip/source
+brew install ThatRetiredDude/tap/delta-t
 
 # Assess any CVE or GHSA against a target repo (with optional <5ms D1 mirror)
 delta-t assess \\\\
