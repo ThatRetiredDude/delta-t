@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "delta-t"
-version = "0.3.1"
+version = "0.3.2"
 description = "Δt (delta-t) — Defender vs. Attacker Time Margin (Δt = τ_A − τ_D). Automated CARVER-V vulnerability triage, Mitigation Tempo (MT), and CISA SSVC scoring (https://deltat.dev)."
 readme = "README.md"
 license = { text = "Apache-2.0" }

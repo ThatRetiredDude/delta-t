@@ -486,7 +486,7 @@ class TestFusionSecurityHardening(unittest.TestCase):
 
             def _fake_open(req, timeout=30):
                 payload = json.loads(req.data.decode("utf-8"))
-                captured_prompts.append(payload["messages"][0]["content"])
+                captured_prompts.append("\n".join(str(m.get("content", "")) for m in payload["messages"]))
                 resp = mock.MagicMock()
                 resp.read.return_value = json.dumps({
                     "choices": [{"message": {"content": '{"handoff_viable": false, "confidence": 0.9, "shared_mechanism": "", "attack_narrative": "no"}'}}]
