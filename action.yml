@@ -253,10 +253,17 @@ runs:
                 ws_root = Path(ws_env).resolve()
                 candidate = (ws_root / raw_p) if not raw_p.is_absolute() else raw_p
                 resolved = candidate.resolve()
-                try:
-                    resolved.relative_to(ws_root)
-                except ValueError:
-                    print(f"::error::sarif-file {raw_target!r} escapes GITHUB_WORKSPACE ({ws_root})")
+                allowed_roots = [ws_root, runner_temp]
+                in_allowed = False
+                for allowed in allowed_roots:
+                    try:
+                        resolved.relative_to(allowed)
+                        in_allowed = True
+                        break
+                    except ValueError:
+                        continue
+                if not in_allowed:
+                    print(f"::error::sarif-file {raw_target!r} escapes GITHUB_WORKSPACE ({ws_root}) and RUNNER_TEMP ({runner_temp})")
                     sys.exit(1)
                 if candidate.is_symlink() or resolved.is_symlink():
                     print(f"::error::Refusing to write SARIF output through symlink: {raw_target!r}")
