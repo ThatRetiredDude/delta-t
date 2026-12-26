@@ -76,6 +76,8 @@ jobs:
     name: Cross-OS CI gate before release
     needs: check-version
     if: needs.check-version.outputs.should_release == 'true'
+    permissions:
+      contents: read
     uses: ./.github/workflows/ci.yml
 
   publish-release:
@@ -130,12 +132,15 @@ jobs:
             dist/*.tar.gz
             dist/SHA256SUMS.txt
       - name: Sync Homebrew formula in ThatRetiredDude/homebrew-tap (optional)
-        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ needs.check-version.outputs.tag }}
           VERSION: ${{ needs.check-version.outputs.version }}
         run: |
+          if [ -z "${TAP_TOKEN}" ]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping automatic Homebrew tap sync."
+            exit 0
+          fi
           TARBALL_URL="https://github.com/ThatRetiredDude/delta-t/archive/refs/tags/${TAG}.tar.gz"
           curl -fsSL "${TARBALL_URL}" -o /tmp/delta-t-src.tar.gz
           TARBALL_SHA=$(sha256sum /tmp/delta-t-src.tar.gz | awk '{print $1}')
