@@ -11,7 +11,7 @@ import {
   VRT_ALIASES,
   VRT_CATALOG,
 } from "./engine_data.mjs";
-import { FAVICON_SVG } from "./ui/layout.mjs";
+import { FAVICON_SVG, renderPage } from "./ui/layout.mjs";
 import { renderHomePage } from "./ui/home.mjs";
 import { renderTriagePage } from "./ui/triage.mjs";
 import { renderLedgerPage } from "./ui/ledger.mjs";
@@ -56,6 +56,45 @@ const CISA_SSVC_TABLE = {
   "active|yes|total|high": "ACT",
 };
 
+const CISA_SSVC_DEPLOYER_TABLE = {
+  "none|no|partial|low": "TRACK",
+  "none|no|partial|medium": "TRACK",
+  "none|no|partial|high": "TRACK",
+  "none|no|total|low": "TRACK",
+  "none|no|total|medium": "TRACK",
+  "none|no|total|high": "TRACK*",
+  "none|yes|partial|low": "TRACK",
+  "none|yes|partial|medium": "TRACK",
+  "none|yes|partial|high": "ATTEND",
+  "none|yes|total|low": "TRACK",
+  "none|yes|total|medium": "TRACK",
+  "none|yes|total|high": "ATTEND",
+  "poc|no|partial|low": "TRACK",
+  "poc|no|partial|medium": "TRACK",
+  "poc|no|partial|high": "TRACK*",
+  "poc|no|total|low": "TRACK",
+  "poc|no|total|medium": "TRACK*",
+  "poc|no|total|high": "ATTEND",
+  "poc|yes|partial|low": "TRACK",
+  "poc|yes|partial|medium": "TRACK",
+  "poc|yes|partial|high": "ATTEND",
+  "poc|yes|total|low": "TRACK",
+  "poc|yes|total|medium": "ATTEND",
+  "poc|yes|total|high": "ACT",
+  "active|no|partial|low": "TRACK",
+  "active|no|partial|medium": "ATTEND",
+  "active|no|partial|high": "ATTEND",
+  "active|no|total|low": "TRACK",
+  "active|no|total|medium": "ACT",
+  "active|no|total|high": "ACT",
+  "active|yes|partial|low": "ATTEND",
+  "active|yes|partial|medium": "ATTEND",
+  "active|yes|partial|high": "ACT",
+  "active|yes|total|low": "ATTEND",
+  "active|yes|total|medium": "ACT",
+  "active|yes|total|high": "ACT",
+};
+
 const MT_TAU_D = { 5: 15, 4: 240, 3: 2880, 2: 14400, 1: 43200 };
 const MT_LABELS = {
   5: "AUTONOMOUS (<15m WAF / feature-flag / IAM guardrail)",
@@ -81,6 +120,7 @@ function resolveVrtEdge(raw) {
 
 const CVE_STRICT_RE = /^CVE-\d{4}-\d{4,7}$/;
 const GHSA_STRICT_RE = /^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i;
+const VRT_PERMALINK_RE = /^VRT:[A-Za-z0-9._:/-]{1,120}$/;
 const GH_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const GH_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const CWE_STRICT_RE = /^CWE-\d{1,5}$/i;
@@ -97,6 +137,15 @@ const VAULT_SAFE_CONTENT_TYPES = new Set([
 const ALLOWED_OODA_STATUSES = new Set(["INSIDE", "CONTESTED", "BEHIND"]);
 const ALLOWED_SSVC_DECISIONS = new Set(["ACT", "ATTEND", "TRACK*", "TRACK"]);
 const ALLOWED_CVSS_VERSIONS = new Set(["3.0", "3.1", "4.0", "numeric"]);
+
+function parseOptionalBool(raw) {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (typeof raw === "boolean") return raw;
+  const s = String(raw).trim().toLowerCase();
+  if (s === "true" || s === "1" || s === "yes") return true;
+  if (s === "false" || s === "0" || s === "no") return false;
+  return undefined;
+}
 
 function escapeXml(raw) {
   return String(raw ?? "")
@@ -706,9 +755,17 @@ async function inspectGithubRepoLight(repoRaw, env) {
 
 async function runEdgeAssessment(params, env) {
   const repoTarget = params.repo || "vercel/next.js";
+  const rawMission = params.mission_tier || params.mission || "prod";
   const exposure = ["internet", "auth-internet", "internal", "airgapped"].includes(params.exposure) ? params.exposure : "internet";
-  const missionTier = ["hvasset", "prod", "internal", "sandbox"].includes(params.mission_tier) ? params.mission_tier : "prod";
+  const missionTier = ["hvasset", "prod", "internal", "sandbox"].includes(rawMission) ? rawMission : "prod";
   const dataSens = ["secrets-pii", "regulated", "standard", "public"].includes(params.data) ? params.data : "standard";
+  const rawRole = params.ssvc_role === undefined || params.ssvc_role === null || String(params.ssvc_role).trim() === ""
+    ? "coordinator"
+    : String(params.ssvc_role).trim().toLowerCase();
+  if (rawRole !== "coordinator" && rawRole !== "deployer") {
+    throw new Error("Invalid ssvc_role (expected 'coordinator' or 'deployer')");
+  }
+  const ssvcRole = rawRole;
   const vrtPreset = resolveVrtEdge(params.vrt);
 
   const parsedCve = params.cve ? normalizeCveOrGhsa(params.cve) : null;
@@ -748,15 +805,19 @@ async function runEdgeAssessment(params, env) {
   const cvssInput = params.cvss || intel?.advisory?.cvss_vector || vrtPreset?.cvss || "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N";
   const cvss = parseCvssEdge(cvssInput);
 
-  const inKev = params.in_kev !== undefined ? Boolean(params.in_kev) : Boolean(intel?.kev);
-  const kevRansomware = params.kev_ransomware !== undefined
-    ? Boolean(params.kev_ransomware)
+  const inKevParam = parseOptionalBool(params.in_kev !== undefined ? params.in_kev : params.kev);
+  const inKev = inKevParam !== undefined ? inKevParam : Boolean(intel?.kev);
+  const kevRansomwareParam = parseOptionalBool(params.kev_ransomware);
+  const kevRansomware = kevRansomwareParam !== undefined
+    ? kevRansomwareParam
     : String(intel?.kev?.ransomware_use || "").toLowerCase() === "known";
   const epss = params.epss !== undefined && params.epss !== null && params.epss !== ""
     ? Number(params.epss)
     : (intel?.epss?.epss ?? vrtPreset?.epss ?? null);
   const epssPct = intel?.epss?.percentile ?? null;
-  const hasPoc = params.has_poc !== undefined ? Boolean(params.has_poc) : Boolean(vrtPreset?.poc);
+  const hasPocParam = parseOptionalBool(params.has_poc !== undefined ? params.has_poc : params.poc);
+  const hasPoc = hasPocParam !== undefined ? hasPocParam : Boolean(vrtPreset?.poc);
+  const hasWaf = parseOptionalBool(params.waf) === true;
 
   const zeroImpact = cvss.metrics_known && cvss.base_score === 0.0 && !cvss.safety_impact;
   const lowOnlyImpact = cvss.metrics_known && cvss.base_score > 0 && cvss.C !== "H" && cvss.I !== "H" && cvss.A !== "H" && !cvss.subsequent_high && !cvss.safety_impact && !inKev;
@@ -827,8 +888,8 @@ async function runEdgeAssessment(params, env) {
   if (!params.mt) {
     if (repo.has_ci) mt += 1;
     if (repo.has_tests) mt += 1;
-    if ((repo.has_guard || params.waf) && !cweProf.rebuild) mt += 1;
-    if (cweProf.rebuild && (cweProf.family !== "memory-safety" || !params.waf)) mt = Math.min(mt, 3);
+    if ((repo.has_guard || hasWaf) && !cweProf.rebuild) mt += 1;
+    if (cweProf.rebuild && (cweProf.family !== "memory-safety" || !hasWaf)) mt = Math.min(mt, 3);
     mt = clamp(mt);
   }
 
@@ -838,7 +899,9 @@ async function runEdgeAssessment(params, env) {
   const ssvcAuto = cvss.AU === "Y" ? "yes" : (cvss.AU === "N" ? "no" : (A >= 4 && V >= 4 && Rz >= 4 ? "yes" : "no"));
   const ssvcTech = (cvss.C === "H" && cvss.I === "H") || cvss.subsequent_high || R >= 5 || (E >= 5 && R >= 4) ? "total" : "partial";
   const ssvcMiss = missionTier === "sandbox" ? "low" : (missionTier === "hvasset" || C >= 5 ? "high" : (C >= 3 ? "medium" : "low"));
-  const ssvc = CISA_SSVC_TABLE[`${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`] || "TRACK";
+  const ssvcTable = ssvcRole === "deployer" ? CISA_SSVC_DEPLOYER_TABLE : CISA_SSVC_TABLE;
+  const ssvcTreeId = ssvcRole === "deployer" ? "cisa_deployer_2_0_3" : "cisa_coordinator_2_0_3";
+  const ssvc = ssvcTable[`${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`] || "TRACK";
 
   const ooda = computeOodaEdge({
     mt,
@@ -874,6 +937,7 @@ async function runEdgeAssessment(params, env) {
     } : null,
     cwe: { id: cweId, name: cweProf.name, family: cweProf.family, hint: cweProf.hint },
     cvss: { version: cvss.version, base_score: cvss.base_score, raw: cvss.raw },
+    ssvc_role: ssvcRole,
     mt_overlay: mtOverlay,
     mitigation_tempo: { score: mt, label: MT_LABELS[mt], tau_d_human: ooda.tau_d_human, action: cweProf.hint },
     delta_t: ooda,
@@ -883,7 +947,7 @@ async function runEdgeAssessment(params, env) {
       normalized_10: norm10,
       axes: { C, A, R, V, E, Rz, MT: mt },
       gov_cisa_ssvc_decision: ssvc,
-      ssvc_decision_tree: { exploitation: ssvcExp, automatable: ssvcAuto, technical_impact: ssvcTech, mission_wellbeing: ssvcMiss, decision: ssvc },
+      ssvc_decision_tree: { role: ssvcRole, tree_id: ssvcTreeId, exploitation: ssvcExp, automatable: ssvcAuto, technical_impact: ssvcTech, mission_wellbeing: ssvcMiss, decision: ssvc },
       pre_exploit_tempo_deficit: preExploitDeficit,
     },
   };
@@ -1048,6 +1112,165 @@ function htmlResponse(html, hstsHeader) {
   });
 }
 
+function renderPermalinkPage(entry, routePrefix) {
+  const escHtml = escapeXml;
+  const entryId = String(entry.entry_id || "");
+  const isCve = entryId.startsWith("CVE-");
+  const canonicalPath = `${routePrefix}/${encodeURIComponent(entryId)}`;
+  const titleText = String(entry.title || entryId);
+  const summaryText = String(entry.summary || titleText);
+  const cwe = String(entry.cwe || "CWE-UNKNOWN");
+  const cvssVer = String(entry.cvss_version || "3.1");
+  const cvssBase = Number.isFinite(Number(entry.cvss_base)) ? Number(entry.cvss_base).toFixed(1) : "0.0";
+  const cvssVec = String(entry.cvss_vector || "");
+  const epssVal = entry.epss !== null && entry.epss !== undefined && Number.isFinite(Number(entry.epss))
+    ? `${(Number(entry.epss) * 100).toFixed(2)}%`
+    : "N/A";
+  const inKev = Boolean(entry.in_kev);
+  const ransomware = Boolean(entry.ransomware);
+  const prodSsvc = String(entry.ssvc_prod || "TRACK");
+  const prodOoda = String(entry.ooda_prod || "CONTESTED");
+  const prodDt = String(entry.dt_prod_human || "—");
+  const prodCarver = Number.isFinite(Number(entry.carver_prod)) ? `${Number(entry.carver_prod)}/30` : "—";
+  const prodVec = String(entry.vector_prod || "—");
+  const hvaSsvc = String(entry.ssvc_hva || "TRACK");
+  const hvaOoda = String(entry.ooda_hva || "CONTESTED");
+  const hvaDt = String(entry.dt_hva_human || "—");
+  const hvaCarver = Number.isFinite(Number(entry.carver_hva)) ? `${Number(entry.carver_hva)}/30` : "—";
+
+  const ogTitle = `${entryId} — Δt ${prodDt} (${prodSsvc}) | CVSS ${cvssBase}`;
+  const ogDesc = `${titleText} | Legacy CVSS ${cvssBase} (EPSS ${epssVal}) vs Δt Prod MT:4 ${prodSsvc} (${prodDt}) & Federal HVA MT:2 ${hvaSsvc} (${hvaDt}).`.slice(0, 260);
+
+  const triageParams = new URLSearchParams();
+  if (isCve) triageParams.set("cve", entryId);
+  if (cwe && cwe !== "CWE-UNKNOWN") triageParams.set("cwe", cwe);
+  if (cvssVec) triageParams.set("cvss", cvssVec.startsWith("CBS:") ? cvssVec.slice(4) : cvssVec);
+  const triageHref = `/triage?${triageParams.toString()}`;
+  const jsonHref = `/api/v1/ledger/${encodeURIComponent(entryId)}`;
+
+  const kevBadgeHtml = ransomware
+    ? `<span class="badge-mini badge-kev">RANSOMWARE KEV</span>`
+    : (inKev ? `<span class="badge-mini badge-kev">CISA KEV</span>` : "");
+
+  const extraCss = `
+  .perm-head { padding: 34px 0 22px; }
+  .perm-panel { background: var(--bg-well); border: 1px solid var(--border); border-radius: 11px; padding: 16px 18px; font-family: var(--mono); }
+  .perm-lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
+  .perm-big { font-size: 24px; font-weight: 800; margin-bottom: 4px; }
+  .perm-sub { font-size: 12px; color: var(--muted); word-break: break-word; }
+`;
+
+  const bodyHtml = `
+<section class="perm-head">
+  <div class="container">
+    <div class="eyebrow"><a href="/ledger">← Back to 428k Historical Ledger</a></div>
+    <div class="card">
+      <h1 class="section-title" style="font-family:var(--mono);margin-bottom:10px;">${escHtml(entryId)}</h1>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
+        <span class="badge-mini">CVSS ${escHtml(cvssVer)}: ${escHtml(cvssBase)}</span>
+        <span class="badge-mini">${escHtml(cwe)}</span>
+        <span class="badge-mini">EPSS: ${escHtml(epssVal)}</span>
+        ${kevBadgeHtml}
+      </div>
+      <p style="font-size:16px;color:var(--text);font-weight:600;margin-bottom:8px;">${escHtml(titleText)}</p>
+      <p style="font-size:14px;color:var(--text-2);margin-bottom:18px;">${escHtml(summaryText)}</p>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;">
+        <a class="btn btn-primary" href="${escHtml(triageHref)}">Re-Score in Live Triage →</a>
+        <a class="btn btn-secondary" href="${escHtml(jsonHref)}">View JSON Record</a>
+      </div>
+    </div>
+  </div>
+</section>
+<section style="padding-bottom:32px;">
+  <div class="container">
+    <div class="card">
+      <div class="card-title"><span>Legacy CVSS vs. Δt Operational Tempo (Dual-Posture Comparison)</span></div>
+      <div class="grid-3">
+        <div class="perm-panel">
+          <div class="perm-lbl">Legacy Triage (CVSS / EPSS)</div>
+          <div class="perm-big ${Number(cvssBase) >= 9 ? "BEHIND" : (Number(cvssBase) >= 7 ? "CONTESTED" : "INSIDE")}">CVSS ${escHtml(cvssBase)}</div>
+          <div class="perm-sub">EPSS: ${escHtml(epssVal)}</div>
+          <div class="perm-sub" style="margin-top:8px;">${escHtml(cvssVec || "N/A")}</div>
+        </div>
+        <div class="perm-panel">
+          <div class="perm-lbl">Δt Prod Service (MT:4)</div>
+          <div class="perm-big ${escHtml(prodSsvc)}">${escHtml(prodSsvc)}</div>
+          <div class="perm-sub"><span class="${escHtml(prodOoda)}">${escHtml(prodDt)} · ${escHtml(prodOoda)}</span></div>
+          <div class="perm-sub" style="margin-top:8px;">CARVER-V ${escHtml(prodCarver)}</div>
+          <div class="perm-sub" style="margin-top:6px;color:#fde68a;">${escHtml(prodVec)}</div>
+        </div>
+        <div class="perm-panel">
+          <div class="perm-lbl">Δt Federal HVA / Legacy (MT:2)</div>
+          <div class="perm-big ${escHtml(hvaSsvc)}">${escHtml(hvaSsvc)}</div>
+          <div class="perm-sub"><span class="${escHtml(hvaOoda)}">${escHtml(hvaDt)} · ${escHtml(hvaOoda)}</span></div>
+          <div class="perm-sub" style="margin-top:8px;">CARVER-V ${escHtml(hvaCarver)}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>`;
+
+  return renderPage({
+    activeNav: "ledger",
+    title: `${ogTitle} — Δt Observatory`,
+    description: ogDesc,
+    canonicalPath,
+    origin: "https://deltat.dev",
+    extraCss,
+    bodyHtml,
+  });
+}
+
+async function resolvePermalinkEntry(entryId, env) {
+  const row = await env.DB.prepare("SELECT * FROM historical_ledger WHERE entry_id = ?1").bind(entryId).first();
+  if (row) return row;
+  if (!CVE_STRICT_RE.test(entryId)) return null;
+  const [adv, kev, epss] = await Promise.all([
+    env.DB.prepare("SELECT * FROM advisories WHERE cve_id = ?1 OR id = ?1").bind(entryId).first(),
+    env.DB.prepare("SELECT * FROM kev_catalog WHERE cve_id = ?1").bind(entryId).first(),
+    env.DB.prepare("SELECT * FROM epss_scores WHERE cve_id = ?1").bind(entryId).first(),
+  ]);
+  if (!adv && !kev) return null;
+  const cwe = adv?.cwe || "CWE-863";
+  const cvssVec = adv?.cvss_vector || (adv?.base_score != null ? `CBS:${adv.base_score}` : "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N");
+  const isRansom = String(kev?.ransomware_use || "").toLowerCase() === "known";
+  const common = {
+    repo: "local/target",
+    cwe,
+    cvss: cvssVec,
+    in_kev: Boolean(kev),
+    kev_ransomware: isRansom,
+    epss: epss?.epss ?? null,
+    exposure: "internet",
+  };
+  const [prodRes, hvaRes] = await Promise.all([
+    runEdgeAssessment({ ...common, mission_tier: "prod", mt: 4 }, env),
+    runEdgeAssessment({ ...common, mission_tier: "hvasset", mt: 2 }, env),
+  ]);
+  return {
+    entry_id: entryId,
+    year: parseInt(entryId.slice(4, 8), 10) || 2026,
+    cwe,
+    cvss_version: adv?.cvss_version || prodRes.cvss.version,
+    cvss_base: adv?.base_score ?? prodRes.cvss.base_score,
+    cvss_vector: cvssVec,
+    epss: epss?.epss ?? 0,
+    in_kev: kev ? 1 : 0,
+    ransomware: isRansom ? 1 : 0,
+    carver_prod: prodRes.carver_v.raw_total,
+    vector_prod: prodRes.carver_v.vector,
+    ssvc_prod: prodRes.carver_v.gov_cisa_ssvc_decision,
+    ooda_prod: prodRes.delta_t.status,
+    dt_prod_human: prodRes.delta_t.delta_t_human,
+    carver_hva: hvaRes.carver_v.raw_total,
+    ssvc_hva: hvaRes.carver_v.gov_cisa_ssvc_decision,
+    ooda_hva: hvaRes.delta_t.status,
+    dt_hva_human: hvaRes.delta_t.delta_t_human,
+    title: kev?.vulnerability_name || adv?.summary || entryId,
+    summary: adv?.summary || kev?.vulnerability_name || entryId,
+  };
+}
+
 function renderSitemapXml(origin) {
   const base = escapeXml(origin.replace(/\/+$/, ""));
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -1110,6 +1333,26 @@ export default {
         }
         if (path === "/ledger" || path === "/ledger/") {
           return htmlResponse(renderLedgerPage(url.origin), hstsHeader);
+        }
+        const permalinkMatch = path.match(/^\/(cve|ledger)\/([^/]+)$/);
+        if (permalinkMatch) {
+          const routeKind = permalinkMatch[1];
+          const dec = safeDecodeParam(permalinkMatch[2]);
+          if (!dec.ok) {
+            return new Response("Malformed URL encoding", { status: 400, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
+          }
+          const rawId = dec.value.trim();
+          const normId = rawId.toUpperCase().startsWith("CVE-") ? rawId.toUpperCase() : rawId;
+          const validCve = CVE_STRICT_RE.test(normId);
+          const validVrt = VRT_PERMALINK_RE.test(normId);
+          if ((routeKind === "cve" && !validCve) || (routeKind === "ledger" && !validCve && !validVrt)) {
+            return new Response("Invalid CVE or VRT identifier", { status: 400, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
+          }
+          const entry = await resolvePermalinkEntry(normId, env);
+          if (!entry) {
+            return new Response("Not found", { status: 404, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
+          }
+          return htmlResponse(renderPermalinkPage(entry, `/${routeKind}`), hstsHeader);
         }
         if (path === "/docs" || path === "/docs/") {
           return htmlResponse(renderDocsPage(url.origin), hstsHeader);

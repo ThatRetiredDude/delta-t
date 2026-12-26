@@ -151,7 +151,7 @@ export function renderTriagePage(origin) {
       <div class="card">
         <div class="card-title">
           <span>Assessment Inputs</span>
-          <button class="btn-sm" id="copy-link-btn" type="button">Share Link</button>
+          <button class="btn-sm" id="copy-link-btn" type="button">Copy Shareable Link</button>
         </div>
 
         <div style="font-size:12px;color:var(--muted);margin-bottom:8px;font-family:var(--mono);">Quick Presets:</div>
@@ -181,6 +181,9 @@ export function renderTriagePage(origin) {
           <option value="P5">P5 — Informational</option>
         </select>
 
+        <label class="field-lbl" for="f-cwe">Optional CWE ID</label>
+        <input class="ctrl" id="f-cwe" placeholder="Auto-filled from D1/GHSA — e.g. CWE-89">
+
         <label class="field-lbl" for="f-cvss">Optional CVSS Vector or Numeric Score (CBS)</label>
         <input class="ctrl" id="f-cvss" placeholder="Auto-filled from D1/GHSA — or enter 8.8 / CVSS:4.0/...">
         <div class="field-hint"><code>CBS</code> = honest numeric CVSS Base Score when no vector string is available.</div>
@@ -204,6 +207,31 @@ export function renderTriagePage(origin) {
               <option value="sandbox">sandbox</option>
             </select>
           </div>
+        </div>
+
+        <div class="grid-2" style="gap:10px;">
+          <div>
+            <label class="field-lbl" for="f-data">Data Sensitivity</label>
+            <select class="ctrl" id="f-data">
+              <option value="standard" selected>standard</option>
+              <option value="secrets-pii">secrets-pii</option>
+              <option value="regulated">regulated</option>
+              <option value="public">public</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-lbl" for="f-role">CISA SSVC Tree Role</label>
+            <select class="ctrl" id="f-role">
+              <option value="coordinator" selected>Coordinator (2.0.3)</option>
+              <option value="deployer">Deployer (2.0.3)</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-family:var(--mono);font-size:12px;color:var(--text-2);">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="f-waf"> WAF / Flag</label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="f-poc"> Public PoC</label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="f-kev"> CISA KEV</label>
         </div>
 
         <button class="btn btn-primary" id="run-assess-btn" type="button" style="width:100%;margin-top:16px;">
@@ -299,14 +327,27 @@ function updateCliSnippet() {
   const repo = document.getElementById('f-repo').value.trim() || '.';
   const cve = document.getElementById('f-cve').value.trim();
   const vrt = document.getElementById('f-vrt').value;
+  const cwe = document.getElementById('f-cwe').value.trim();
   const cvss = document.getElementById('f-cvss').value.trim();
   const exp = document.getElementById('f-exp').value;
   const tier = document.getElementById('f-tier').value;
+  const data = document.getElementById('f-data').value;
+  const role = document.getElementById('f-role').value;
+  const waf = document.getElementById('f-waf').checked;
+  const poc = document.getElementById('f-poc').checked;
+  const kev = document.getElementById('f-kev').checked;
   const parts = ['delta-t assess', '--repo ' + repo];
   if (cve) parts.push('--cve ' + cve);
   if (vrt) parts.push('--vrt ' + vrt);
+  if (cwe) parts.push('--cwe ' + cwe);
   if (cvss) parts.push('--cvss "' + cvss + '"');
-  parts.push('--exposure ' + exp, '--mission-tier ' + tier, '--intel-mirror ${safeOrigin}');
+  parts.push('--exposure ' + exp, '--mission-tier ' + tier);
+  if (data && data !== 'standard') parts.push('--data ' + data);
+  if (role && role !== 'coordinator') parts.push('--ssvc-role ' + role);
+  if (waf) parts.push('--waf');
+  if (poc) parts.push('--poc');
+  if (kev) parts.push('--kev');
+  parts.push('--intel-mirror ${safeOrigin}');
   document.getElementById('cli-mirror-cmd').textContent = parts.join(' ');
 }
 
@@ -314,11 +355,45 @@ function setPreset(repo, cve, vrt, exp, tier, toastMsg) {
   document.getElementById('f-repo').value = repo;
   document.getElementById('f-cve').value = cve;
   document.getElementById('f-vrt').value = vrt;
+  document.getElementById('f-cwe').value = '';
   document.getElementById('f-cvss').value = '';
   document.getElementById('f-exp').value = exp;
   document.getElementById('f-tier').value = tier;
+  document.getElementById('f-data').value = 'standard';
+  document.getElementById('f-waf').checked = false;
+  document.getElementById('f-poc').checked = false;
+  document.getElementById('f-kev').checked = false;
   showToast(toastMsg || '');
   runAssess();
+}
+
+function buildShareQuery() {
+  const qs = new URLSearchParams();
+  const repo = document.getElementById('f-repo').value.trim();
+  const cve = document.getElementById('f-cve').value.trim();
+  const vrt = document.getElementById('f-vrt').value;
+  const cwe = document.getElementById('f-cwe').value.trim();
+  const cvss = document.getElementById('f-cvss').value.trim();
+  const exp = document.getElementById('f-exp').value;
+  const tier = document.getElementById('f-tier').value;
+  const data = document.getElementById('f-data').value;
+  const role = document.getElementById('f-role').value;
+  const waf = document.getElementById('f-waf').checked;
+  const poc = document.getElementById('f-poc').checked;
+  const kev = document.getElementById('f-kev').checked;
+  if (repo) qs.set('repo', repo);
+  if (cve) qs.set('cve', cve);
+  if (vrt) qs.set('vrt', vrt);
+  if (cwe) qs.set('cwe', cwe);
+  if (cvss) qs.set('cvss', cvss);
+  if (exp) qs.set('exposure', exp);
+  if (tier) qs.set('mission', tier);
+  if (data && data !== 'standard') qs.set('data', data);
+  if (role && role !== 'coordinator') qs.set('ssvc_role', role);
+  if (waf) qs.set('waf', 'true');
+  if (poc) qs.set('poc', 'true');
+  if (kev) qs.set('kev', 'true');
+  return qs;
 }
 
 function logWidth(min) {
@@ -331,16 +406,26 @@ async function runAssess() {
   const repo = document.getElementById('f-repo').value.trim();
   const cve = document.getElementById('f-cve').value.trim();
   const vrt = document.getElementById('f-vrt').value;
+  const cwe = document.getElementById('f-cwe').value.trim();
   const cvss = document.getElementById('f-cvss').value.trim();
   const exposure = document.getElementById('f-exp').value;
   const mission_tier = document.getElementById('f-tier').value;
+  const data = document.getElementById('f-data').value;
+  const ssvc_role = document.getElementById('f-role').value;
+  const waf = document.getElementById('f-waf').checked;
+  const poc = document.getElementById('f-poc').checked;
+  const kev = document.getElementById('f-kev').checked;
   updateCliSnippet();
   const el = document.getElementById('res-body');
   el.textContent = 'Evaluating Δt = τ_A − τ_D on Cloudflare Edge…';
-  const qs = new URLSearchParams({ repo, exposure, mission_tier });
+  const qs = new URLSearchParams({ repo, exposure, mission_tier, data, ssvc_role });
   if (cve) qs.set('cve', cve);
   if (vrt) qs.set('vrt', vrt);
+  if (cwe) qs.set('cwe', cwe);
   if (cvss) qs.set('cvss', cvss);
+  if (waf) qs.set('waf', 'true');
+  if (poc) qs.set('poc', 'true');
+  if (kev) qs.set('kev', 'true');
   const r = await fetch('/api/v1/assess?' + qs.toString());
   const d = await r.json();
   if (!r.ok) { el.textContent = 'Error: ' + (d.error || r.status); return; }
@@ -368,7 +453,7 @@ async function runAssess() {
     <div class="kpis">
       <div class="kpi"><div class="kpi-lbl">Clock Margin (Δt)</div><div class="kpi-val \${escHtml(dt.status)}">\${escHtml(dt.delta_t_human)}</div><div class="kpi-sub">\${escHtml(dt.delta_t_ci_human)}</div></div>
       <div class="kpi"><div class="kpi-lbl">OODA Ratio (ρ)</div><div class="kpi-val \${escHtml(dt.status)}">\${Number(dt.rho).toFixed(2)}x \${escHtml(dt.status)}</div><div class="kpi-sub">τ_A=\${escHtml(dt.tau_a_human)} vs τ_D=\${escHtml(dt.tau_d_human)}</div></div>
-      <div class="kpi"><div class="kpi-lbl">CISA SSVC</div><div class="kpi-val \${escHtml(cv.gov_cisa_ssvc_decision)}">\${escHtml(cv.gov_cisa_ssvc_decision)}\${cv.pre_exploit_tempo_deficit ? ' ⚠️' : ''}</div><div class="kpi-sub">CARVER-V \${Number(cv.raw_total)}/30</div></div>
+      <div class="kpi"><div class="kpi-lbl">CISA SSVC (\${escHtml(d.ssvc_role || 'coordinator')})</div><div class="kpi-val \${escHtml(cv.gov_cisa_ssvc_decision)}">\${escHtml(cv.gov_cisa_ssvc_decision)}\${cv.pre_exploit_tempo_deficit ? ' ⚠️' : ''}</div><div class="kpi-sub">CARVER-V \${Number(cv.raw_total)}/30</div></div>
       <div class="kpi"><div class="kpi-lbl">Mitigation Tempo</div><div class="kpi-val" style="color:var(--cyan);">MT:\${Number(d.mitigation_tempo.score)}/5</div><div class="kpi-sub">80% guardrail: \${escHtml(dt.tau_d_human)}</div></div>
     </div>
 
@@ -432,20 +517,12 @@ document.querySelectorAll('[data-preset]').forEach(btn => {
 
 document.getElementById('run-assess-btn').addEventListener('click', () => { showToast(''); runAssess(); });
 document.getElementById('copy-link-btn').addEventListener('click', (ev) => {
-  const qs = new URLSearchParams();
-  const repo = document.getElementById('f-repo').value.trim();
-  const cve = document.getElementById('f-cve').value.trim();
-  const vrt = document.getElementById('f-vrt').value;
-  const cvss = document.getElementById('f-cvss').value.trim();
-  const exp = document.getElementById('f-exp').value;
-  const tier = document.getElementById('f-tier').value;
-  if (repo) qs.set('repo', repo);
-  if (cve) qs.set('cve', cve);
-  if (vrt) qs.set('vrt', vrt);
-  if (cvss) qs.set('cvss', cvss);
-  qs.set('exposure', exp);
-  qs.set('mission_tier', tier);
-  copyText(location.origin + '/triage?' + qs.toString(), ev.currentTarget);
+  const qs = buildShareQuery();
+  const nextPath = '/triage' + (qs.toString() ? ('?' + qs.toString()) : '');
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState(null, '', nextPath);
+  }
+  copyText(location.origin + nextPath, ev.currentTarget);
 });
 
 async function loadKevs() {
@@ -483,16 +560,25 @@ document.addEventListener('click', (ev) => {
   }
 });
 
-// Hydrate inputs from URL query string if linked from /ledger or shared link
+// Hydrate inputs from URL query string if linked from /ledger, /cve/:id, or shared link
 (function hydrateFromQuery() {
   const sp = new URLSearchParams(location.search);
+  const truthy = v => ['1', 'true', 'yes'].includes(String(v || '').toLowerCase());
   let loadedFromLink = false;
   if (sp.has('repo')) { document.getElementById('f-repo').value = sp.get('repo') || 'vercel/next.js'; }
   if (sp.has('cve')) { document.getElementById('f-cve').value = sp.get('cve') || ''; loadedFromLink = true; }
+  else if (sp.has('cvss') || sp.has('cwe') || sp.has('vrt')) { document.getElementById('f-cve').value = ''; }
   if (sp.has('vrt')) { document.getElementById('f-vrt').value = sp.get('vrt') || ''; loadedFromLink = true; }
+  if (sp.has('cwe')) { document.getElementById('f-cwe').value = sp.get('cwe') || ''; loadedFromLink = true; }
   if (sp.has('cvss')) { document.getElementById('f-cvss').value = sp.get('cvss') || ''; loadedFromLink = true; }
   if (sp.has('exposure')) { document.getElementById('f-exp').value = sp.get('exposure') || 'internet'; }
-  if (sp.has('mission_tier')) { document.getElementById('f-tier').value = sp.get('mission_tier') || 'prod'; }
+  const mVal = sp.get('mission') || sp.get('mission_tier');
+  if (mVal) { document.getElementById('f-tier').value = mVal; }
+  if (sp.has('data')) { document.getElementById('f-data').value = sp.get('data') || 'standard'; }
+  if (sp.has('ssvc_role')) { document.getElementById('f-role').value = sp.get('ssvc_role') || 'coordinator'; }
+  if (sp.has('waf')) { document.getElementById('f-waf').checked = truthy(sp.get('waf')); }
+  if (sp.has('poc')) { document.getElementById('f-poc').checked = truthy(sp.get('poc')); }
+  if (sp.has('kev')) { document.getElementById('f-kev').checked = truthy(sp.get('kev')); }
   if (loadedFromLink && sp.get('cve')) {
     const curRepo = document.getElementById('f-repo').value.trim();
     showToast('Loaded ' + sp.get('cve') + ' from the Historical Ledger — scoring against target repo ' + curRepo + '. Update the repository field to test your own stack.');

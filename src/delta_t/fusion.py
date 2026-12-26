@@ -32,9 +32,11 @@ import urllib.parse
 import urllib.request
 
 from ._version import __version__
+from .batch import parse_scanner_report
 from .calculator import AutoAssessment, assess_vulnerability
 from .cvss import ParsedCVSS, parse_cvss
 from .cwe import CWEProfile, _extract_cwe_numbers, get_cwe_profile
+from .intel import fetch_epss_batch, load_kev_index
 from .model import AuditEntry
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
 
@@ -114,6 +116,7 @@ _CIA_ORDER = {"N": 0, "L": 1, "H": 2, "S": 3}
 
 
 _MAX_ADVISORY_BYTES = 2 * 1024 * 1024
+_MAX_SCANNER_REPORT_BYTES = 50 * 1024 * 1024
 _MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024
 _SUBMISSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -2012,6 +2015,30 @@ class IngestResult:
         }
 
 
+@dataclass
+class ScannerIngestResult:
+    source_format: str
+    repo: str
+    total_raw_findings: int
+    ingested_count: int
+    skipped_duplicates: int
+    skipped_errors: List[str] = field(default_factory=list)
+    results: List[IngestResult] = field(default_factory=list)
+    auto_fusion: Optional[FusionRunResult] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "source_format": self.source_format,
+            "repo": self.repo,
+            "total_raw_findings": self.total_raw_findings,
+            "ingested_count": self.ingested_count,
+            "skipped_duplicates": self.skipped_duplicates,
+            "skipped_errors": self.skipped_errors,
+            "submissions": [r.to_dict() for r in self.results],
+            "auto_fusion": self.auto_fusion.to_dict() if self.auto_fusion else None,
+        }
+
+
 _ANSI_BOLD_RED_BG = "\033[1;97;41m"
 _ANSI_BOLD_RED = "\033[1;31m"
 _ANSI_BOLD_YELLOW = "\033[1;33m"
@@ -2268,6 +2295,7 @@ class FusionLedger:
         has_waf_or_flag: Optional[bool] = None,
         kev_file: Optional[str] = None,
         intel_mirror: Optional[str] = None,
+        ssvc_role: str = "coordinator",
         offline: bool = False,
         fuse_every: int = 0,
         fuse_scope: str = "repo",
@@ -2283,8 +2311,14 @@ class FusionLedger:
         interactive: bool = False,
         report_dir: Optional[Union[str, Path]] = None,
         notify_webhook: Optional[str] = None,
+        precollected_repo: Optional[RepoTelemetry] = None,
+        package: Optional[str] = None,
+        kev_ransomware: Optional[bool] = None,
+        epss_percentile: Optional[float] = None,
     ) -> IngestResult:
         """Evaluate & persist an immutable v1 report, auto-triggering LLM-verified chain fusion every N submissions."""
+        if ssvc_role not in ("coordinator", "deployer"):
+            raise ValueError(f"ssvc_role must be 'coordinator' or 'deployer', got {ssvc_role!r}")
         if submission_id is not None:
             sub_id = _validate_submission_id(submission_id)
         else:
@@ -2302,7 +2336,7 @@ class FusionLedger:
 
         hierarchy = normalize_target_hierarchy(repo_target, company=company, app=app, surface=surface)
 
-        assessment = assess_vulnerability(
+        assess_kwargs: Dict[str, Any] = dict(
             repo_target=repo_target,
             cwe=cwe,
             cvss=cvss,
@@ -2315,13 +2349,20 @@ class FusionLedger:
             mission_tier=mission_tier,
             data_sensitivity=data_sensitivity,
             epss=epss,
+            epss_percentile=epss_percentile,
             in_kev=in_kev,
+            kev_ransomware=kev_ransomware,
             has_poc=has_poc,
             has_waf_or_flag=has_waf_or_flag,
+            package=package,
             kev_file=kev_file,
             intel_mirror=intel_mirror,
             offline=offline,
+            precollected_repo=precollected_repo,
         )
+        if ssvc_role != "coordinator" or "ssvc_role" in assess_vulnerability.__code__.co_varnames:
+            assess_kwargs["ssvc_role"] = ssvc_role
+        assessment = assess_vulnerability(**assess_kwargs)
 
         existing = self._conn.execute(
             "SELECT 1 FROM submissions WHERE submission_id = ?", (sub_id,)
@@ -2362,6 +2403,7 @@ class FusionLedger:
             "mission_tier": mission_tier,
             "data_sensitivity": data_sensitivity,
             "has_waf_or_flag": has_waf_or_flag,
+            "ssvc_role": ssvc_role,
             "offline": offline,
         }
 
@@ -2475,6 +2517,182 @@ class FusionLedger:
                 else pending
             ),
             fuse_threshold=fuse_every,
+            auto_fusion=auto_fusion,
+        )
+
+    def ingest_scanner_report(
+        self,
+        *,
+        repo_target: str,
+        report_path: Union[str, Path],
+        company: Optional[str] = None,
+        app: Optional[str] = None,
+        subpath: Optional[str] = None,
+        asset_type: str = "auto",
+        exposure: str = "auto",
+        mission_tier: str = "auto",
+        data_sensitivity: str = "auto",
+        has_waf_or_flag: Optional[bool] = None,
+        kev_file: Optional[str] = None,
+        intel_mirror: Optional[str] = None,
+        ssvc_role: str = "coordinator",
+        offline: bool = False,
+        auto_fuse: bool = True,
+        fuse_scope: str = "repo",
+        llm_provider: str = "auto",
+        llm_model: Optional[str] = None,
+        llm_url: Optional[str] = None,
+        llm_style: Optional[str] = None,
+        llm_effort: Optional[str] = None,
+        llm_max_tokens: Optional[int] = None,
+        llm_temperature: Optional[float] = None,
+        llm_timeout: Optional[int] = None,
+        env_file: Optional[Union[str, Path]] = None,
+        interactive: bool = False,
+        report_dir: Optional[Union[str, Path]] = None,
+        notify_webhook: Optional[str] = None,
+    ) -> ScannerIngestResult:
+        """Ingest a Trivy/Grype/OSV/SARIF/SBOM scanner report into the Fusion Center in 1 repo pass, deduplicated."""
+        if ssvc_role not in ("coordinator", "deployer"):
+            raise ValueError(f"ssvc_role must be 'coordinator' or 'deployer', got {ssvc_role!r}")
+
+        rpath = Path(report_path).expanduser()
+        if rpath.is_symlink():
+            raise ValueError(f"Refusing to read scanner report through symlink: {report_path!r}")
+        if not rpath.is_file():
+            raise ValueError(f"Scanner report file not found: {report_path!r}")
+        if rpath.stat().st_size > _MAX_SCANNER_REPORT_BYTES:
+            raise ValueError(
+                f"Scanner report exceeds maximum allowed size ({_MAX_SCANNER_REPORT_BYTES} bytes): {report_path!r}"
+            )
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(rpath), flags)
+        with os.fdopen(fd, "rb") as fh:
+            raw_bytes = fh.read(_MAX_SCANNER_REPORT_BYTES + 1)
+        if len(raw_bytes) > _MAX_SCANNER_REPORT_BYTES:
+            raise ValueError(
+                f"Scanner report exceeds maximum allowed size ({_MAX_SCANNER_REPORT_BYTES} bytes): {report_path!r}"
+            )
+
+        raw_text = raw_bytes.decode("utf-8", errors="replace")
+        source_fmt, raw_findings = parse_scanner_report(raw_text)
+
+        # Collect repo telemetry ONCE
+        repo_tel = collect_repo_telemetry(repo_target, subpath=subpath, offline=offline)
+        base_hierarchy = normalize_target_hierarchy(repo_target, company=company, app=app, surface=None)
+
+        # Batch EPSS / KEV enrichment once when online
+        all_cves = sorted({rf.cve_id for rf in raw_findings if rf.cve_id})
+        epss_map: Dict[str, Tuple[float, Optional[float], Optional[str]]] = {}
+        kev_index: Dict[str, Dict[str, str]] = {}
+        if not offline and all_cves:
+            epss_map = fetch_epss_batch(all_cves, offline=False)
+            kev_index = load_kev_index(kev_file=kev_file, offline=False)
+        elif kev_file:
+            kev_index = load_kev_index(kev_file=kev_file, offline=True)
+
+        # Existing dedupe set in same (company, app, repo): (external_ref, cwe_raw, surface)
+        existing_keys: Set[Tuple[str, str, str]] = set()
+        rows = self._conn.execute(
+            "SELECT external_ref, cwe_raw, surface FROM submissions WHERE company = ? AND app = ? AND repo = ?",
+            (base_hierarchy.company, base_hierarchy.app, base_hierarchy.repo),
+        ).fetchall()
+        for r in rows:
+            existing_keys.add((
+                str(r["external_ref"] or ""),
+                str(r["cwe_raw"] or ""),
+                str(r["surface"] or "*"),
+            ))
+
+        results: List[IngestResult] = []
+        skipped_duplicates = 0
+        skipped_errors: List[str] = []
+
+        for rf in raw_findings:
+            ext_ref = rf.cve_id or rf.ghsa_id or rf.vrt_id or rf.finding_id
+            cwe_str = ",".join(rf.cwe_ids) if rf.cwe_ids else None
+            surface_val = rf.package or "*"
+            cwe_norm = cwe_str or "CWE-UNKNOWN"
+            dedupe_key = (str(ext_ref or ""), cwe_norm, surface_val)
+            if dedupe_key in existing_keys:
+                skipped_duplicates += 1
+                continue
+
+            epss_tuple = epss_map.get(rf.cve_id) if rf.cve_id else None
+            kev_rec = kev_index.get(rf.cve_id) if rf.cve_id else None
+            in_kev_flag = True if kev_rec is not None else (False if kev_index else None)
+            ransomware_flag = bool(kev_rec and str(kev_rec.get("knownRansomwareCampaignUse") or "").lower() == "known")
+            need_live_adv = (rf.cvss_input is None and rf.vrt_id is None)
+
+            try:
+                ing = self.ingest_submission(
+                    repo_target=repo_target,
+                    cwe=cwe_str,
+                    cvss=rf.cvss_input,
+                    cve=rf.cve_id if need_live_adv else None,
+                    ghsa=rf.ghsa_id if (need_live_adv and not rf.cve_id) else None,
+                    vrt=rf.vrt_id,
+                    title=rf.title or f"{ext_ref} ({cwe_norm})",
+                    summary=rf.title or f"Scanner ({source_fmt}) finding {ext_ref} on {surface_val}",
+                    external_ref=ext_ref,
+                    company=company,
+                    app=app,
+                    surface=surface_val,
+                    subpath=subpath,
+                    asset_type=asset_type,
+                    exposure=exposure,
+                    mission_tier=mission_tier,
+                    data_sensitivity=data_sensitivity,
+                    epss=epss_tuple[0] if epss_tuple else None,
+                    epss_percentile=epss_tuple[1] if epss_tuple else None,
+                    in_kev=in_kev_flag,
+                    kev_ransomware=ransomware_flag if kev_rec is not None else None,
+                    has_waf_or_flag=has_waf_or_flag,
+                    kev_file=kev_file,
+                    intel_mirror=intel_mirror,
+                    ssvc_role=ssvc_role,
+                    offline=offline,
+                    fuse_every=0,
+                    fuse_scope=fuse_scope,
+                    report_dir=report_dir,
+                    precollected_repo=repo_tel,
+                    package=rf.package,
+                )
+                actual_cwe = str(ing.v1_report["inputs"]["cwe"]["id"])
+                existing_keys.add(dedupe_key)
+                existing_keys.add((str(ext_ref or ""), actual_cwe, surface_val))
+                results.append(ing)
+            except ValueError as exc:
+                skipped_errors.append(f"{ext_ref}: {exc}")
+
+        auto_fusion: Optional[FusionRunResult] = None
+        if auto_fuse and results:
+            auto_fusion = self.run_fusion(
+                scope_level=fuse_scope,
+                scope_value=base_hierarchy.scope_value(fuse_scope),
+                llm_provider=llm_provider,
+                llm_model=llm_model,
+                llm_url=llm_url,
+                llm_style=llm_style,
+                llm_effort=llm_effort,
+                llm_max_tokens=llm_max_tokens,
+                llm_temperature=llm_temperature,
+                llm_timeout=llm_timeout,
+                env_file=env_file,
+                interactive=interactive,
+                report_dir=report_dir,
+                notify_webhook=notify_webhook,
+                offline=offline,
+            )
+
+        return ScannerIngestResult(
+            source_format=source_fmt,
+            repo=base_hierarchy.repo,
+            total_raw_findings=len(raw_findings),
+            ingested_count=len(results),
+            skipped_duplicates=skipped_duplicates,
+            skipped_errors=skipped_errors,
+            results=results,
             auto_fusion=auto_fusion,
         )
 
@@ -2740,7 +2958,7 @@ class FusionLedger:
                 )
 
             # Re-score using compound CWE + compound CVSS + PoC-grade chain exploitability
-            compound_assessment = assess_vulnerability(
+            comp_kwargs: Dict[str, Any] = dict(
                 repo_target=rec.repo_target,
                 cwe=best_chain.compound_cwe,
                 cvss=best_chain.compound_cvss_vector,
@@ -2754,6 +2972,9 @@ class FusionLedger:
                 offline=offline_flag,
                 precollected_repo=repo_tel_cache[cache_key],
             )
+            if "ssvc_role" in assess_vulnerability.__code__.co_varnames:
+                comp_kwargs["ssvc_role"] = opts.get("ssvc_role", "coordinator")
+            compound_assessment = assess_vulnerability(**comp_kwargs)
 
             old_rep = rec.active_report
             old_ver = rec.current_version
@@ -2988,9 +3209,11 @@ class FusionLedger:
                    r_act.carver_raw AS active_carver,
                    r_act.ssvc_decision AS active_ssvc,
                    r_act.ooda_status AS active_ooda,
+                   r_act.delta_t_minutes AS active_delta_t_minutes,
                    r_act.chain_id AS active_chain_id,
                    r_act.chained_with_json AS active_chained_with,
                    r_act.escalation_reasons_json AS active_reasons,
+                   r_act.report_json AS active_report_json,
                    r_v1.cvss_score AS v1_cvss,
                    r_v1.carver_raw AS v1_carver,
                    r_v1.ssvc_decision AS v1_ssvc,
@@ -3008,6 +3231,13 @@ class FusionLedger:
 
         submissions_out: List[Dict[str, Any]] = []
         for r in sub_rows:
+            try:
+                act_rep = json.loads(r["active_report_json"]) if r["active_report_json"] else {}
+            except (TypeError, json.JSONDecodeError):
+                act_rep = {}
+            act_dt = act_rep.get("delta_t") if isinstance(act_rep, dict) else {}
+            act_mt = act_rep.get("standalone_mitigation_tempo") if isinstance(act_rep, dict) else {}
+            act_cv = act_rep.get("carver_v") if isinstance(act_rep, dict) else {}
             item: Dict[str, Any] = {
                 "submission_id": r["submission_id"],
                 "external_ref": r["external_ref"],
@@ -3030,6 +3260,13 @@ class FusionLedger:
                     "carver_raw": r["active_carver"],
                     "ssvc": r["active_ssvc"],
                     "ooda": r["active_ooda"],
+                    "delta_t_minutes": r["active_delta_t_minutes"],
+                    "delta_t_human": (act_dt or {}).get("delta_t_human"),
+                    "tau_d_minutes": (act_dt or {}).get("tau_d_minutes"),
+                    "tau_a_minutes": (act_dt or {}).get("tau_a_minutes"),
+                    "mt_score": (act_mt or {}).get("score"),
+                    "recommended_80pct_action": (act_mt or {}).get("recommended_80pct_action"),
+                    "recommended_sla": (act_cv or {}).get("recommended_sla"),
                     "chain_id": r["active_chain_id"],
                     "chained_with": json.loads(r["active_chained_with"]),
                     "escalation_reasons": json.loads(r["active_reasons"]),

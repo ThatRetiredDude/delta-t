@@ -270,6 +270,18 @@ _NON_TEST_SUPPORT_FILES = {
     "helper.go", "helpers.go", "mod.rs", "common.rs",
 }
 
+_SAMPLE_REPO_RE = re.compile(
+    r"(?:^|[^a-z0-9])(sample|samples|cookbook|cookbooks|quickstart|quickstarts|"
+    r"tutorial|tutorials|demo|demos|starter|starters|boilerplate|example|examples|"
+    r"playground|sandbox|workshop|workshops)(?:$|[^a-z0-9])",
+    re.I,
+)
+_MAX_WORKSPACE_MEMBERS = 25
+
+
+def _is_sample_or_cookbook_name(name: str) -> bool:
+    return bool(name and _SAMPLE_REPO_RE.search(name))
+
 
 @dataclass
 class CodeInspection:
@@ -283,6 +295,8 @@ class CodeInspection:
     has_security_policy: bool = False
     has_dependabot_or_renovate: bool = False
     has_container_or_iac: bool = False
+    is_sample_or_cookbook: bool = False
+    workspace_members: List[str] = field(default_factory=list)
     # Verified mitigation primitives -> list of "rel_path: signal" evidence
     guardrail_evidence: Dict[str, List[str]] = field(default_factory=dict)
     # Verified crown-jewel categories -> list of evidence
@@ -1666,6 +1680,156 @@ def _extract_manifest_dependencies(scan_root: Path, res: CodeInspection) -> None
     res.dev_only_dependencies.update(dev_deps - run_deps)
 
 
+def _discover_workspace_member_dirs(scan_root: Path) -> List[Path]:
+    """Safely discover bounded monorepo workspace member directories within scan_root.
+
+    Supports pnpm-workspace.yaml, package.json `workspaces`, Cargo.toml `[workspace] members`,
+    and go.work `use` blocks. Strictly rejects `..` traversal and symlinks escaping scan_root.
+    """
+    root_resolved = scan_root.resolve()
+    patterns: List[str] = []
+
+    # 1. pnpm-workspace.yaml
+    pnpm_ws = scan_root / "pnpm-workspace.yaml"
+    if pnpm_ws.is_file() and not pnpm_ws.is_symlink():
+        try:
+            pnpm_ws.resolve().relative_to(root_resolved)
+            in_pkgs = False
+            for raw_line in _read_bounded(pnpm_ws).splitlines():
+                clean = _strip_yaml_comment(raw_line)
+                s = clean.strip()
+                if not s:
+                    continue
+                if re.match(r"^packages\s*:", s):
+                    in_pkgs = True
+                    continue
+                if in_pkgs:
+                    if not raw_line.startswith((" ", "\t", "-")):
+                        in_pkgs = False
+                        continue
+                    m_item = re.match(r"^-\s*(.+)$", s)
+                    if m_item:
+                        pat = m_item.group(1).strip().strip("'\"")
+                        if pat and not pat.startswith("!"):
+                            patterns.append(pat)
+        except (OSError, ValueError):
+            pass
+
+    # 2. package.json `workspaces` (array or {"packages": [...]})
+    pkg_json = scan_root / "package.json"
+    if pkg_json.is_file() and not pkg_json.is_symlink():
+        try:
+            pkg_json.resolve().relative_to(root_resolved)
+            data = json.loads(_read_bounded(pkg_json) or "{}")
+            if isinstance(data, dict):
+                ws_field = data.get("workspaces")
+                raw_list: List[str] = []
+                if isinstance(ws_field, list):
+                    raw_list = [str(x) for x in ws_field if isinstance(x, str)]
+                elif isinstance(ws_field, dict) and isinstance(ws_field.get("packages"), list):
+                    raw_list = [str(x) for x in ws_field["packages"] if isinstance(x, str)]
+                for pat in raw_list:
+                    clean_p = pat.strip()
+                    if clean_p and not clean_p.startswith("!"):
+                        patterns.append(clean_p)
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+
+    # 3. Cargo.toml `[workspace] members = [...]`
+    cargo_toml = scan_root / "Cargo.toml"
+    if cargo_toml.is_file() and not cargo_toml.is_symlink():
+        try:
+            cargo_toml.resolve().relative_to(root_resolved)
+            secs = _parse_toml_sections(_read_bounded(cargo_toml))
+            in_members = False
+            for line in secs.get("workspace", []):
+                if re.match(r"^members\s*=\s*\[", line):
+                    in_members = True
+                if in_members:
+                    for q in re.findall(r'["\']([^"\']+)["\']', line):
+                        if q.strip():
+                            patterns.append(q.strip())
+                    if "]" in line:
+                        in_members = False
+        except (OSError, ValueError):
+            pass
+
+    # 4. go.work `use (...)` or `use ./mod`
+    go_work = scan_root / "go.work"
+    if go_work.is_file() and not go_work.is_symlink():
+        try:
+            go_work.resolve().relative_to(root_resolved)
+            in_use_block = False
+            for raw_line in _read_bounded(go_work).splitlines():
+                ln = raw_line.split("//", 1)[0].strip()
+                if not ln:
+                    continue
+                if re.match(r"^use\s*\($", ln):
+                    in_use_block = True
+                    continue
+                if in_use_block:
+                    if ln.startswith(")"):
+                        in_use_block = False
+                        continue
+                    mod_dir = ln.strip().strip('"')
+                    if mod_dir:
+                        patterns.append(mod_dir)
+                else:
+                    m_single = re.match(r"^use\s+(\S+)$", ln)
+                    if m_single:
+                        mod_dir = m_single.group(1).strip('"')
+                        if mod_dir:
+                            patterns.append(mod_dir)
+        except (OSError, ValueError):
+            pass
+
+    members: List[Path] = []
+    seen: Set[Path] = set()
+    for raw_pat in patterns:
+        if len(members) >= _MAX_WORKSPACE_MEMBERS:
+            break
+        norm_pat = raw_pat.replace("\\", "/").strip()
+        while norm_pat.startswith("./"):
+            norm_pat = norm_pat[2:]
+        norm_pat = norm_pat.strip("/")
+        if not norm_pat or norm_pat.startswith("/") or norm_pat == ".":
+            continue
+        segs = [s for s in norm_pat.split("/") if s]
+        if any(s == ".." for s in segs) or any(s in _SKIP_DIRS for s in segs):
+            continue
+
+        candidates: List[Path] = []
+        if any(ch in norm_pat for ch in ("*", "?", "[")):
+            # Reject overly deep recursive globs; expand safely under scan_root
+            if "**" in norm_pat:
+                continue
+            try:
+                candidates = sorted(scan_root.glob(norm_pat))
+            except (OSError, ValueError):
+                candidates = []
+        else:
+            candidates = [scan_root / norm_pat]
+
+        for cand in candidates:
+            if len(members) >= _MAX_WORKSPACE_MEMBERS:
+                break
+            if cand.is_symlink() or not cand.is_dir():
+                continue
+            try:
+                resolved = cand.resolve()
+                resolved.relative_to(root_resolved)
+            except (OSError, ValueError):
+                continue
+            if resolved == root_resolved or resolved in seen:
+                continue
+            if any(part in _SKIP_DIRS for part in resolved.relative_to(root_resolved).parts):
+                continue
+            seen.add(resolved)
+            members.append(resolved)
+
+    return members
+
+
 def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, bool, bool]:
     """Extract package identifiers & archetype hints from standard manifests.
 
@@ -1743,6 +1907,43 @@ def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, 
                 _record(res.guardrail_evidence, "edge-waf", f"{wname}: Cloudflare Workers edge entrypoint")
 
     _extract_manifest_dependencies(scan_root, res)
+
+    # Monorepo workspace member discovery (when scanning a workspace root)
+    member_dirs = _discover_workspace_member_dirs(scan_root)
+    root_resolved = scan_root.resolve()
+    for mdir in member_dirs:
+        rel_m = mdir.relative_to(root_resolved).as_posix()
+        if rel_m not in res.workspace_members:
+            res.workspace_members.append(rel_m)
+        _extract_manifest_dependencies(mdir, res)
+        for fname in ("pyproject.toml", "package.json", "Cargo.toml"):
+            fpath = mdir / fname
+            if fpath.is_file() and not fpath.is_symlink():
+                try:
+                    fpath.resolve().relative_to(root_resolved)
+                except (OSError, ValueError):
+                    continue
+                pkg, flib, fcli, fsvc = parse_manifest_content(fname, _read_bounded(fpath))
+                if pkg and pkg not in res.detected_packages:
+                    res.detected_packages.append(pkg)
+                is_lib = is_lib or flib
+                is_cli = is_cli or fcli
+                is_svc = is_svc or fsvc
+        if (mdir / "go.mod").is_file() and not (mdir / "go.mod").is_symlink():
+            is_lib = True
+            if (mdir / "main.go").is_file() or (mdir / "cmd").is_dir():
+                is_cli = True
+        for wname in ("wrangler.toml", "wrangler.json", "wrangler.jsonc"):
+            wp = mdir / wname
+            if wp.is_file() and not wp.is_symlink():
+                try:
+                    wp.resolve().relative_to(root_resolved)
+                except (OSError, ValueError):
+                    continue
+                if _wrangler_has_entrypoint(wname, _read_bounded(wp)):
+                    is_svc = True
+                    _record(res.guardrail_evidence, "edge-waf", f"{rel_m}/{wname}: Cloudflare Workers edge entrypoint")
+
     return is_lib, is_cli, is_svc, is_infra
 
 
@@ -1772,7 +1973,7 @@ def _check_path_crown_jewels(rel_path: str, res: CodeInspection, *, allow_dir_to
 def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> CodeInspection:
     """Inspect a local repository (optionally scoped to a monorepo subpath)."""
     root = repo_root.resolve()
-    res = CodeInspection(scoped_path=subpath)
+    res = CodeInspection(scoped_path=subpath, is_sample_or_cookbook=_is_sample_or_cookbook_name(root.name))
 
     # Repo-wide CI/security metadata always lives at repository root
     _inspect_workflows(root, res)

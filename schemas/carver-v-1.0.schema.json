@@ -142,6 +142,7 @@
             "kev_ransomware": { "type": "boolean" },
             "has_poc": { "type": "boolean" },
             "has_waf_or_flag": { "type": ["boolean", "null"] },
+            "ssvc_role": { "type": "string", "enum": ["coordinator", "deployer"] },
             "offline": { "type": "boolean" }
           }
         }
@@ -277,6 +278,8 @@
           "type": "object",
           "required": ["exploitation", "automatable", "technical_impact", "mission_wellbeing", "decision"],
           "properties": {
+            "role": { "type": "string", "enum": ["coordinator", "deployer"] },
+            "tree_id": { "type": "string", "enum": ["cisa_coordinator_2_0_3", "cisa_deployer_2_0_3"] },
             "exploitation": { "type": "string", "enum": ["active", "poc", "none"] },
             "automatable": { "type": "string", "enum": ["yes", "no"] },
             "technical_impact": { "type": "string", "enum": ["total", "partial"] },

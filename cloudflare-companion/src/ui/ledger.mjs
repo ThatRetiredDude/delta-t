@@ -259,9 +259,12 @@ async function searchLedger() {
       triageQs.set('cvss', String(x.cvss_vector || '').startsWith('CBS:') ? x.cvss_vector.slice(4) : (x.cvss_vector || ''));
     }
     const triageHref = '/triage?' + triageQs.toString();
+    const permHref = String(x.entry_id || '').startsWith('CVE-')
+      ? ('/cve/' + encodeURIComponent(x.entry_id))
+      : ('/ledger/' + encodeURIComponent(x.entry_id));
     return \`<tr>
       <td style="max-width:420px;">
-        <div><strong>\${escHtml(x.entry_id)}</strong> <span class="badge-mini">\${escHtml(x.cvss_version)}</span><span class="badge-mini">\${escHtml(x.cwe)}</span>\${kevBadge}</div>
+        <div><a href="\${escHtml(permHref)}" style="color:var(--text);font-weight:700;" title="Permalink">\${escHtml(x.entry_id)} ↗</a> <span class="badge-mini">\${escHtml(x.cvss_version)}</span><span class="badge-mini">\${escHtml(x.cwe)}</span>\${kevBadge}</div>
         <div class="finding-title">\${escHtml(x.title)}</div>
       </td>
       <td class="nowrap">

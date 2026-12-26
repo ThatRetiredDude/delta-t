@@ -110,24 +110,53 @@ CISA_SSVC_TABLE: Dict[Tuple[str, str, str, str], str] = {
 }
 
 
+# Official 36-row CISA SSVC Deployer Decision Tree (CERT/CC cisa_deployer_2_0_3)
+# Promotes PoC+Auto+Total+Medium -> ATTEND, PoC+Auto+Total+High -> ACT,
+# Active+No+Partial+Medium -> ATTEND, Active+No+Total+Medium -> ACT,
+# while preserving sandbox/low mission safety.
+CISA_SSVC_DEPLOYER_TABLE: Dict[Tuple[str, str, str, str], str] = {
+    **CISA_SSVC_TABLE,
+    ("poc", "yes", "total", "medium"): "ATTEND",
+    ("poc", "yes", "total", "high"): "ACT",
+    ("active", "no", "partial", "medium"): "ATTEND",
+    ("active", "no", "total", "medium"): "ACT",
+    ("active", "yes", "partial", "medium"): "ATTEND",
+    ("active", "yes", "total", "medium"): "ACT",
+}
+
+SSVC_ROLE_TREES: Dict[str, Tuple[str, Dict[Tuple[str, str, str, str], str]]] = {
+    "coordinator": ("cisa_coordinator_2_0_3", CISA_SSVC_TABLE),
+    "deployer": ("cisa_deployer_2_0_3", CISA_SSVC_DEPLOYER_TABLE),
+}
+
+
 @dataclass(frozen=True)
 class SSVCInputs:
-    """True 4-factor CISA SSVC Coordinator/Federal Decision Tree inputs."""
+    """True 4-factor CISA SSVC Coordinator/Federal & Deployer Decision Tree inputs."""
 
     exploitation: str       # "active" | "poc" | "none"
     automatable: str        # "yes" | "no"
     technical_impact: str   # "total" | "partial"
     mission_wellbeing: str  # "high" | "medium" | "low"
+    role: str = "coordinator"  # "coordinator" | "deployer"
 
     def evaluate(self) -> str:
-        """Evaluate official 36-row CISA SSVC Coordinator/Federal Decision Tree -> ACT | ATTEND | TRACK* | TRACK."""
+        """Evaluate official 36-row CISA SSVC Decision Tree -> ACT | ATTEND | TRACK* | TRACK."""
+        if self.role not in SSVC_ROLE_TREES:
+            raise ValueError(f"Invalid SSVC role {self.role!r}; expected 'coordinator' or 'deployer'")
+        _, table = SSVC_ROLE_TREES[self.role]
         key = (self.exploitation, self.automatable, self.technical_impact, self.mission_wellbeing)
-        if key not in CISA_SSVC_TABLE:
+        if key not in table:
             raise ValueError(f"Invalid CISA SSVC input combination: {key!r}")
-        return CISA_SSVC_TABLE[key]
+        return table[key]
 
     def to_dict(self) -> Dict[str, str]:
+        if self.role not in SSVC_ROLE_TREES:
+            raise ValueError(f"Invalid SSVC role {self.role!r}; expected 'coordinator' or 'deployer'")
+        tree_id, _ = SSVC_ROLE_TREES[self.role]
         return {
+            "role": self.role,
+            "tree_id": tree_id,
             "exploitation": self.exploitation,
             "automatable": self.automatable,
             "technical_impact": self.technical_impact,

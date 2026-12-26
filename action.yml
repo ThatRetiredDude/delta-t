@@ -99,6 +99,10 @@ inputs:
     description: "Disable outbound network calls ('true' or 'false')."
     required: false
     default: "false"
+  ssvc-role:
+    description: "CISA SSVC decision tree stakeholder role: coordinator | deployer."
+    required: false
+    default: "coordinator"
   sarif-file:
     description: "Optional path to write SARIF v2.1.0 output."
     required: false
@@ -200,6 +204,7 @@ runs:
         INPUT_CVSS_VERSION: ${{ inputs.cvss-version }}
         INPUT_MT_ONLY: ${{ inputs.mt-only }}
         INPUT_OFFLINE: ${{ inputs.offline }}
+        INPUT_SSVC_ROLE: ${{ inputs.ssvc-role }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_FAIL_ON_SSVC: ${{ inputs.fail-on-ssvc }}
         INPUT_FAIL_ON_TEMPO: ${{ inputs.fail-on-tempo }}
@@ -319,11 +324,15 @@ runs:
 
         mt_only = bool(opt_bool("INPUT_MT_ONLY"))
         offline = bool(opt_bool("INPUT_OFFLINE"))
+        ssvc_role = (opt("INPUT_SSVC_ROLE") or "coordinator").lower()
+        if ssvc_role not in ("coordinator", "deployer"):
+            print(f"::error::Invalid ssvc-role value {ssvc_role!r}; expected 'coordinator' or 'deployer'")
+            sys.exit(1)
         scanner_report = opt("INPUT_SCANNER_REPORT")
 
         if scanner_report:
             try:
-                batch_res = assess_batch_report(
+                batch_kwargs = dict(
                     repo_target=opt("INPUT_TARGET_REPO") or ".",
                     report_path=scanner_report,
                     subpath=opt("INPUT_SUBPATH"),
@@ -338,6 +347,9 @@ runs:
                     compat_cvss_version=opt("INPUT_CVSS_VERSION") or "3.1",
                     offline=offline,
                 )
+                if ssvc_role != "coordinator" or "ssvc_role" in assess_batch_report.__code__.co_varnames:
+                    batch_kwargs["ssvc_role"] = ssvc_role
+                batch_res = assess_batch_report(**batch_kwargs)
             except ValueError as exc:
                 print(f"::error::delta-t batch error: {exc}")
                 sys.exit(1)
@@ -399,7 +411,7 @@ runs:
             sys.exit(0)
 
         try:
-            res = assess_vulnerability(
+            assess_kwargs = dict(
                 repo_target=opt("INPUT_TARGET_REPO") or ".",
                 subpath=opt("INPUT_SUBPATH"),
                 cve=opt("INPUT_CVE"),
@@ -422,6 +434,9 @@ runs:
                 compat_cvss_version=opt("INPUT_CVSS_VERSION") or "3.1",
                 offline=offline,
             )
+            if ssvc_role != "coordinator" or "ssvc_role" in assess_vulnerability.__code__.co_varnames:
+                assess_kwargs["ssvc_role"] = ssvc_role
+            res = assess_vulnerability(**assess_kwargs)
         except ValueError as exc:
             print(f"::error::delta-t error: {exc}")
             sys.exit(1)

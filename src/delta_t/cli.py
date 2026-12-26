@@ -17,12 +17,14 @@ from .fusion import (
     FusionLedger,
     FusionRunResult,
     IngestResult,
+    ScannerIngestResult,
     _fusion_http_open,
     _sanitize_terminal_text,
     _validate_http_url,
     parse_advisory_markdown,
     render_red_escalation_banner,
 )
+from .html_report import render_batch_html, render_ledger_html, write_text_file_safe
 from .model import evaluate_manual
 from .sarif import assessment_to_sarif, assessments_to_sarif
 
@@ -272,6 +274,42 @@ def _render_batch_markdown(batch: BatchAssessment) -> str:
             f"`{cv.ooda.delta_t_human}` (`{cv.ooda.delta_t_ci_human}`) | `{cv.ooda.status}` | {ssvc_cell} |"
         )
     return "\n".join(rows)
+
+
+def _render_scanner_ingest_text(scan_res: ScannerIngestResult, *, use_color: bool = True) -> str:
+    lines = [
+        "==============================================================================",
+        f" Δt FUSION CENTER :: SCANNER BATCH INGEST [{_sanitize_terminal_text(scan_res.repo)} | format={_sanitize_terminal_text(scan_res.source_format)}]",
+        "==============================================================================",
+        f" Raw Findings        : {scan_res.total_raw_findings}",
+        f" Newly Ingested (v1) : {scan_res.ingested_count}",
+        f" Skipped Duplicates  : {scan_res.skipped_duplicates}",
+        f" Skipped Errors      : {len(scan_res.skipped_errors)}",
+        "==============================================================================",
+    ]
+    for err in scan_res.skipped_errors[:10]:
+        lines.append(f" [skip] {_sanitize_terminal_text(err)}")
+    if scan_res.auto_fusion:
+        lines.append(_render_fusion_text(scan_res.auto_fusion, use_color=use_color))
+    return "\n".join(lines)
+
+
+def _render_scanner_ingest_markdown(scan_res: ScannerIngestResult) -> str:
+    lines = [
+        f"### Δt Fusion Center — Scanner Batch Ingest (`{_escape_markdown_cell(scan_res.repo)}`)",
+        f"- **Source Format:** `{_escape_markdown_cell(scan_res.source_format)}` | **Raw:** `{scan_res.total_raw_findings}` | **Ingested:** `{scan_res.ingested_count}` | **Skipped Duplicates:** `{scan_res.skipped_duplicates}`",
+    ]
+    if scan_res.auto_fusion:
+        lines.append("")
+        lines.append(_render_fusion_markdown(scan_res.auto_fusion))
+    return "\n".join(lines)
+
+
+def _write_openvex_safe(path_str: str, assessments: List[AutoAssessment]) -> None:
+    from .vex import assessments_to_openvex
+
+    doc = assessments_to_openvex(assessments)
+    write_text_file_safe(path_str, json.dumps(doc, indent=2, allow_nan=False) + "\n")
 
 
 def _render_ingest_text(ing: IngestResult, *, stripped_lines: int = 0, use_color: bool = True) -> str:
@@ -547,7 +585,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output format (default: text).",
     )
     p_assess.add_argument("--json", action="store_true", help="Shortcut for --format json.")
+    p_assess.add_argument(
+        "--ssvc-role",
+        choices=["coordinator", "deployer"],
+        default="coordinator",
+        help="CISA SSVC decision tree stakeholder role: coordinator (default) or deployer.",
+    )
     p_assess.add_argument("--sarif-out", default=None, help="Write SARIF v2.1.0 report to this file path in addition to stdout.")
+    p_assess.add_argument("--vex-out", default=None, help="Write OpenVEX v0.2.0 JSON document to this file path.")
     p_assess.add_argument("--no-banner", action="store_true", help="Suppress the ASCII startup banner in text output.")
     p_assess.add_argument(
         "--fail-on",
@@ -594,7 +639,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--no-cache", action="store_true", help="Bypass local ~/.cache/delta-t enrichment cache.")
     p_batch.add_argument("--format", choices=["text", "json", "sarif", "markdown"], default="text")
     p_batch.add_argument("--json", action="store_true", help="Shortcut for --format json.")
+    p_batch.add_argument(
+        "--ssvc-role",
+        choices=["coordinator", "deployer"],
+        default="coordinator",
+        help="CISA SSVC decision tree stakeholder role: coordinator (default) or deployer.",
+    )
     p_batch.add_argument("--sarif-out", default=None, help="Write combined multi-finding SARIF v2.1.0 report.")
+    p_batch.add_argument("--vex-out", default=None, help="Write combined OpenVEX v0.2.0 JSON document.")
+    p_batch.add_argument("--html-out", default=None, help="Write self-contained executive HTML triage report.")
     p_batch.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner in text output.")
     p_batch.add_argument("--fail-on", choices=["ACT", "ATTEND", "TRACK*", "TRACK"], default=None)
     p_batch.add_argument("--fail-on-tempo", choices=["BEHIND", "CONTESTED"], default=None)
@@ -624,6 +677,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ing.add_argument("--db", default=None, help="Path to local Fusion Center SQLite DB (default: ~/.local/share/delta-t/fusion.db).")
     p_ing.add_argument("--from-advisory", default=None, help="Optional path to a Markdown vulnerability advisory to parse.")
+    p_ing.add_argument(
+        "--from-scanner",
+        default=None,
+        help="Optional path to a multi-finding scanner/SARIF/SBOM report to batch-ingest into the Fusion Center.",
+    )
     p_ing.add_argument(
         "--strip-chains",
         action="store_true",
@@ -659,6 +717,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://deltat.dev) for fast KEV/EPSS/advisory lookup.",
     )
     p_ing.add_argument("--offline", action="store_true", help="Disable all outbound enrichment calls.")
+    p_ing.add_argument(
+        "--ssvc-role",
+        choices=["coordinator", "deployer"],
+        default="coordinator",
+        help="CISA SSVC decision tree stakeholder role: coordinator (default) or deployer.",
+    )
     p_ing.add_argument(
         "--fuse-every",
         type=int,
@@ -746,6 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_led.add_argument("--color", choices=["auto", "always", "never"], default="always")
     p_led.add_argument("--format", choices=["text", "json", "markdown"], default="text")
     p_led.add_argument("--json", action="store_true", help="Shortcut for --format json.")
+    p_led.add_argument("--export-html", default=None, help="Write self-contained executive HTML Fusion Dossier to this path.")
     p_led.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner.")
 
     return parser
@@ -763,7 +828,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "assess":
         try:
-            assessment = assess_vulnerability(
+            assess_kwargs = dict(
                 repo_target=args.repo,
                 cwe=args.cwe,
                 cvss=args.cvss,
@@ -788,15 +853,26 @@ def main(argv: Optional[List[str]] = None) -> int:
                 offline=args.offline,
                 use_cache=not args.no_cache,
             )
+            if args.ssvc_role != "coordinator" or "ssvc_role" in assess_vulnerability.__code__.co_varnames:
+                assess_kwargs["ssvc_role"] = args.ssvc_role
+            assessment = assess_vulnerability(**assess_kwargs)
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)
             return 1
 
         if args.sarif_out:
             sarif_doc = assessment_to_sarif(assessment)
-            out_path = Path(args.sarif_out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(sarif_doc, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            try:
+                write_text_file_safe(args.sarif_out, json.dumps(sarif_doc, indent=2, allow_nan=False) + "\n")
+            except (OSError, ValueError) as exc:
+                print(f"delta-t error: unable to write SARIF output: {exc}", file=sys.stderr)
+                return 1
+        if args.vex_out:
+            try:
+                _write_openvex_safe(args.vex_out, [assessment])
+            except (OSError, ValueError) as exc:
+                print(f"delta-t error: unable to write OpenVEX output: {exc}", file=sys.stderr)
+                return 1
 
         fmt = "json" if args.json else args.format
         if fmt == "json":
@@ -857,7 +933,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "batch":
         try:
-            batch_res = assess_batch_report(
+            batch_kwargs = dict(
                 repo_target=args.repo,
                 report_path=args.report_path,
                 subpath=args.subpath,
@@ -873,15 +949,32 @@ def main(argv: Optional[List[str]] = None) -> int:
                 offline=args.offline,
                 use_cache=not args.no_cache,
             )
+            if args.ssvc_role != "coordinator" or "ssvc_role" in assess_batch_report.__code__.co_varnames:
+                batch_kwargs["ssvc_role"] = args.ssvc_role
+            batch_res = assess_batch_report(**batch_kwargs)
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)
             return 1
 
         if args.sarif_out:
             sarif_doc = assessments_to_sarif(batch_res.assessments)
-            out_path = Path(args.sarif_out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(sarif_doc, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            try:
+                write_text_file_safe(args.sarif_out, json.dumps(sarif_doc, indent=2, allow_nan=False) + "\n")
+            except (OSError, ValueError) as exc:
+                print(f"delta-t error: unable to write SARIF output: {exc}", file=sys.stderr)
+                return 1
+        if args.vex_out:
+            try:
+                _write_openvex_safe(args.vex_out, batch_res.assessments)
+            except (OSError, ValueError) as exc:
+                print(f"delta-t error: unable to write OpenVEX output: {exc}", file=sys.stderr)
+                return 1
+        if args.html_out:
+            try:
+                write_text_file_safe(args.html_out, render_batch_html(batch_res))
+            except (OSError, ValueError) as exc:
+                print(f"delta-t error: unable to write HTML report: {exc}", file=sys.stderr)
+                return 1
 
         fmt = "json" if args.json else args.format
         if fmt == "json":
@@ -985,6 +1078,62 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.command == "ingest":
+        if args.from_scanner:
+            if not args.repo:
+                print("delta-t error: --repo is required when using --from-scanner.", file=sys.stderr)
+                return 1
+            use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in __import__("os").environ)
+            is_tty = sys.stdin.isatty() and not args.non_interactive
+            try:
+                with FusionLedger(args.db) as ledger:
+                    scan_res = ledger.ingest_scanner_report(
+                        repo_target=args.repo,
+                        report_path=args.from_scanner,
+                        company=args.company,
+                        app=args.app,
+                        subpath=args.subpath,
+                        asset_type=args.asset_type,
+                        exposure=args.exposure,
+                        mission_tier=args.mission_tier,
+                        data_sensitivity=args.data,
+                        has_waf_or_flag=args.waf,
+                        kev_file=args.kev_file,
+                        intel_mirror=args.intel_mirror,
+                        ssvc_role=args.ssvc_role,
+                        offline=args.offline,
+                        auto_fuse=(args.fuse_every > 0),
+                        fuse_scope=args.fuse_scope,
+                        llm_provider=args.llm,
+                        llm_model=args.llm_model,
+                        llm_url=args.llm_url,
+                        llm_style=args.llm_style,
+                        llm_effort=args.llm_effort,
+                        llm_max_tokens=args.llm_max_tokens,
+                        llm_temperature=args.llm_temperature,
+                        llm_timeout=args.llm_timeout,
+                        env_file=args.env_file,
+                        interactive=is_tty,
+                        report_dir=args.report_dir,
+                        notify_webhook=args.notify_webhook,
+                    )
+            except (OSError, ValueError) as exc:
+                print(f"delta-t error: {exc}", file=sys.stderr)
+                return 1
+
+            fmt = "json" if args.json else args.format
+            if fmt == "json":
+                print(json.dumps(scan_res.to_dict(), indent=2, allow_nan=False))
+            elif fmt == "markdown":
+                print(_render_scanner_ingest_markdown(scan_res))
+            else:
+                if not args.no_banner:
+                    print(render_startup_banner())
+                print(_render_scanner_ingest_text(scan_res, use_color=use_color))
+
+            if args.fail_on_escalation and scan_res.auto_fusion and scan_res.auto_fusion.escalations:
+                return 3
+            return 0
+
         repo_target = args.repo
         cwe_in = args.cwe
         cvss_in = args.cvss
@@ -1044,6 +1193,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     has_waf_or_flag=args.waf,
                     kev_file=args.kev_file,
                     intel_mirror=args.intel_mirror,
+                    ssvc_role=args.ssvc_role,
                     offline=args.offline,
                     fuse_every=max(0, args.fuse_every),
                     fuse_scope=args.fuse_scope,
@@ -1130,6 +1280,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 submission_id=args.submission_id,
                 escalated_only=args.escalated_only,
             )
+
+        if args.export_html:
+            try:
+                write_text_file_safe(args.export_html, render_ledger_html(snap))
+            except (OSError, ValueError) as exc:
+                print(f"delta-t error: unable to write HTML dossier: {exc}", file=sys.stderr)
+                return 1
 
         fmt = "json" if args.json else args.format
         if fmt == "json":

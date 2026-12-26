@@ -40,6 +40,8 @@ from .fusion import (
 from .intel import AdvisoryIntel, RegistryTelemetry, enrich_advisory, fetch_epss_batch, load_kev_index
 from .model import (
     AuditEntry,
+    CISA_SSVC_DEPLOYER_TABLE,
+    CISA_SSVC_TABLE,
     CarverVScore,
     MT_TAU_D_MINUTES,
     MitigationTempo,
@@ -50,6 +52,7 @@ from .model import (
 )
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
 from .sarif import assessment_to_sarif, assessments_to_sarif
+from .vex import OPENVEX_CONTEXT, assessments_to_openvex
 from .vrt import VRTProfile, list_vrt_ids, resolve_vrt
 
 __all__ = [
@@ -58,6 +61,8 @@ __all__ = [
     "AutoAssessment",
     "AdvisoryIntel",
     "BatchAssessment",
+    "CISA_SSVC_DEPLOYER_TABLE",
+    "CISA_SSVC_TABLE",
     "CandidateChain",
     "CarverVScore",
     "CodeInspection",
@@ -69,6 +74,7 @@ __all__ = [
     "MT_TAU_D_MINUTES",
     "MitigationTempo",
     "OODATempoMetrics",
+    "OPENVEX_CONTEXT",
     "ParsedCVSS",
     "RegistryTelemetry",
     "RepoTelemetry",
@@ -78,6 +84,7 @@ __all__ = [
     "assess_batch_report",
     "assess_vulnerability",
     "assessment_to_sarif",
+    "assessments_to_openvex",
     "assessments_to_sarif",
     "catalog_size",
     "classify_chain_roles",

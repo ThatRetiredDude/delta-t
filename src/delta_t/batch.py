@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from ._version import __version__
@@ -146,6 +147,32 @@ class BatchAssessment:
             "findings": [a.to_dict() for a in self.assessments],
             "skipped": list(self.skipped),
         }
+
+
+def _parse_purl(purl: Optional[str]) -> Optional[str]:
+    """Extract normalized 'ecosystem:name' from a Package URL (e.g. 'pkg:pypi/requests@2.31.0')."""
+    if not purl or not isinstance(purl, str):
+        return None
+    raw = purl.strip()
+    if not raw.lower().startswith("pkg:"):
+        return None
+    body = raw[4:].split("?", 1)[0].split("#", 1)[0]
+    if "/" not in body:
+        return None
+    ptype, rest = body.split("/", 1)
+    # Strip @version suffix safely (preserving npm @scope/name)
+    if "@" in rest:
+        if rest.startswith("@") or rest.startswith("%40"):
+            parts = rest.split("/", 1)
+            if len(parts) == 2:
+                scope = urllib.parse.unquote(parts[0])
+                name = urllib.parse.unquote(parts[1].split("@", 1)[0])
+                return _norm_pkg(ptype, f"{scope}/{name}")
+        rest = rest.split("@", 1)[0]
+    name = urllib.parse.unquote(rest).strip("/")
+    if not name:
+        return None
+    return _norm_pkg(ptype, name)
 
 
 def _norm_pkg(eco_raw: Optional[str], pkg_name: Optional[str]) -> Optional[str]:
@@ -441,6 +468,144 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
                 )
         return "pip-audit", findings
 
+    # 5b. CycloneDX JSON: {"bomFormat": "CycloneDX", "components": [...], "vulnerabilities": [...]}
+    if isinstance(data, dict) and str(data.get("bomFormat") or "").strip().lower() == "cyclonedx":
+        comp_by_ref: Dict[str, Optional[str]] = {}
+        raw_comps = data.get("components")
+        if isinstance(raw_comps, list):
+            for comp in raw_comps:
+                if not isinstance(comp, dict):
+                    continue
+                ref = str(comp.get("bom-ref") or comp.get("purl") or comp.get("name") or "").strip()
+                if not ref:
+                    continue
+                pkg_s = _parse_purl(comp.get("purl")) or _norm_pkg(comp.get("type"), comp.get("name"))
+                comp_by_ref[ref] = pkg_s
+                if comp.get("purl") and isinstance(comp.get("purl"), str):
+                    comp_by_ref[comp["purl"].strip()] = pkg_s
+
+        raw_vulns = data.get("vulnerabilities")
+        if isinstance(raw_vulns, list):
+            for v in raw_vulns:
+                if not isinstance(v, dict):
+                    continue
+                vid = str(v.get("id") or "").strip()
+                if not vid:
+                    continue
+                m_cve = _CVE_RE.search(vid)
+                m_ghsa = _GHSA_RE.search(vid)
+                cve_id = m_cve.group(1).upper() if m_cve else None
+                ghsa_id = m_ghsa.group(1) if m_ghsa else None
+
+                raw_cwes = v.get("cwes")
+                cwes: List[str] = []
+                if isinstance(raw_cwes, list):
+                    for c in raw_cwes:
+                        if isinstance(c, int) and not isinstance(c, bool):
+                            cid = f"CWE-{c}"
+                        else:
+                            mc = _CWE_RE.search(str(c or ""))
+                            cid = f"CWE-{mc.group(1)}" if mc else (f"CWE-{str(c).strip()}" if str(c).strip().isdigit() else "")
+                        if cid and cid not in cwes:
+                            cwes.append(cid)
+
+                cvss_cands: List[Any] = []
+                raw_ratings = v.get("ratings")
+                if isinstance(raw_ratings, list):
+                    for r in raw_ratings:
+                        if not isinstance(r, dict):
+                            continue
+                        cvss_cands.append(r.get("vector"))
+                        cvss_cands.append(r.get("score"))
+                        sev = str(r.get("severity") or "").lower()
+                        if sev in _SEVERITY_FALLBACK_SCORE:
+                            cvss_cands.append(_SEVERITY_FALLBACK_SCORE[sev])
+
+                pkg_str: Optional[str] = None
+                raw_affects = v.get("affects")
+                if isinstance(raw_affects, list):
+                    for aff in raw_affects:
+                        if not isinstance(aff, dict):
+                            continue
+                        aref = str(aff.get("ref") or "").strip()
+                        if not aref:
+                            continue
+                        pkg_str = comp_by_ref.get(aref) or _parse_purl(aref)
+                        if pkg_str:
+                            break
+
+                findings.append(
+                    RawFinding(
+                        finding_id=cve_id or ghsa_id or vid,
+                        cve_id=cve_id,
+                        ghsa_id=ghsa_id,
+                        cwe_ids=cwes,
+                        cvss_input=_pick_valid_cvss(cvss_cands),
+                        package=pkg_str,
+                        title=str(v.get("description") or v.get("detail") or "")[:160] or None,
+                        source_format="cyclonedx",
+                    )
+                )
+        return "cyclonedx", findings
+
+    # 5c. SPDX JSON: {"spdxVersion": "SPDX-2.3", "packages": [{"externalRefs": [...]}]}
+    if isinstance(data, dict) and str(data.get("spdxVersion") or "").strip().upper().startswith("SPDX-"):
+        raw_pkgs = data.get("packages")
+        if isinstance(raw_pkgs, list):
+            for pkg_blk in raw_pkgs:
+                if not isinstance(pkg_blk, dict):
+                    continue
+                raw_refs = pkg_blk.get("externalRefs")
+                if not isinstance(raw_refs, list):
+                    continue
+                pkg_purl: Optional[str] = None
+                sec_refs: List[Dict[str, Any]] = []
+                for ref in raw_refs:
+                    if not isinstance(ref, dict):
+                        continue
+                    cat = str(ref.get("referenceCategory") or "").upper()
+                    rtype = str(ref.get("referenceType") or "").lower()
+                    loc = str(ref.get("referenceLocator") or "").strip()
+                    if rtype == "purl" and not pkg_purl:
+                        pkg_purl = _parse_purl(loc)
+                    if (
+                        cat == "SECURITY"
+                        or rtype in ("advisory", "cve", "ghsa", "fix")
+                        or _CVE_RE.search(loc)
+                        or _GHSA_RE.search(loc)
+                    ):
+                        sec_refs.append(ref)
+
+                pkg_str = pkg_purl or _norm_pkg("generic", pkg_blk.get("name"))
+                for ref in sec_refs:
+                    loc = str(ref.get("referenceLocator") or "").strip()
+                    comment = str(ref.get("comment") or "")
+                    hay = f"{loc} {comment}"
+                    m_cve = _CVE_RE.search(hay)
+                    m_ghsa = _GHSA_RE.search(hay)
+                    if not (m_cve or m_ghsa):
+                        continue
+                    cwes: List[str] = []
+                    for mc in _CWE_RE.finditer(hay):
+                        cid = f"CWE-{mc.group(1)}"
+                        if cid not in cwes:
+                            cwes.append(cid)
+                    cve_id = m_cve.group(1).upper() if m_cve else None
+                    ghsa_id = m_ghsa.group(1) if m_ghsa else None
+                    findings.append(
+                        RawFinding(
+                            finding_id=cve_id or ghsa_id or loc,
+                            cve_id=cve_id,
+                            ghsa_id=ghsa_id,
+                            cwe_ids=cwes,
+                            cvss_input=_pick_valid_cvss([ref.get("cvss"), ref.get("score")]),
+                            package=pkg_str,
+                            title=(comment or str(pkg_blk.get("name") or ""))[:160] or None,
+                            source_format="spdx",
+                        )
+                    )
+        return "spdx", findings
+
     # 6. Dependabot Alerts JSON array or generic JSON list of findings
     if isinstance(data, list):
         if data and isinstance(data[0], dict) and "security_advisory" in data[0]:
@@ -584,10 +749,13 @@ def assess_batch_report(
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
     intel_mirror: Optional[str] = None,
+    ssvc_role: str = "coordinator",
     offline: bool = False,
     use_cache: bool = True,
 ) -> BatchAssessment:
     """Ingest a multi-finding scanner report, inspect the target repo once, batch-enrich EPSS/KEV, and rank."""
+    if ssvc_role not in ("coordinator", "deployer"):
+        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator' or 'deployer')")
     rpath = Path(report_path).expanduser()
     if not rpath.is_file():
         raise ValueError(f"Scanner report file not found: {report_path!r}")
@@ -723,6 +891,7 @@ def assess_batch_report(
                 nvd_api_key=nvd_api_key,
                 kev_file=kev_file,
                 intel_mirror=intel_mirror,
+                ssvc_role=ssvc_role,
                 offline=offline,
                 use_cache=use_cache,
                 precollected_repo=repo_tel,

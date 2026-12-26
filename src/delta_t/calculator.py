@@ -7,7 +7,7 @@ import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from ._version import __version__
-from .code_inspector import normalize_dep_tokens
+from .code_inspector import _is_sample_or_cookbook_name, normalize_dep_tokens
 from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss
 from .cwe import CWEProfile, get_cwe_profile
 from .intel import AdvisoryIntel, enrich_advisory
@@ -207,6 +207,7 @@ def assess_vulnerability(
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
     intel_mirror: Optional[str] = None,
+    ssvc_role: str = "coordinator",        # coordinator | deployer
     offline: bool = False,
     use_cache: bool = True,
     precollected_repo: Optional[RepoTelemetry] = None,
@@ -224,6 +225,8 @@ def assess_vulnerability(
         raise ValueError(f"Invalid mission_tier: {mission_tier!r}")
     if data_sensitivity not in ("auto", "secrets-pii", "regulated", "standard", "public"):
         raise ValueError(f"Invalid data_sensitivity: {data_sensitivity!r}")
+    if ssvc_role not in ("coordinator", "deployer"):
+        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator' or 'deployer')")
 
     vrt_prof: Optional[VRTProfile] = resolve_vrt(vrt) if vrt else None
 
@@ -373,6 +376,25 @@ def assess_vulnerability(
         elif data_sensitivity == "regulated":
             c_score = max(c_score, 4)
             _log("C_criticality", "C-DATA-REG", "Regulated data classification", "floor=4", "context")
+
+        # Sample / cookbook / tutorial / demo repo dampening when mission_tier is auto and data isn't explicitly secrets-pii/regulated
+        is_sample_repo = tel.inspection.is_sample_or_cookbook or _is_sample_or_cookbook_name(tel.full_name.split("/")[-1])
+        if (
+            mission_tier == "auto"
+            and is_sample_repo
+            and data_sensitivity not in ("secrets-pii", "regulated")
+            and not cvss_parsed.safety_impact
+        ):
+            if c_score > 3:
+                c_score = 3
+            _log(
+                "C_criticality",
+                "C-SAMPLE-REPO-DAMPEN",
+                f"Sample/cookbook/demo repository ({tel.full_name}) dampens auto criticality to <=3 (override with --mission-tier prod|hvasset)",
+                "cap=3",
+                "invariant",
+            )
+
         if cvss_parsed.safety_impact:
             c_score = 5
             _log("C_criticality", "C-SAFETY", "CVSS 4.0 Safety impact (S:P / MSI:S / MSA:S)", "set=5", "cvss")
@@ -855,6 +877,7 @@ def assess_vulnerability(
         automatable=ssvc_auto,
         technical_impact=ssvc_tech,
         mission_wellbeing=ssvc_miss,
+        role=ssvc_role,
     )
 
     # --- 9. UNIFIED Δt / ρ / λ_A / η OODA METRICS ---
@@ -933,6 +956,7 @@ def assess_vulnerability(
             "kev_ransomware": effective_ransomware,
             "has_poc": effective_poc,
             "has_waf_or_flag": has_waf_or_flag,
+            "ssvc_role": ssvc_role,
             "offline": offline,
         },
     )

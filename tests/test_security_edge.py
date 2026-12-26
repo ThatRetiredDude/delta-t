@@ -508,6 +508,163 @@ console.log(JSON.stringify({
         self.assertEqual(res["apexStatus"], 200)
         self.assertIn("max-age=31536000", res["apexHsts"] or "")
 
+    def test_permalink_cve_and_ledger_og_cards_security_headers_and_xss_escaping(self) -> None:
+        res = _run_node_harness("""
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: {
+    prepare(sql) {
+      let boundId = "";
+      return {
+        bind(arg) { boundId = String(arg || ""); return this; },
+        async first() {
+          if (sql.includes("historical_ledger") && boundId === "CVE-2025-29927") {
+            return {
+              entry_id: "CVE-2025-29927",
+              year: 2025,
+              family: "cvss_31",
+              cwe: "CWE-863",
+              cvss_version: "3.1",
+              cvss_base: 9.1,
+              cvss_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+              epss: 0.94,
+              in_kev: 1,
+              ransomware: 1,
+              carver_prod: 29,
+              vector_prod: "CARVER-V:1.0/C:4/A:5/R:5/V:5/E:5/Rz:5/MT:4",
+              ssvc_prod: "ACT",
+              ooda_prod: "BEHIND",
+              dt_prod_human: "-3.5h",
+              carver_hva: 30,
+              ssvc_hva: "ACT",
+              ooda_hva: "BEHIND",
+              dt_hva_human: "-10d",
+              title: 'Next.js Auth Bypass <script>alert("xss")</script>',
+              summary: 'Hostile summary "><img src=x onerror=alert(1)>',
+            };
+          }
+          if (sql.includes("historical_ledger") && boundId === "VRT:SERVER_SIDE_INJECTION.SQL_INJECTION") {
+            return {
+              entry_id: "VRT:SERVER_SIDE_INJECTION.SQL_INJECTION",
+              year: 2026,
+              family: "bugcrowd_vrt",
+              cwe: "CWE-89",
+              cvss_version: "3.1",
+              cvss_base: 9.8,
+              cvss_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              epss: 0.15,
+              in_kev: 0,
+              ransomware: 0,
+              carver_prod: 27,
+              vector_prod: "CARVER-V:1.0/C:4/A:5/R:5/V:5/E:4/Rz:4/MT:4",
+              ssvc_prod: "TRACK*",
+              ooda_prod: "CONTESTED",
+              dt_prod_human: "-2h",
+              carver_hva: 29,
+              ssvc_hva: "ATTEND",
+              ooda_hva: "BEHIND",
+              dt_hva_human: "-9.9d",
+              title: "SQL Injection",
+              summary: "Classic SQLi",
+            };
+          }
+          return null;
+        },
+      };
+    },
+  },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const okCve = await worker.fetch(new Request("https://deltat.dev/cve/CVE-2025-29927"), env, ctx);
+const okCveHtml = await okCve.text();
+const okVrt = await worker.fetch(new Request("https://deltat.dev/ledger/VRT:SERVER_SIDE_INJECTION.SQL_INJECTION"), env, ctx);
+const badXss = await worker.fetch(new Request("https://deltat.dev/cve/bad%3Cscript%3E"), env, ctx);
+const missing = await worker.fetch(new Request("https://deltat.dev/cve/CVE-2099-99999"), env, ctx);
+console.log(JSON.stringify({
+  okStatus: okCve.status,
+  okHeaders: Object.fromEntries(okCve.headers.entries()),
+  okHtml: okCveHtml,
+  okVrtStatus: okVrt.status,
+  badStatus: badXss.status,
+  missingStatus: missing.status,
+}));
+""")
+        self.assertEqual(res["okStatus"], 200)
+        self.assertEqual(res["okVrtStatus"], 200)
+        self.assertEqual(res["badStatus"], 400)
+        self.assertEqual(res["missingStatus"], 404)
+        html = res["okHtml"]
+        self.assertIn('property="og:title"', html)
+        self.assertIn('property="og:type" content="website"', html)
+        self.assertIn('property="og:url" content="https://deltat.dev/cve/CVE-2025-29927"', html)
+        self.assertIn('name="twitter:card"', html)
+        self.assertIn("/triage?cve=CVE-2025-29927", html)
+        self.assertIn("/api/v1/ledger/CVE-2025-29927", html)
+        self.assertNotIn("<script>alert(", html)
+        self.assertNotIn("<img src=x onerror=alert(1)>", html)
+        self.assertIn("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;", html)
+        self.assertIn("&quot;&gt;&lt;img src=x onerror=alert(1)&gt;", html)
+        h = res["okHeaders"]
+        self.assertIn("default-src 'self'", h.get("content-security-policy", ""))
+        self.assertIn("max-age=31536000", h.get("strict-transport-security", ""))
+        self.assertEqual(h.get("x-content-type-options"), "nosniff")
+        self.assertEqual(h.get("x-frame-options"), "DENY")
+        self.assertEqual(h.get("referrer-policy"), "no-referrer")
+        self.assertIn("geolocation=()", h.get("permissions-policy", ""))
+
+    def test_ssvc_role_deployer_vs_coordinator_parity(self) -> None:
+        res = _run_node_harness("""
+globalThis.fetch = async () => new Response("{}", { status: 404 });
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const baseUrl = "https://deltat.dev/api/v1/assess?repo=acme/internal-svc&cwe=CWE-89&cvss=CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H&poc=true&exposure=internet&mission=prod";
+const rCoord = await worker.fetch(new Request(baseUrl + "&ssvc_role=coordinator"), env, ctx);
+const rDeploy = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer"), env, ctx);
+const rBad = await worker.fetch(new Request(baseUrl + "&ssvc_role=invalid"), env, ctx);
+console.log(JSON.stringify({
+  coord: await rCoord.json(),
+  deploy: await rDeploy.json(),
+  badStatus: rBad.status,
+}));
+""")
+        self.assertEqual(res["coord"]["ssvc_role"], "coordinator")
+        self.assertEqual(res["coord"]["carver_v"]["gov_cisa_ssvc_decision"], "TRACK*")
+        self.assertEqual(res["coord"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "cisa_coordinator_2_0_3")
+        self.assertEqual(res["deploy"]["ssvc_role"], "deployer")
+        self.assertEqual(res["deploy"]["carver_v"]["gov_cisa_ssvc_decision"], "ATTEND")
+        self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "cisa_deployer_2_0_3")
+        self.assertEqual(res["badStatus"], 400)
+
+    def test_triage_url_hydration_shareable_link_and_ledger_permalink_anchors(self) -> None:
+        res = _run_node_harness("""
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const rTriage = await worker.fetch(new Request("https://deltat.dev/triage"), env, ctx);
+const triageHtml = await rTriage.text();
+const rLedger = await worker.fetch(new Request("https://deltat.dev/ledger"), env, ctx);
+const ledgerHtml = await rLedger.text();
+console.log(JSON.stringify({
+  triageStatus: rTriage.status,
+  ledgerStatus: rLedger.status,
+  hasCopyBtn: triageHtml.includes("Copy Shareable Link") && triageHtml.includes("history.replaceState"),
+  hasRoleSelect: triageHtml.includes('id="f-role"') && triageHtml.includes('value="deployer"'),
+  hasFullHydration: triageHtml.includes("sp.has('ssvc_role')") && triageHtml.includes("sp.has('waf')") && triageHtml.includes("sp.has('cwe')"),
+  hasLedgerPermLink: ledgerHtml.includes("'/cve/' + encodeURIComponent(x.entry_id)"),
+}));
+""")
+        self.assertEqual(res["triageStatus"], 200)
+        self.assertEqual(res["ledgerStatus"], 200)
+        self.assertTrue(res["hasCopyBtn"])
+        self.assertTrue(res["hasRoleSelect"])
+        self.assertTrue(res["hasFullHydration"])
+        self.assertTrue(res["hasLedgerPermLink"])
+
 
 if __name__ == "__main__":
     unittest.main()
