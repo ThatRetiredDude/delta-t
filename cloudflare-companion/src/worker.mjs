@@ -11,6 +11,11 @@ import {
   VRT_ALIASES,
   VRT_CATALOG,
 } from "./engine_data.mjs";
+import { FAVICON_SVG } from "./ui/layout.mjs";
+import { renderHomePage } from "./ui/home.mjs";
+import { renderTriagePage } from "./ui/triage.mjs";
+import { renderLedgerPage } from "./ui/ledger.mjs";
+import { renderDocsPage } from "./ui/docs.mjs";
 
 const CISA_SSVC_TABLE = {
   "none|no|partial|low": "TRACK",
@@ -1027,404 +1032,31 @@ function renderSvgBadge(res) {
 </svg>`;
 }
 
-function renderObservatoryHtml(origin) {
-  const safeOrigin = escapeXml(origin);
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Δt (delta-t) 0.3.0 — Defender vs. Attacker Time Margin Observatory</title>
-<style>
-  :root {
-    --bg: #0b0f17; --card: #111724; --border: #243047; --text: #e6edf3;
-    --muted: #8b9bb4; --blue: #58a6ff; --green: #3fb950; --amber: #e3b341; --red: #ff6b6b;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: radial-gradient(circle at 15% 0%, #172033 0%, var(--bg) 60%); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; padding: 28px 18px 60px; }
-  .wrap { max-width: 1120px; margin: 0 auto; }
-  .hero { text-align: center; margin-bottom: 26px; }
-  pre.ascii { font-family: "SF Mono", Menlo, Monaco, monospace; color: var(--blue); font-size: 12px; line-height: 1.25; margin-bottom: 10px; font-weight: 700; }
-  .tagline { color: #c9d1d9; font-size: 14.5px; max-width: 760px; margin: 6px auto 12px; }
-  .pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; font-family: "SF Mono", Menlo, monospace; font-size: 11.5px; }
-  .pill { background: rgba(88,166,255,0.12); border: 1px solid rgba(88,166,255,0.35); color: #a5d6ff; padding: 3px 10px; border-radius: 999px; }
-  .grid { display: grid; grid-template-columns: 360px 1fr; gap: 18px; align-items: start; }
-  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; box-shadow: 0 16px 40px rgba(0,0,0,0.45); }
-  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--blue); margin-bottom: 14px; font-family: "SF Mono", Menlo, monospace; }
-  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; font-family: "SF Mono", Menlo, monospace; }
-  input, select { width: 100%; background: #0b0f17; border: 1px solid #2b3854; color: var(--text); padding: 8px 10px; border-radius: 7px; font-family: "SF Mono", Menlo, monospace; font-size: 12.5px; }
-  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-  .preset-btn { background: #192234; border: 1px solid #2d3b59; color: #b9c9e4; font-size: 11px; padding: 4px 8px; border-radius: 6px; cursor: pointer; font-family: "SF Mono", Menlo, monospace; }
-  .preset-btn:hover { border-color: var(--blue); color: #fff; }
-  button.primary { width: 100%; margin-top: 14px; background: #1f6feb; border: 1px solid #388bfd; color: #fff; font-weight: 700; padding: 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
-  button.primary:hover { background: #388bfd; }
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
-  @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
-  .kpi { background: #0b0f17; border: 1px solid #222d44; border-radius: 9px; padding: 10px 12px; }
-  .kpi-lbl { font-size: 11px; color: var(--muted); font-family: "SF Mono", Menlo, monospace; }
-  .kpi-val { font-size: 19px; font-weight: 800; font-family: "SF Mono", Menlo, monospace; margin-top: 2px; }
-  .vec-box { background: #0b0f17; border: 1px solid #23304a; border-radius: 8px; padding: 10px 12px; font-family: "SF Mono", Menlo, monospace; font-size: 12px; color: #ffd580; margin-bottom: 12px; overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid #1d263b; font-family: "SF Mono", Menlo, monospace; }
-  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
-  .BEHIND, .ACT { color: var(--red); font-weight: 700; }
-  .CONTESTED, .ATTEND { color: var(--amber); font-weight: 700; }
-  .INSIDE, .TRACK { color: var(--green); font-weight: 700; }
-  .section-gap { margin-top: 18px; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
-  .tab-btn { background: #151d2e; border: 1px solid #2a3957; color: #c5d3e8; font-size: 11.5px; padding: 6px 11px; border-radius: 7px; cursor: pointer; font-family: "SF Mono", Menlo, monospace; }
-  .tab-btn:hover { border-color: var(--blue); color: #fff; }
-  .tab-btn.active { background: rgba(31,111,235,0.28); border-color: var(--blue); color: #fff; font-weight: 700; }
-  .filter-bar { display: grid; grid-template-columns: 2fr 1fr 1fr 110px; gap: 10px; margin-bottom: 12px; }
-  @media (max-width: 780px) { .filter-bar { grid-template-columns: 1fr 1fr; } }
-  .badge-mini { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; background: #1d273b; color: #a5d6ff; border: 1px solid #2f4061; margin-right: 4px; }
-  .badge-kev { background: rgba(255,107,107,0.16); color: #ff8e8e; border-color: rgba(255,107,107,0.45); }
-  .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-family: "SF Mono", Menlo, monospace; font-size: 12px; color: var(--muted); }
-  a { color: var(--blue); text-decoration: none; }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="hero">
-    <pre class="ascii">     /\\       _   
-    /  \\    _| |_ 
-   / /\\ \\  |_   _|
-  / /__\\ \\   | |_ 
- /________\\   \\__|</pre>
-    <div style="font-family:'SF Mono',Menlo,monospace;font-size:13px;font-weight:700;">Observe | Orient | Decide | Act — Δt = τ_A − τ_D</div>
-    <p class="tagline">We are attempting to bridge the gap between two different types of assholes. Legacy triage and warfighter — powered at the edge by Cloudflare Workers, D1, private R2 Vault &amp; <a href="https://github.com/ThatRetiredDude/delta-t" target="_blank">ThatRetiredDude/delta-t</a> (Apache-2.0, "AS IS").</p>
-    <div class="pills" id="health-pills">
-      <span class="pill">Loading D1 KEV/EPSS &amp; 4,400-case benchmark status…</span>
-    </div>
-  </div>
+function htmlResponse(html, hstsHeader) {
+  return new Response(html, {
+    headers: {
+      ...hstsHeader,
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "public, max-age=60",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
+      "Content-Security-Policy":
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    },
+  });
+}
 
-  <div class="grid">
-    <div class="card">
-      <h2>Live Edge Triage</h2>
-      <div class="presets">
-        <button class="preset-btn" onclick="setPreset('vercel/next.js','CVE-2025-29927','','internet','prod')">Next.js CVE-2025-29927</button>
-        <button class="preset-btn" onclick="setPreset('tukaani-project/xz','CVE-2024-3094','','internet','hvasset')">XZ Backdoor CVE-2024-3094</button>
-        <button class="preset-btn" onclick="setPreset('psf/requests','CVE-2023-32681','','internet','prod')">Requests CVE-2023-32681</button>
-        <button class="preset-btn" onclick="setPreset('pallets/flask','CVE-2023-30861','','internal','prod')">Flask CVE-2023-30861</button>
-        <button class="preset-btn" onclick="setPreset('expressjs/express','','P2','internet','hvasset')">Bugcrowd VRT P2 (HVA)</button>
-      </div>
-      <label>Target GitHub Repo (owner/repo)</label>
-      <input id="f-repo" value="vercel/next.js">
-      <label>CVE ID (queries D1 KEV + EPSS in &lt;5ms)</label>
-      <input id="f-cve" value="CVE-2025-29927" placeholder="e.g. CVE-2025-29927">
-      <label>Or Bugcrowd VRT Tier (optional)</label>
-      <select id="f-vrt">
-        <option value="">— None (use CVE / CVSS) —</option>
-        <option value="P1">P1 — Critical</option>
-        <option value="P2">P2 — High</option>
-        <option value="P3">P3 — Medium</option>
-        <option value="P4">P4 — Low</option>
-        <option value="P5">P5 — Informational</option>
-      </select>
-      <label>Optional CVSS v3.1 / v4.0 / Numeric CBS Override</label>
-      <input id="f-cvss" placeholder="Auto-filled from D1 / GHSA">
-      <label>Network Exposure</label>
-      <select id="f-exp">
-        <option value="internet" selected>internet</option>
-        <option value="auth-internet">auth-internet</option>
-        <option value="internal">internal</option>
-        <option value="airgapped">airgapped</option>
-      </select>
-      <label>Mission Tier</label>
-      <select id="f-tier">
-        <option value="hvasset">hvasset (Federal HVA / FISMA High)</option>
-        <option value="prod" selected>prod</option>
-        <option value="internal">internal</option>
-        <option value="sandbox">sandbox</option>
-      </select>
-      <button class="primary" onclick="runAssess()">Compute Δt &amp; CISA SSVC</button>
-      <div style="margin-top:12px;font-size:11px;color:var(--muted);font-family:'SF Mono',Menlo,monospace;">
-        CLI Fast D1 Mirror:<br>
-        <code style="color:#a5d6ff;">delta-t assess --repo . --cve CVE-2024-3094 --intel-mirror ${safeOrigin}</code>
-      </div>
-    </div>
-
-    <div>
-      <div class="card" id="result-card">
-        <h2>Operational Tempo Scorecard</h2>
-        <div id="res-body" style="color:var(--muted);font-family:'SF Mono',Menlo,monospace;font-size:13px;">Running initial edge assessment…</div>
-      </div>
-
-      <div class="card section-gap">
-        <h2>2017–2026 Full Census (451,790 Evaluations) &amp; Stratified Splits (D1 Verified)</h2>
-        <table id="bench-tbl">
-          <thead><tr><th>Split</th><th>Evaluations</th><th>CISA KEV Recall</th><th>CVSS≥9 Recall</th><th>Noise Compression</th><th>v3.1↔v4.0 Parity</th><th>VRT Spearman</th></tr></thead>
-          <tbody><tr><td colspan="7" style="color:var(--muted);">Loading from D1…</td></tr></tbody>
-        </table>
-      </div>
-
-      <div class="card section-gap">
-        <h2>Recent Active CISA KEV Catalog (D1 Mirror)</h2>
-        <table id="kev-tbl">
-          <thead><tr><th>CVE</th><th>Vendor / Product</th><th>Added</th><th>Ransomware</th><th>EPSS</th><th>Try</th></tr></thead>
-          <tbody><tr><td colspan="6" style="color:var(--muted);">Loading from D1…</td></tr></tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-
-  <div class="card section-gap" id="ledger-card">
-    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-      <h2 style="margin-bottom:0;">All-Time Historical Findings Ledger (1999–2026 · 428,094 CVEs &amp; VRTs Scored)</h2>
-      <div id="ledger-meta" style="font-family:'SF Mono',Menlo,monospace;font-size:11.5px;color:var(--muted);">Dual-Posture Reference Ledger (856,188 pre-computed assessments)</div>
-    </div>
-    <p style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">
-      Every non-rejected CVE from 1999 to 2026 (CVSS v4.0, v3.1, v3.0, and 1999–2016 CVSS v2.0 via honest numeric <code>CBS</code>) plus all 254 official Bugcrowd VRT classes — comparing <strong>Legacy CVSS</strong> against <strong>Δt Standard Prod (<code>MT:4</code>)</strong> and <strong>Federal HVA / Legacy Monolith (<code>MT:2</code>)</strong>.
-    </p>
-    <div class="tabs" id="ledger-tabs">
-      <button class="tab-btn active" data-tag="infamy" onclick="setLedgerTab('infamy', this)">🏛️ Hall of Infamy (43)</button>
-      <button class="tab-btn" data-tag="silent_killer" onclick="setLedgerTab('silent_killer', this)">🗡️ Silent Killers: CVSS &lt; 7 → ACT/ATTEND (551)</button>
-      <button class="tab-btn" data-tag="paper_tiger" onclick="setLedgerTab('paper_tiger', this)">🐅 Paper Tigers: CVSS ≥ 9 → TRACK (8,146)</button>
-      <button class="tab-btn" data-tag="kev_ransomware" onclick="setLedgerTab('kev_ransomware', this)">💀 Ransomware KEVs</button>
-      <button class="tab-btn" data-tag="vrt" onclick="setLedgerTab('vrt', this)">🎯 Bugcrowd VRT (254)</button>
-      <button class="tab-btn" data-tag="" onclick="setLedgerTab('', this)">📜 All History 1999–2026 (428k)</button>
-    </div>
-    <div class="filter-bar">
-      <input id="l-q" placeholder="Search 428,094 findings: CVE-2014-0160, Heartbleed, Log4Shell, MOVEit, Fortinet, IDOR, CWE-89…" oninput="debounceLedger()">
-      <select id="l-fam" onchange="resetAndSearchLedger()">
-        <option value="">All Scoring Families</option>
-        <option value="cvss_40">CVSS v4.0 (61,228)</option>
-        <option value="cvss_31">CVSS v3.1 (251,550)</option>
-        <option value="cvss_30">CVSS v3.0 (43,084)</option>
-        <option value="cbs_v2">1999–2016 CVSS v2 → CBS (71,978)</option>
-        <option value="bugcrowd_vrt">Bugcrowd Official VRT (254)</option>
-      </select>
-      <select id="l-ssvc" onchange="resetAndSearchLedger()">
-        <option value="">All Prod SSVC Verdicts</option>
-        <option value="ACT">SSVC: ACT (2,134)</option>
-        <option value="ATTEND">SSVC: ATTEND (1,553)</option>
-        <option value="TRACK*">SSVC: TRACK* (41,432)</option>
-        <option value="TRACK">SSVC: TRACK (382,975)</option>
-      </select>
-      <input id="l-year" placeholder="Year (e.g. 2014)" oninput="debounceLedger()">
-    </div>
-    <div style="overflow-x:auto;">
-      <table id="ledger-tbl">
-        <thead>
-          <tr>
-            <th>Finding &amp; Context</th>
-            <th>Legacy Triage (CVSS / EPSS)</th>
-            <th>Δt Prod Service (MT:4)</th>
-            <th>Δt Legacy / HVA (MT:2)</th>
-            <th>Live Repo</th>
-          </tr>
-        </thead>
-        <tbody><tr><td colspan="5" style="color:var(--muted);">Loading historical ledger from D1…</td></tr></tbody>
-      </table>
-    </div>
-    <div class="pager">
-      <div id="l-page-info">—</div>
-      <div style="display:flex;gap:8px;">
-        <button class="preset-btn" id="l-prev" onclick="pageLedger(-1)">← Prev</button>
-        <button class="preset-btn" id="l-next" onclick="pageLedger(1)">Next →</button>
-      </div>
-    </div>
-  </div>
-</div>
-<script>
-function escHtml(s) {
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-}
-function setPreset(repo, cve, vrt, exp, tier) {
-  document.getElementById('f-repo').value = repo;
-  document.getElementById('f-cve').value = cve;
-  document.getElementById('f-vrt').value = vrt;
-  document.getElementById('f-cvss').value = '';
-  document.getElementById('f-exp').value = exp;
-  document.getElementById('f-tier').value = tier;
-  runAssess();
-}
-async function runAssess() {
-  const repo = document.getElementById('f-repo').value.trim();
-  const cve = document.getElementById('f-cve').value.trim();
-  const vrt = document.getElementById('f-vrt').value;
-  const cvss = document.getElementById('f-cvss').value.trim();
-  const exposure = document.getElementById('f-exp').value;
-  const mission_tier = document.getElementById('f-tier').value;
-  const el = document.getElementById('res-body');
-  el.textContent = 'Evaluating Δt = τ_A − τ_D on Cloudflare Edge…';
-  const qs = new URLSearchParams({ repo, exposure, mission_tier });
-  if (cve) qs.set('cve', cve);
-  if (vrt) qs.set('vrt', vrt);
-  if (cvss) qs.set('cvss', cvss);
-  const r = await fetch('/api/v1/assess?' + qs.toString());
-  const d = await r.json();
-  if (!r.ok) { el.textContent = 'Error: ' + (d.error || r.status); return; }
-  const dt = d.delta_t, cv = d.carver_v;
-  const surv = dt.survival
-    ? \`\${(dt.survival.p_breach_14d_unmitigated*100).toFixed(1)}% → \${(dt.survival.p_breach_14d_guarded*100).toFixed(1)}% (-\${(dt.survival.relative_14d_risk_reduction*100).toFixed(1)}% risk)\`
-    : 'N/A (no EPSS)';
-  const safeRepoParts = String(d.target_repo || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  const safeCveSeg = encodeURIComponent(cve);
-  const badgeUrl = (cve && safeRepoParts.includes('/')) ? \`\${location.origin}/badge/\${safeRepoParts}/\${safeCveSeg}.svg\` : '';
-  const safeBadgeUrl = escHtml(badgeUrl);
-  el.innerHTML = \`
-    <div class="kpis">
-      <div class="kpi"><div class="kpi-lbl">Clock Margin (Δt)</div><div class="kpi-val \${escHtml(dt.status)}">\${escHtml(dt.delta_t_human)}</div><div style="font-size:10.5px;color:var(--muted);">\${escHtml(dt.delta_t_ci_human)}</div></div>
-      <div class="kpi"><div class="kpi-lbl">OODA Ratio (ρ)</div><div class="kpi-val \${escHtml(dt.status)}">\${Number(dt.rho).toFixed(2)}x \${escHtml(dt.status)}</div><div style="font-size:10.5px;color:var(--muted);">τ_A=\${escHtml(dt.tau_a_human)} vs τ_D=\${escHtml(dt.tau_d_human)}</div></div>
-      <div class="kpi"><div class="kpi-lbl">CISA SSVC</div><div class="kpi-val \${escHtml(cv.gov_cisa_ssvc_decision)}">\${escHtml(cv.gov_cisa_ssvc_decision)}\${cv.pre_exploit_tempo_deficit ? ' ⚠️' : ''}</div><div style="font-size:10.5px;color:var(--muted);">CARVER-V \${Number(cv.raw_total)}/30</div></div>
-      <div class="kpi"><div class="kpi-lbl">Mitigation Tempo</div><div class="kpi-val" style="color:#79c0ff;">MT:\${Number(d.mitigation_tempo.score)}/5</div><div style="font-size:10.5px;color:var(--muted);">CVSS \${Number(d.cvss.base_score)}</div></div>
-    </div>
-    <div class="vec-box">
-      <div><strong>CARVER-V:</strong> \${escHtml(cv.vector)}</div>
-      <div><strong>MT Overlay:</strong> \${escHtml(d.mt_overlay)}</div>
-      <div><strong>14d Survival (η=80%):</strong> \${escHtml(surv)}</div>
-      <div><strong>80% Action Now:</strong> <span style="color:#e6edf3;">\${escHtml(d.cwe.id)} — \${escHtml(d.mitigation_tempo.action)}</span></div>
-      \${badgeUrl ? \`<div style="margin-top:8px;"><img src="\${safeBadgeUrl}" alt="badge"> <code style="color:#8b9bb4;font-size:11px;">![](\${safeBadgeUrl})</code></div>\` : ''}
-    </div>
-  \`;
-}
-async function loadDashboard() {
-  const [h, b, k] = await Promise.all([
-    fetch('/api/v1/health').then(r => r.json()),
-    fetch('/api/v1/benchmarks').then(r => r.json()),
-    fetch('/api/v1/kev/recent').then(r => r.json()),
-  ]);
-  document.getElementById('health-pills').innerHTML = \`
-    <span class="pill">All-Time Ledger (1999–2026): \${escHtml((h.d1.ledger_count || 428094).toLocaleString())} scored</span>
-    <span class="pill">D1 KEVs: \${escHtml(h.d1.kev_count.toLocaleString())}</span>
-    <span class="pill">D1 Advisories: \${escHtml(h.d1.advisories_count.toLocaleString())}</span>
-    <span class="pill">Private R2 Vault: \${escHtml(h.r2.vault_bucket)} (\${h.r2.public_access ? 'PUBLIC' : 'LOCKED / KEY-GATED'})</span>
-  \`;
-  if (b.runs?.length) {
-    document.querySelector('#bench-tbl tbody').innerHTML = b.runs.map(r => \`
-      <tr>
-        <td><strong>\${escHtml(r.split_name)}</strong></td>
-        <td>\${escHtml(Number(r.total_cases).toLocaleString())}</td>
-        <td class="INSIDE">\${escHtml(r.kev_recall_pct)}%</td>
-        <td class="BEHIND">\${escHtml(r.cvss9_recall_pct ?? '37.1')}%</td>
-        <td class="INSIDE">\${escHtml(r.noise_compression_pct)}%</td>
-        <td>\${escHtml(r.v31_v40_parity_pct)}%</td>
-        <td>\${escHtml(Number(r.vrt_spearman).toFixed(4))}</td>
-      </tr>\`).join('');
-  }
-  if (k.items?.length) {
-    const kevTbody = document.querySelector('#kev-tbl tbody');
-    kevTbody.innerHTML = k.items.map(x => \`
-      <tr>
-        <td><strong>\${escHtml(x.cve_id)}</strong></td>
-        <td>\${escHtml(x.vendor)} · \${escHtml(x.product)}</td>
-        <td>\${escHtml(x.date_added)}</td>
-        <td class="\${x.ransomware_use === 'Known' ? 'ACT' : ''}">\${escHtml(x.ransomware_use)}</td>
-        <td>\${x.epss !== null && x.epss !== undefined ? escHtml((Number(x.epss)*100).toFixed(1)+'%') : '—'}</td>
-        <td><button class="preset-btn kev-score-btn" data-cve="\${escHtml(x.cve_id)}">Score</button></td>
-      </tr>\`).join('');
-  }
-}
-document.addEventListener('click', (ev) => {
-  const btn = ev.target && ev.target.closest ? ev.target.closest('.kev-score-btn') : null;
-  if (btn && btn.dataset.cve) {
-    setPreset('vercel/next.js', btn.dataset.cve, '', 'internet', 'prod');
-  }
-});
-loadDashboard();
-runAssess();
-
-let ledgerTag = 'infamy';
-let ledgerOffset = 0;
-const ledgerLimit = 25;
-let ledgerTimer = null;
-function setLedgerTab(tag, btn) {
-  ledgerTag = tag;
-  ledgerOffset = 0;
-  document.querySelectorAll('#ledger-tabs .tab-btn').forEach(b => b.classList.remove('active'));
-  if (btn) btn.classList.add('active');
-  searchLedger();
-}
-function debounceLedger() {
-  clearTimeout(ledgerTimer);
-  ledgerTimer = setTimeout(() => {
-    if (document.getElementById('l-q').value.trim() && ledgerTag === 'infamy') {
-      ledgerTag = '';
-      document.querySelectorAll('#ledger-tabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tag === ''));
-    }
-    ledgerOffset = 0;
-    searchLedger();
-  }, 220);
-}
-function resetAndSearchLedger() { ledgerOffset = 0; searchLedger(); }
-function pageLedger(dir) {
-  ledgerOffset = Math.max(0, ledgerOffset + dir * ledgerLimit);
-  searchLedger();
-}
-function loadFromLedger(entryId, cvssVec, cwe) {
-  if (entryId.startsWith('CVE-')) {
-    document.getElementById('f-cve').value = entryId;
-    document.getElementById('f-vrt').value = '';
-    document.getElementById('f-cvss').value = cvssVec.startsWith('CBS:') ? cvssVec.slice(4) : '';
-  } else {
-    document.getElementById('f-cve').value = '';
-    document.getElementById('f-vrt').value = '';
-    document.getElementById('f-cvss').value = cvssVec.startsWith('CBS:') ? cvssVec.slice(4) : cvssVec;
-  }
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  runAssess();
-}
-async function searchLedger() {
-  const tbody = document.querySelector('#ledger-tbl tbody');
-  const q = document.getElementById('l-q').value.trim();
-  const family = document.getElementById('l-fam').value;
-  const ssvc = document.getElementById('l-ssvc').value;
-  const year = document.getElementById('l-year').value.trim();
-  const qs = new URLSearchParams({ limit: String(ledgerLimit), offset: String(ledgerOffset) });
-  if (q) qs.set('q', q);
-  if (ledgerTag) qs.set('tag', ledgerTag);
-  if (family) qs.set('family', family);
-  if (ssvc) qs.set('ssvc', ssvc);
-  if (year) qs.set('year', year);
-  const t0 = performance.now();
-  const r = await fetch('/api/v1/ledger/search?' + qs.toString());
-  const d = await r.json();
-  const ms = Math.round(performance.now() - t0);
-  if (!r.ok) {
-    tbody.innerHTML = \`<tr><td colspan="5" class="BEHIND">Search error: \${escHtml(d.error || r.status)}</td></tr>\`;
-    return;
-  }
-  const items = d.items || [];
-  document.getElementById('ledger-meta').textContent = \`Matched \${(d.total ?? items.length).toLocaleString()} historical findings (\${ms}ms edge RTT · D1 SQL \${d.sql_ms ?? '<5'}ms)\`;
-  document.getElementById('l-page-info').textContent = items.length
-    ? \`Showing \${ledgerOffset + 1}–\${ledgerOffset + items.length} of \${(d.total ?? items.length).toLocaleString()}\`
-    : '0 matches';
-  document.getElementById('l-prev').disabled = ledgerOffset === 0;
-  document.getElementById('l-next').disabled = items.length < ledgerLimit;
-  if (!items.length) {
-    tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">No historical findings matched those filters. Try clearing tabs or searching another CVE / keyword.</td></tr>';
-    return;
-  }
-  tbody.innerHTML = items.map(x => {
-    const cvssCls = x.cvss_base >= 9.0 ? 'BEHIND' : (x.cvss_base >= 7.0 ? 'CONTESTED' : '');
-    const kevBadge = x.ransomware ? '<span class="badge-mini badge-kev">RANSOMWARE KEV</span>' : (x.in_kev ? '<span class="badge-mini badge-kev">CISA KEV</span>' : '');
-    return \`<tr>
-      <td style="max-width:370px;">
-        <div><strong>\${escHtml(x.entry_id)}</strong> <span class="badge-mini">\${escHtml(x.cvss_version)}</span><span class="badge-mini">\${escHtml(x.cwe)}</span>\${kevBadge}</div>
-        <div style="color:#d2dff0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;margin-top:2px;">\${escHtml(x.title)}</div>
-      </td>
-      <td>
-        <div>CVSS <span class="\${cvssCls}">\${Number(x.cvss_base).toFixed(1)}</span></div>
-        <div style="font-size:11px;color:var(--muted);">EPSS \${(Number(x.epss)*100).toFixed(2)}% · \${x.year}</div>
-      </td>
-      <td>
-        <div><span class="\${x.ssvc_prod}">\${escHtml(x.ssvc_prod)}</span> · <span class="\${x.ooda_prod}">\${escHtml(x.dt_prod_human)} \${escHtml(x.ooda_prod)}</span></div>
-        <div style="font-size:10.5px;color:var(--muted);">CARVER \${x.carver_prod}/30 (\${escHtml(x.vector_prod)})</div>
-      </td>
-      <td>
-        <div><span class="\${x.ssvc_hva}">\${escHtml(x.ssvc_hva)}</span> · <span class="\${x.ooda_hva}">\${escHtml(x.dt_hva_human)} \${escHtml(x.ooda_hva)}</span></div>
-        <div style="font-size:10.5px;color:var(--muted);">CARVER \${x.carver_hva}/30 (HVA MT:2)</div>
-      </td>
-      <td><button class="preset-btn" data-eid="\${escHtml(x.entry_id)}" data-vec="\${escHtml(x.cvss_vector)}" data-cwe="\${escHtml(x.cwe)}" onclick="loadFromLedger(this.dataset.eid,this.dataset.vec,this.dataset.cwe)">Re-Score ↑</button></td>
-    </tr>\`;
-  }).join('');
-}
-searchLedger();
-</script>
-</body>
-</html>`;
+function renderSitemapXml(origin) {
+  const base = escapeXml(origin.replace(/\/+$/, ""));
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${base}/</loc><priority>1.0</priority></url>
+  <url><loc>${base}/triage</loc><priority>0.9</priority></url>
+  <url><loc>${base}/ledger</loc><priority>0.9</priority></url>
+  <url><loc>${base}/docs</loc><priority>0.8</priority></url>
+</urlset>`;
 }
 
 export default {
@@ -1468,20 +1100,60 @@ export default {
     }
 
     try {
-      // 1. Observatory Web UI
-      if (path === "/" && request.method === "GET") {
-        return new Response(renderObservatoryHtml(url.origin), {
-          headers: {
-            ...hstsHeader,
-            "Content-Type": "text/html; charset=utf-8",
-            "Cache-Control": "public, max-age=60",
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY",
-            "Referrer-Policy": "no-referrer",
-            "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
-            "Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-          },
-        });
+      // 1. Multi-Page Observatory Web UI (/, /triage, /ledger, /docs + assets & redirects)
+      if (request.method === "GET") {
+        if (path === "/") {
+          return htmlResponse(renderHomePage(url.origin), hstsHeader);
+        }
+        if (path === "/triage" || path === "/triage/") {
+          return htmlResponse(renderTriagePage(url.origin), hstsHeader);
+        }
+        if (path === "/ledger" || path === "/ledger/") {
+          return htmlResponse(renderLedgerPage(url.origin), hstsHeader);
+        }
+        if (path === "/docs" || path === "/docs/") {
+          return htmlResponse(renderDocsPage(url.origin), hstsHeader);
+        }
+        if (path === "/playground" || path === "/playground/") {
+          return new Response(null, { status: 302, headers: { ...baseSecHeaders, Location: `/triage${url.search}` } });
+        }
+        if (path === "/about" || path === "/about/") {
+          return new Response(null, { status: 302, headers: { ...baseSecHeaders, Location: "/" } });
+        }
+        if (path === "/methodology" || path === "/methodology/") {
+          return new Response(null, { status: 302, headers: { ...baseSecHeaders, Location: "/docs#math" } });
+        }
+        if (path === "/api" || path === "/api/" || path === "/api/v1" || path === "/api/v1/") {
+          return new Response(null, { status: 302, headers: { ...baseSecHeaders, Location: "/docs#api" } });
+        }
+        if (path === "/favicon.svg") {
+          return new Response(FAVICON_SVG, {
+            headers: {
+              ...baseSecHeaders,
+              "Content-Type": "image/svg+xml; charset=utf-8",
+              "Cache-Control": "public, max-age=86400",
+              "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
+          });
+        }
+        if (path === "/robots.txt") {
+          return new Response(`User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`, {
+            headers: {
+              ...baseSecHeaders,
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+            },
+          });
+        }
+        if (path === "/sitemap.xml") {
+          return new Response(renderSitemapXml(url.origin), {
+            headers: {
+              ...baseSecHeaders,
+              "Content-Type": "application/xml; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+            },
+          });
+        }
       }
 
       // 2. Health & D1 / Private R2 Vault status

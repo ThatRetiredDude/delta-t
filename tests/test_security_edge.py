@@ -88,19 +88,27 @@ const badCwe = await worker.fetch(new Request("https://edge.example/api/v1/asses
 const badCve = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=a/b&cve=CVE-2024-1234%22%3E%3Cscript%3E"), env, ctx);
 const badRepo = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=a%22%3E%3Cimg%20src=x%3E&cvss=8.8"), env, ctx);
 const badRepoJson = await badRepo.json();
-const uiResp = await worker.fetch(new Request("https://edge.example/"), env, ctx);
-const uiHtml = await uiResp.text();
+const homeResp = await worker.fetch(new Request("https://edge.example/"), env, ctx);
+const triageResp = await worker.fetch(new Request("https://edge.example/triage"), env, ctx);
+const ledgerResp = await worker.fetch(new Request("https://edge.example/ledger"), env, ctx);
+const docsResp = await worker.fetch(new Request("https://edge.example/docs"), env, ctx);
+const homeHtml = await homeResp.text();
+const triageHtml = await triageResp.text();
+const ledgerHtml = await ledgerResp.text();
+const docsHtml = await docsResp.text();
 console.log(JSON.stringify({
   badCvssStatus: badCvss.status,
   badCweStatus: badCwe.status,
   badCveStatus: badCve.status,
   badRepoTarget: badRepoJson.target_repo,
-  hasInlineKevOnclick: uiHtml.includes("onclick=\\"setPreset('vercel/next.js','${x.cve_id}'"),
-  hasDelegatedKevBtn: uiHtml.includes("kev-score-btn") && uiHtml.includes("data-cve=\\"${escHtml(x.cve_id)}\\""),
-  escapesMtOverlay: uiHtml.includes("${escHtml(d.mt_overlay)}"),
-  escapesCweAction: uiHtml.includes("${escHtml(d.cwe.id)} — ${escHtml(d.mitigation_tempo.action)}"),
-  escapesBenchSplit: uiHtml.includes("${escHtml(r.split_name)}"),
-  escapesKevVendor: uiHtml.includes("${escHtml(x.vendor)} · ${escHtml(x.product)}"),
+  allPages200: homeResp.status === 200 && triageResp.status === 200 && ledgerResp.status === 200 && docsResp.status === 200,
+  hasInlineKevOnclick: triageHtml.includes("onclick=\\"setPreset('vercel/next.js','${x.cve_id}'"),
+  hasDelegatedKevBtn: triageHtml.includes("kev-score-btn") && triageHtml.includes("data-cve=\\"${escHtml(x.cve_id)}\\""),
+  escapesMtOverlay: triageHtml.includes("${escHtml(d.mt_overlay)}"),
+  escapesCweAction: triageHtml.includes("${escHtml(d.cwe.id)} — ${escHtml(d.mitigation_tempo.action)}"),
+  escapesBenchSplit: ledgerHtml.includes("${escHtml(r.split_name)}"),
+  escapesKevVendor: triageHtml.includes("${escHtml(x.vendor)} · ${escHtml(x.product)}"),
+  hasH1OnAllPages: homeHtml.includes("<h1") && triageHtml.includes("<h1") && ledgerHtml.includes("<h1") && docsHtml.includes("<h1"),
 }));
 """)
         self.assertEqual(res["badCvssStatus"], 400)
@@ -108,12 +116,14 @@ console.log(JSON.stringify({
         self.assertEqual(res["badCveStatus"], 400)
         self.assertNotIn("<", res["badRepoTarget"])
         self.assertNotIn('"', res["badRepoTarget"])
+        self.assertTrue(res["allPages200"])
         self.assertFalse(res["hasInlineKevOnclick"])
         self.assertTrue(res["hasDelegatedKevBtn"])
         self.assertTrue(res["escapesMtOverlay"])
         self.assertTrue(res["escapesCweAction"])
         self.assertTrue(res["escapesBenchSplit"])
         self.assertTrue(res["escapesKevVendor"])
+        self.assertTrue(res["hasH1OnAllPages"])
 
     def test_edge03_r2_vault_security_headers_traversal_size_and_cors(self) -> None:
         res = _run_node_harness("""
@@ -299,18 +309,41 @@ const env = {
 };
 const ctx = { waitUntil(p) { p.catch(() => {}); } };
 const ui = await worker.fetch(new Request("https://edge.example/"), env, ctx);
+const triage = await worker.fetch(new Request("https://edge.example/triage"), env, ctx);
+const ledger = await worker.fetch(new Request("https://edge.example/ledger"), env, ctx);
+const docs = await worker.fetch(new Request("https://edge.example/docs"), env, ctx);
+const fav = await worker.fetch(new Request("https://edge.example/favicon.svg"), env, ctx);
+const robots = await worker.fetch(new Request("https://edge.example/robots.txt"), env, ctx);
+const sitemap = await worker.fetch(new Request("https://edge.example/sitemap.xml"), env, ctx);
+const apiRedir = await worker.fetch(new Request("https://edge.example/api"), env, ctx);
 const badge = await worker.fetch(new Request("https://edge.example/badge/vercel/next.js/CVE-2025-29927.svg"), env, ctx);
 console.log(JSON.stringify({
   uiHeaders: Object.fromEntries(ui.headers.entries()),
+  triageHeaders: Object.fromEntries(triage.headers.entries()),
+  ledgerHeaders: Object.fromEntries(ledger.headers.entries()),
+  docsHeaders: Object.fromEntries(docs.headers.entries()),
+  favStatus: fav.status,
+  favCsp: fav.headers.get("Content-Security-Policy"),
+  robotsStatus: robots.status,
+  sitemapStatus: sitemap.status,
+  apiRedirStatus: apiRedir.status,
+  apiRedirLoc: apiRedir.headers.get("Location"),
   badgeHeaders: Object.fromEntries(badge.headers.entries()),
 }));
 """)
-        ui_h = res["uiHeaders"]
-        self.assertEqual(ui_h.get("x-content-type-options"), "nosniff")
-        self.assertEqual(ui_h.get("x-frame-options"), "DENY")
-        self.assertEqual(ui_h.get("referrer-policy"), "no-referrer")
-        self.assertIn("frame-ancestors 'none'", ui_h.get("content-security-policy", ""))
-        self.assertIn("geolocation=()", ui_h.get("permissions-policy", ""))
+        for hdr_key in ("uiHeaders", "triageHeaders", "ledgerHeaders", "docsHeaders"):
+            ui_h = res[hdr_key]
+            self.assertEqual(ui_h.get("x-content-type-options"), "nosniff")
+            self.assertEqual(ui_h.get("x-frame-options"), "DENY")
+            self.assertEqual(ui_h.get("referrer-policy"), "no-referrer")
+            self.assertIn("frame-ancestors 'none'", ui_h.get("content-security-policy", ""))
+            self.assertIn("geolocation=()", ui_h.get("permissions-policy", ""))
+        self.assertEqual(res["favStatus"], 200)
+        self.assertIn("sandbox", res["favCsp"] or "")
+        self.assertEqual(res["robotsStatus"], 200)
+        self.assertEqual(res["sitemapStatus"], 200)
+        self.assertEqual(res["apiRedirStatus"], 302)
+        self.assertEqual(res["apiRedirLoc"], "/docs#api")
         b_h = res["badgeHeaders"]
         self.assertEqual(b_h.get("x-content-type-options"), "nosniff")
         self.assertIn("sandbox", b_h.get("content-security-policy", ""))

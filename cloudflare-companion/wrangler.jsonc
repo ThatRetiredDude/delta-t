@@ -4,6 +4,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "delta-t",
   "main": "src/worker.mjs",
+  "workers_dev": false,
   "preview_urls": false,
   "routes": [
     { "pattern": "deltat.dev", "custom_domain": true },
@@ -11,6 +12,9 @@
   ],
   "compatibility_date": "2026-12-25",
   "compatibility_flags": ["nodejs_compat"],
+  "tail_consumers": [
+    { "service": "license-watcher" }
+  ],
   "observability": {
     "enabled": true,
     "logs": {

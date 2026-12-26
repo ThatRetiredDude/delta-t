@@ -2,7 +2,11 @@
 
 Edge companion for [`ThatRetiredDude/delta-t`](../README.md), keeping the core Python CLI & GitHub Action 100% standalone while adding:
 
-- **Interactive Observatory & Live Playground (`GET /`):** Zero-install browser calculator for `Δt = τ_A − τ_D`, `[Δt_p10 .. Δt_p90]`, `CARVER-V/MT`, and CISA SSVC.
+- **Multi-Page Observatory Web UI (`GET /`, `/triage`, `/ledger`, `/docs`):**
+  - `/` — Product overview, interactive Two-Clock Race (`τ_A` vs `τ_D`), `/MT` & `CARVER-V` explainer, Fusion Center architecture, and 60-second tabbed Quickstart.
+  - `/triage` — Zero-install live browser calculator for `Δt = τ_A − τ_D`, `[Δt_p10 .. Δt_p90]`, `CARVER-V/MT`, CISA SSVC, copyable SVG badges, and recent CISA KEV catalog.
+  - `/ledger` — Searchable 428,094-entry All-Time Historical Findings Explorer (`1999–2026`) and verified Census benchmarks.
+  - `/docs` — Operator glossary, CLI & exit code reference, Fusion Center BYO-LLM guide, GitHub Action YAML, and Edge API / R2 Vault reference.
 - **Searchable All-Time Historical Findings Ledger (`1999–2026`, `428,094` Entries / `856,188` Dual-Posture Assessments via `/api/v1/ledger/search` & `/api/v1/ledger/:id`):** Pre-scored SQLite B-tree + `FTS5` full-text search across every non-rejected CVE from 1999 to 2026 (CVSS v4.0, v3.1, v3.0, and 1999–2016 CVSS v2.0 via honest numeric `CBS`) plus all 254 official Bugcrowd VRT classes — featuring 1-click filters for **Hall of Infamy (`43`)**, **Silent Killers (`551` `CVSS < 7.0` exploited `ACT`/`ATTEND`)**, **Paper Tigers (`8,146` `CVSS >= 9.0` low-EPSS `TRACK`)**, **Ransomware KEVs**, and **Bugcrowd VRT (`P1–P5`)**.
 - **D1 Threat-Intel Mirror (`delta-t-intel`):** Sub-5ms lookups across `340,672` cached advisories, `340,002` FIRST.org EPSS scores, `1,867` CISA KEVs, and verified benchmark runs (`/api/v1/intel/:id`, `POST /api/v1/intel/batch`).
 - **Dynamic SVG Shield Badges (`GET /badge/:owner/:repo/:cve.svg`):** Live tempo & SSVC badges for GitHub READMEs and PRs.
