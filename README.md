@@ -6,6 +6,25 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Status: Alpha 0.3.0](https://img.shields.io/badge/Status-Pre--Beta%200.3.0-orange.svg)](SPEC.md)
+[![Live Ledger: 428k CVEs & VRTs](https://img.shields.io/badge/Historical_Ledger-428%2C094_Scored-0ea5e9.svg)](https://delta-t.phrdgjz6zd.workers.dev)
+
+<p align="center">
+  <img src="assets/delta-t-social-preview.png" alt="Δt — Defender Tempo vs. Adversary Exploit Velocity" width="840">
+</p>
+
+## Table of Contents
+- [Core Time-Margin Math ($\Delta t, \rho, \lambda$)](#core-time-margin-math)
+- [Two Ways to Adopt (`/MT` Overlay vs. `CARVER-V`)](#two-ways-to-adopt-trojan-horse-modularity)
+- [Key Capabilities in `0.3.0`](#key-capabilities-in-030)
+- [CLI Subcommands & Exit Codes](#cli-subcommands--exit-codes)
+- [Quickstart & Operating Modes (`1–7`)](#quickstart-zero-external-dependencies--pure-python-39)
+  - [6. Local-First Δt Fusion Center (`.env`, BYO-API Styles, DeepSeek & Effort Levels)](#6-local-first-δt-fusion-center-exploit-chain-discovery-byo-api-verifier--v2-escalation-alerts)
+  - [7. Optional Cloudflare Edge Companion & `428,094`-Entry Historical Explorer](#7-optional-cloudflare-edge-companion-d1--private-r2-vault--dynamic-badges)
+- [Documentation & Standards](#documentation--standards)
+
+---
+
+## Core Time-Margin Math
 
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
 
@@ -68,8 +87,21 @@ CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m
 - **Native Multi-Scanner Batch Triage (`delta-t batch --from ...`):** Auto-detects **Trivy, Grype, OSV-Scanner, GitHub Dependabot, `pip-audit`, SARIF v2.1.0, and JSONL/CVE lists** — scans the repo once, batch-queries FIRST.org EPSS (100 CVEs/call) + CISA KEV, collapses high-CVSS noise, and ranks findings warfighter-first.
 - **Dependency Reachability & `devDependency` Pruning:** Cross-checks manifests (`package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml`, `go.mod`) and live AST imports so `devDependencies` / test-only / unimported packages get deterministically pruned (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`).
 - **2D Policy Gates (`--fail-on` + `--fail-on-tempo`) & Pre-Exploit Tempo Deficit Alerts:** Exposes `[Δt_p10 .. Δt_p90]` confidence intervals, CISA KEV ransomware 15m velocity floors, and flags reachable `MT:1–2` repos that are `SSVC: TRACK` today but structurally `BEHIND` (`ρ <= 0.25x`) once a PoC drops.
-- **207-CWE Catalog + Native Bugcrowd VRT (`--vrt P1..P5 | idor | sqli | ...`):** Empirically calibrated and battle-tested across **`451,790` real evaluations (`339,423` unique CVEs from `2017–2026` + pre-2017 CISA KEV legends + `61,143` CVSS v4.0 advisories + `48,252` dual `v3.1↔v4.0` pairs + exhaustive Bugcrowd VRT × 12 postures)** — achieving **`99.26%` network KEV recall** (vs `38.95%` for `CVSS >= 9.0`), **`99.97%` non-safety high-CVSS/low-EPSS noise compression** (`117,460` cases), **`99.28%` metric-aligned `v3.1↔v4.0` SSVC parity**, **`96.78%` explicit CWE catalog coverage**, and **`0` crashes** at `62,359` assessments/sec (see [`benchmarks/README.md`](benchmarks/README.md)).
+- **207-CWE Catalog + Native Bugcrowd VRT (`--vrt P1..P5 | idor | sqli | ...`) & All-Time Historical Ledger (`1999–2026`):** Empirically calibrated across **`428,094` historical CVEs & Bugcrowd VRT leaves (`856,188` dual-posture assessments from `1999–2026`, including `61,228` CVSS v4.0, `251,550` CVSS v3.1, `43,084` CVSS v3.0, `71,978` CVSS v2.0 `CBS` findings, and `254` VRT classes)** — achieving **`99.26%` network KEV recall** (vs `38.95%` for `CVSS >= 9.0`), **`99.97%` non-safety high-CVSS/low-EPSS noise compression** (`117,460` cases), **`99.28%` metric-aligned `v3.1↔v4.0` SSVC parity**, **`96.78%` explicit CWE catalog coverage**, and **`0` crashes** at `62,359` assessments/sec (see [`benchmarks/README.md`](benchmarks/README.md)).
 - **Exact FIRST.org CVSS v4.0 MacroVector Engine (`EQ1–EQ6`)** + exact CVSS v3.0/v3.1 scoring, **SARIF v2.1.0** (`--format sarif` / `--sarif-out`), and reusable **GitHub Action (`action.yml`)** — 100% zero external dependencies.
+
+---
+
+## CLI Subcommands & Exit Codes
+
+| Command | Purpose | Policy Exit Codes |
+| :--- | :--- | :--- |
+| `delta-t assess` | Assess a single CVE, GHSA, CWE+CVSS, or Bugcrowd VRT against a repo/subpath (`text`, `json`, `sarif`, `markdown`, `--mt-only`) | `0` ok · `1` input error · `2` `--fail-on` / `--fail-on-tempo` breached |
+| `delta-t batch` | Ingest Trivy, Grype, OSV-Scanner, Dependabot, `pip-audit`, SARIF, or CVE lists in one repo scan & prune unreachable `devDependencies` | `0` ok · `1` input error · `2` `--fail-on` / `--fail-on-tempo` breached |
+| `delta-t manual` | Directly evaluate an explicit 7-axis `CARVER-V` + `MT` vector (`1–5` per axis) | `0` ok · `1` input error |
+| `delta-t ingest` | Persist a finding (`v1`) into the local Fusion Center SQLite ledger (`company → app → repo → surface`), auto-fusing every `N` submissions | `0` ok · `1` input error · `3` `--fail-on-escalation` (`v1 → v2` risk worsened) |
+| `delta-t fuse` | Run LLM-gated Exploit-Chain Fusion across a scope or full DB, rewrite affected reports to `v2+`, and fire Bold Red Escalation Alerts | `0` ok · `1` input error · `3` `--fail-on-escalation` (`v1 → v2` risk worsened) |
+| `delta-t ledger` | Query stored submissions, immutable `v1 → v2+` revision audit trails, and verified exploit chains | `0` ok · `1` input error |
 
 ---
 
@@ -179,6 +211,16 @@ Every `N` submissions (`--fuse-every N`, configurable per `surface`, `repo`, `ap
    - **Providers & Decoupled Wire Styles (`--llm-style` / `DELTA_T_LLM_STYLE`):** Native support for **Anthropic** (`ANTHROPIC_API_KEY`), **OpenAI** (`OPENAI_API_KEY`), **DeepSeek** (`DEEPSEEK_API_KEY` — both `/chat/completions` and `/anthropic/v1/messages`, plus `<think>...</think>` stripping for `deepseek-reasoner` / R1), **Gemini** (`GEMINI_API_KEY`), **Ollama** (`OLLAMA_HOST`), and any custom gateway/proxy URL across `openai-chat` (`/v1/chat/completions`), `openai-responses` (`/v1/responses`), `anthropic` (`/v1/messages`), or `gemini` (`:generateContent`).
    - **Reasoning Effort & Tuning (`--llm-effort` / `DELTA_T_LLM_EFFORT`):** `auto | none | low | medium | high | max` (maps automatically to OpenAI `reasoning_effort` / `reasoning.effort`, Anthropic Extended Thinking `budget_tokens`, DeepSeek `deepseek-reasoner` vs `deepseek-chat`, and Gemini `thinkingBudget`), plus `--llm-max-tokens`, `--llm-temperature`, `--llm-timeout`, and `DELTA_T_LLM_HEADERS` (see [`.env.example`](.env.example)).
    - Without LLM verification (`confidence >= 0.75`), `delta-t` fails closed — zero `v2` rewrites and zero false red alerts.
+
+| Provider (`--llm`) | Default Wire Style (`--llm-style`) | `.env` Key / Endpoint | `--llm-effort` (`low..max`) Mapping |
+| :--- | :--- | :--- | :--- |
+| `anthropic` | `anthropic` (`POST .../v1/messages`) | `ANTHROPIC_API_KEY` (+ optional `DELTA_T_LLM_URL`) | Extended Thinking `thinking.budget_tokens` (`1024..8192`, omits `temperature`) |
+| `openai` | `openai-chat` or `openai-responses` | `OPENAI_API_KEY` (+ optional `DELTA_T_LLM_URL`) | `reasoning_effort` (`/chat/completions`) or `reasoning.effort` (`/v1/responses`) |
+| `deepseek` | `openai-chat` or `anthropic` | `DEEPSEEK_API_KEY` (`api.deepseek.com` or `/anthropic`) | Selects `deepseek-reasoner` (`max_tokens >= 4096`) vs `deepseek-chat` + strips `<think>` |
+| `gemini` | `gemini` (`POST ...:generateContent`) | `GEMINI_API_KEY` (`x-goog-api-key` header) | `generationConfig.thinkingConfig.thinkingBudget` (`0..8192`) |
+| `ollama` | `openai-chat` | `OLLAMA_HOST` (default `http://localhost:11434`) | Local model (`llama3.1` / `deepseek-r1` with `<think>` brace-safe stripping) |
+| `custom` | Any (`openai-chat` / `openai-responses` / `anthropic` / `gemini`) | `DELTA_T_LLM_URL` + `DELTA_T_LLM_API_KEY` + `DELTA_T_LLM_HEADERS` | Follows selected `--llm-style` |
+
 3. **Step 3 — Deterministic Math Re-Score & Bold Red Escalation Gate:** The LLM **never picks a score** (preventing prompt-injection or vibes inflation). Once the LLM confirms the concrete handoff, `delta-t`'s exact FIRST.org CVSS v4.0 + `CARVER-V` engine computes `v2`, marks `v1` as `superseded`, records `v_diff` in `audit_trail["FUSION"]`, and fires an **ANSI Bold Red (`\033[1;31m`) escalation banner** (plus optional `--notify-webhook` and `--fail-on-escalation` exit code `3`).
 
 ```bash
