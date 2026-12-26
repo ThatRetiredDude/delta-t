@@ -14,7 +14,7 @@ This file defines the non-negotiable engineering, security, branching, and relea
   - `windows-latest` — Python `3.12`
 - **Merging `dev` → `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):**
   - The workflow reads `version` from [`pyproject.toml`](pyproject.toml) and verifies it matches [`src/delta_t/_version.py`](src/delta_t/_version.py) (fails closed on mismatch).
-  - If tag `v<version>` does **not** exist yet, the workflow runs the 6-job CI matrix, builds `delta_t-<ver>-py3-none-any.whl` + `.tar.gz` + `SHA256SUMS.txt` + SLSA Build Provenance Attestation, tags `v<version>`, updates the floating `v0` GitHub Action tag, publishes a GitHub Release (`prerelease: true` while `< 1.0.0`), and updates `ThatRetiredDude/homebrew-tap` (when `HOMEBREW_TAP_TOKEN` is configured).
+  - If tag `v<version>` does **not** exist yet, the workflow runs the 6-job CI matrix, builds `delta_t-<ver>-py3-none-any.whl` + `.tar.gz` + `SHA256SUMS.txt` + SLSA Build Provenance Attestation, tags `v<version>`, updates the floating `v0` GitHub Action tag, publishes a GitHub Release (`prerelease: true` while `< 1.0.0`), and automatically updates `Formula/delta-t.rb` in `ThatRetiredDude/homebrew-tap` via the repo-scoped `HOMEBREW_TAP_DEPLOY_KEY` SSH deploy key.
   - If tag `v<version>` **already exists** (e.g., docs-only or internal merges), the release job skips cleanly without failing.
 
 ---
@@ -82,7 +82,7 @@ git status -s
 ### Cutting a New Release (`dev` → `main`)
 1. On `dev`, bump `version` in `pyproject.toml`, `src/delta_t/_version.py`, `CITATION.cff`, `SPEC.md`, and `cloudflare-companion/wrangler.jsonc` (`APP_VERSION`).
 2. Open a PR from `dev` → `main` and wait for all 6 cross-OS CI matrix jobs to pass green.
-3. Merge the PR into `main`. `.github/workflows/release.yml` will automatically verify CI, build `.whl` / `.tar.gz` / `SHA256SUMS.txt`, attach SLSA provenance, tag `v<version>` + `v0`, publish the GitHub Pre-release, and update `ThatRetiredDude/homebrew-tap` (if `HOMEBREW_TAP_TOKEN` is set).
+3. Merge the PR into `main`. `.github/workflows/release.yml` will automatically verify CI, build `.whl` / `.tar.gz` / `SHA256SUMS.txt`, attach SLSA provenance, tag `v<version>` + `v0`, publish the GitHub Pre-release, and auto-update `Formula/delta-t.rb` in `ThatRetiredDude/homebrew-tap` via `HOMEBREW_TAP_DEPLOY_KEY`.
 
 ### Syncing Docs to GitHub Wiki
 ```bash
