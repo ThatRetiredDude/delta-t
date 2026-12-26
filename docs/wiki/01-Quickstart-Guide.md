@@ -16,12 +16,31 @@
 
 ## 1.1 Installation & Zero-Dependency Guarantee
 
-`delta-t` requires **only Python `>= 3.10`** (`pyproject.toml` declares `dependencies = []`). No `pip` dependency tree, compiled C extensions, or third-party SDKs are installed.
+`delta-t` requires **only Python `>= 3.10`** (`pyproject.toml` declares `dependencies = []`). No `pip` dependency tree, compiled C extensions, or third-party SDKs are installed — one universal `py3-none-any.whl` runs identically on **macOS, Linux, and Windows**.
 
+**macOS & Linux (Homebrew — Recommended):**
+```bash
+brew install ThatRetiredDude/tap/delta-t
+delta-t --version
+```
+
+**macOS, Linux & Windows (`uv` / `pipx` / `pip` from GitHub Release — no `git` required):**
+```bash
+# Isolated install with uv (creates native `delta-t` / `delta-t.exe` shim):
+uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+
+# Or with pipx:
+pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+
+# Or directly with pip:
+python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+```
+
+**From Source (Contributors / `dev` Branch):**
 ```bash
 git clone https://github.com/ThatRetiredDude/delta-t.git
 cd delta-t
-pip install -e .
+python -m pip install -e .
 delta-t --version
 ```
 

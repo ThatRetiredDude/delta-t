@@ -1,0 +1,178 @@
+name: Δt (delta-t) Automated Release & Homebrew Sync
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_prerelease:
+        description: "Mark GitHub Release as pre-release (auto-true while version < 1.0.0)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  check-version:
+    name: Check release version & tag gate
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      major_tag: ${{ steps.ver.outputs.major_tag }}
+      is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
+      should_release: ${{ steps.ver.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Verify pyproject.toml == _version.py and check existing tag
+        id: ver
+        shell: bash
+        run: |
+          python3 - <<'PYEOF'
+          import os, re, subprocess, tomllib
+          from pathlib import Path
+
+          pyproj = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          ver = str(pyproj["project"]["version"]).strip()
+          m = re.search(r'__version__\s*=\s*"([^"]+)"', Path("src/delta_t/_version.py").read_text(encoding="utf-8"))
+          if not m or m.group(1).strip() != ver:
+              raise SystemExit(f"Version mismatch: pyproject.toml={ver!r} vs src/delta_t/_version.py={m.group(1) if m else None!r}")
+
+          tag = f"v{ver}"
+          major = ver.split(".", 1)[0]
+          major_tag = f"v{major}"
+          is_pre = "true" if (major == "0" or any(tok in ver for tok in ("a", "b", "rc", "-"))) else "false"
+
+          exists = subprocess.run(
+              ["git", "ls-remote", "--exit-code", "--tags", "origin", f"refs/tags/{tag}"],
+              capture_output=True,
+              text=True,
+          ).returncode == 0
+          should_release = "false" if exists else "true"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={ver}\n")
+              fh.write(f"tag={tag}\n")
+              fh.write(f"major_tag={major_tag}\n")
+              fh.write(f"is_prerelease={is_pre}\n")
+              fh.write(f"should_release={should_release}\n")
+
+          print(f"version={ver} tag={tag} major_tag={major_tag} is_prerelease={is_pre} should_release={should_release}")
+          PYEOF
+
+  verify-matrix:
+    name: Cross-OS CI gate before release
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  publish-release:
+    name: Build wheel/sdist, attest & publish GitHub Release
+    needs: [check-version, verify-matrix]
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build universal wheel (.whl) and sdist (.tar.gz)
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir dist
+          (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+      - name: Verify built wheel installs cleanly with zero dependencies
+        run: |
+          python -m venv /tmp/verify-venv
+          /tmp/verify-venv/bin/pip install --no-deps dist/*.whl
+          /tmp/verify-venv/bin/delta-t assess --repo . --cwe CWE-89 --cvss 8.8 --offline --json >/dev/null
+      - name: Generate SLSA Build Provenance Attestation
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+      - name: Create version tag & update floating major tag
+        env:
+          TAG: ${{ needs.check-version.outputs.tag }}
+          MAJOR_TAG: ${{ needs.check-version.outputs.major_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push origin "refs/tags/${TAG}"
+          git tag -f "${MAJOR_TAG}" "${TAG}"
+          git push -f origin "refs/tags/${MAJOR_TAG}"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.check-version.outputs.tag }}
+          name: "Δt (delta-t) ${{ needs.check-version.outputs.tag }}"
+          prerelease: ${{ needs.check-version.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+      - name: Sync Homebrew formula in ThatRetiredDude/homebrew-tap (optional)
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          TARBALL_URL="https://github.com/ThatRetiredDude/delta-t/archive/refs/tags/${TAG}.tar.gz"
+          curl -fsSL "${TARBALL_URL}" -o /tmp/delta-t-src.tar.gz
+          TARBALL_SHA=$(sha256sum /tmp/delta-t-src.tar.gz | awk '{print $1}')
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/ThatRetiredDude/homebrew-tap.git" /tmp/homebrew-tap
+          mkdir -p /tmp/homebrew-tap/Formula
+          TARBALL_URL="${TARBALL_URL}" TARBALL_SHA="${TARBALL_SHA}" python3 - <<'PYEOF'
+          import os
+          from pathlib import Path
+
+          formula = f'''class DeltaT < Formula
+            include Language::Python::Virtualenv
+
+            desc "Defender vs. Attacker Time Margin (Δt = τ_A − τ_D) vulnerability triage CLI"
+            homepage "https://deltat.dev"
+            url "{os.environ["TARBALL_URL"]}"
+            sha256 "{os.environ["TARBALL_SHA"]}"
+            license "Apache-2.0"
+
+            depends_on "python@3.12"
+
+            def install
+              virtualenv_install_with_resources
+            end
+
+            test do
+              output = shell_output("#{{bin}}/delta-t assess --repo #{{prefix}} --cwe CWE-89 --cvss 8.8 --offline --json")
+              assert_match '"schema_version": "carver-v/1.0-draft"', output
+            end
+          end
+          '''
+          Path("/tmp/homebrew-tap/Formula/delta-t.rb").write_text(formula, encoding="utf-8")
+          PYEOF
+          cd /tmp/homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/delta-t.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "delta-t ${VERSION}"
+            git push origin HEAD
+          fi
