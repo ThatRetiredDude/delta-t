@@ -488,7 +488,7 @@ class TestCycle2SpecAuditRegressions(unittest.TestCase):
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("CONTESTED", readme)
         self.assertIn("0.67", readme)
-        self.assertIn("two different types of assholes. Legacy triage and warfighter", readme)
+        self.assertIn("two very different kinds of assholes: legacy compliance triage and warfighter tempo.", readme)
         self.assertIn("assets/delta-t-demo.png", readme)
 
     def test_startup_banner_and_as_is_boilerplate(self) -> None:

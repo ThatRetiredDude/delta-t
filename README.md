@@ -1,5 +1,5 @@
 # Δt (`delta-t`) — Defender vs. Attacker Time Margin
-**We are attempting to bridge the gap between two different types of assholes. Legacy triage and warfighter**
+**Bridging the gap between two very different kinds of assholes: legacy compliance triage and warfighter tempo.**
 
 > **Can your 80% containment guardrail land *before* an automated adversary exploits the bug?**
 > **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and CISA SSVC scoring — pure zero-dependency Python stdlib.**
