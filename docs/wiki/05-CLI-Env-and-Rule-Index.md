@@ -1,0 +1,182 @@
+# 05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All 96 Audit Rule IDs)
+
+[← CI/CD, Batch & Cloudflare](04-CI-CD-Batch-and-Cloudflare-Companion.md) · [Back to Wiki Home](Home.md)
+
+## Table of Contents
+- [5.1 A–Z Concept & Terminology Index](#51-az-concept--terminology-index)
+- [5.2 Complete CLI Subcommand & Flag Reference](#52-complete-cli-subcommand--flag-reference)
+- [5.3 Complete `.env` & Environment Variable Reference](#53-complete-env--environment-variable-reference)
+- [5.4 Exit Code Reference (`0`–`3`)](#54-exit-code-reference-03)
+- [5.5 Complete `audit_trail` Rule ID Index (All 96 Deterministic Rules)](#55-complete-audit_trail-rule-id-index-all-96-deterministic-rules)
+
+---
+
+## 5.1 A–Z Concept & Terminology Index
+
+- **Accessibility (`A`, `1–5`):** Target reachability axis combining CVSS `AV`/`PR`/`UI`, `--exposure`, and dependency reachability → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+- **Air-Gapped Mode (`--offline`):** Disables all outbound network calls; pairs with `--kev-file` → [§1.4](01-Quickstart-Guide.md#14-air-gapped--classified-enclave-mode---offline)
+- **Anti-Gaming Invariants:** AST & catalyst rules defeating decoy tests, comment/string spoofing, meme-star inflation, and `Low` coattail chain hitchhiking → [§2.5](02-Math-and-CARVER-V-Engine.md#25-multi-language-ast-code-inspection--anti-gaming-invariants), [§3.4](03-Fusion-Center-and-BYO-LLM.md#34-chain-roles-8-catalyst-transitions--anti-gaming-rules)
+- **Asset Archetype (`service` | `library` | `infra` | `cli`):** Auto-detected repository role determining blast-radius (`E`) signals → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+- **Bold Red Escalation Alert:** ANSI `\033[1;31m` banner / `[!CAUTION]` callout / webhook fired when an LLM-verified `v2` chain worsens risk → [§3.8](03-Fusion-Center-and-BYO-LLM.md#38-immutable-v1--v2-report-rewrites-bold-red-alerts--webhooks)
+- **Bugcrowd VRT (`--vrt`):** Native support for `P1`–`P5` and `254` VRT taxonomy IDs/aliases → [§1.3](01-Quickstart-Guide.md#13-bugcrowd-vrt--raw-cwe--cvss-triage-0-day--pentest-mode), [§2.7](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--254-bugcrowd-vrt-mappings)
+- **CARVER-V (`C, A, R, V, E, Rz` + `MT`):** Deterministic 7-axis target-centric vulnerability vector → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+- **CBS (`CBS:x.x/MT:y`):** Numeric-only CVSS Base Score token that never fabricates unknown CIA metrics → [§1.5](01-Quickstart-Guide.md#15-drop-in-standalone-mt-cvss-overlay---mt-only), [§2.6](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
+- **Chain Roles (`ENTRY_PIVOT`, `GUARD_BYPASS`, `CREDENTIAL_LEAK`, `TERMINAL_SINK`):** Deterministic CWE+CVSS role tags in the Fusion Center → [§3.4](03-Fusion-Center-and-BYO-LLM.md#34-chain-roles-8-catalyst-transitions--anti-gaming-rules)
+- **CISA KEV:** Known Exploited Vulnerabilities catalog (`BOD 22-01`), including ransomware campaign velocity floors (`15m`) → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
+- **CISA SSVC (`TRACK`, `TRACK*`, `ATTEND`, `ACT`):** Official 36-row Stakeholder-Specific Vulnerability Categorization tree (coined by CMU SEI / CERT/CC, adopted by CISA) → [§2.8](02-Math-and-CARVER-V-Engine.md#28-official-36-row-4-factor-cisa-ssvc-decision-tree)
+- **Criticality (`C`, `1–5`):** Mission value, Federal HVA status, safety impact, and AST-verified crown jewels → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+- **CVSS v4.0 MacroVectors (`EQ1–EQ6`):** Exact FIRST.org equivalence-class scoring engine → [§2.6](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
+- **DeepSeek (`deepseek-chat` / `deepseek-reasoner`):** Dual OpenAI & Anthropic wire-format support with brace-safe `<think>` stripping → [§3.7](03-Fusion-Center-and-BYO-LLM.md#37-deepseek-deepseek-chat--deepseek-reasoner--reasoning-effort---llm-effort)
+- **Delta-t ($\Delta t = \tau_A - \tau_D$):** Signed defender-vs-adversary clock margin in minutes → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
+- **Effect (`E`, `1–5`):** Operational blast radius across services, downstream consumers, or crossed trust boundaries → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+- **Effort Level (`--llm-effort`):** Unified reasoning control (`auto|none|low|medium|high|max`) across OpenAI, Anthropic, DeepSeek, and Gemini → [§3.7](03-Fusion-Center-and-BYO-LLM.md#37-deepseek-deepseek-chat--deepseek-reasoner--reasoning-effort---llm-effort)
+- **EPSS & Hazard Rate ($\lambda_{\text{day}}$):** FIRST.org 30-day exploitation probability transformed into continuous survival hazard → [§2.2](02-Math-and-CARVER-V-Engine.md#22-epss-survival-hazard--14-day-guardrail-risk-reduction)
+- **Eta ($\eta = 0.80$):** Containment guardrail hazard-reduction efficacy (`80%`) → [§2.2](02-Math-and-CARVER-V-Engine.md#22-epss-survival-hazard--14-day-guardrail-risk-reduction)
+- **Fusion Center (`ingest`, `fuse`, `ledger`):** Local SQLite multi-submission ledger and LLM-gated chain synthesizer → [Chapter 03](03-Fusion-Center-and-BYO-LLM.md)
+- **Guardrail Classes:** `edge-waf`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`, `rate-limit`, `code-rebuild-only` → [§2.7](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--254-bugcrowd-vrt-mappings)
+- **Mitigation Tempo (`MT:1–5`, $\tau_D$):** Repository speed to ship an 80% containment guardrail (`15m` to `30d`) → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
+- **OODA Status (`INSIDE`, `CONTESTED`, `BEHIND`):** Tempo dominance regime from $\rho = \tau_A / \tau_D$ → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
+- **Pre-Exploit Tempo Deficit:** Early warning for reachable `MT:1–2` repos that are `TRACK` today but `BEHIND` once a PoC drops → [§2.3](02-Math-and-CARVER-V-Engine.md#23-uncertainty-confidence-intervals--pre-exploit-tempo-deficit)
+- **Reachability Pruning:** Automatic `devDependency` and unimported package dampening in `delta-t batch` → [§4.4](04-CI-CD-Batch-and-Cloudflare-Companion.md#44-multi-scanner-batch-ingestion--devdependency-reachability-pruning)
+- **Recognizability (`Rz`, `1–5`):** Machine/scanner/LLM discoverability of the target flaw → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+- **Recuperability (`R`, `1–5`):** Irreversibility of compromise (`5` = key burn/exfil; `1` = stateless restart) → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+- **Rho ($\rho = \tau_A / \tau_D$):** Dimensionless OODA dominance ratio → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
+- **SARIF v2.1.0 (`--sarif-out`):** Static Analysis Results Interchange Format output for GitHub Code Scanning → [§4.3](04-CI-CD-Batch-and-Cloudflare-Companion.md#43-sarif-v210--github-code-scanning-integration)
+- **Vulnerability (`V`, `1–5`):** Technical weaponization speed from CWE, CVSS complexity/automatability, EPSS, KEV, and PoC → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+- **Wire Styles (`--llm-style`):** Decoupled HTTP payload formats (`openai-chat`, `openai-responses`, `anthropic`, `gemini`) → [§3.6](03-Fusion-Center-and-BYO-LLM.md#36-decoupled-wire-styles-openai-chat-openai-responses-anthropic-gemini)
+
+---
+
+## 5.2 Complete CLI Subcommand & Flag Reference
+
+### Common Assessment Flags (`assess`, `batch`, `ingest`)
+| Flag | Values / Type | Description |
+| :--- | :--- | :--- |
+| `--repo` | `owner/repo` \| URL \| path | Target repository or endpoint URL |
+| `--path` | subpath | Scope code/crown-jewel inspection to a monorepo directory |
+| `--cve` / `--ghsa` | ID | Live CVE or GHSA advisory enrichment |
+| `--vrt` | `P1..P5` \| VRT ID | Bugcrowd VRT priority or taxonomy alias (`idor`, `sqli`, `ssrf`, ...) |
+| `--cwe` | `CWE-89[,CWE-20]` | Single or comma-separated multi-CWE composite |
+| `--cvss` | vector \| float | CVSS v3.0 / v3.1 / v4.0 vector string or numeric Base Score (`CBS`) |
+| `--asset-type` | `auto\|service\|library\|infra\|cli` | Override auto-detected asset archetype |
+| `--package` | `ecosystem:name` | Package registry override (`pypi:requests`, `npm:lodash`, `cargo:serde`) |
+| `--exposure` | `auto\|internet\|auth-internet\|internal\|airgapped` | Runtime network exposure posture |
+| `--mission-tier` | `auto\|hvasset\|prod\|internal\|sandbox` | Asset mission criticality (`hvasset` = Federal HVA / FISMA High) |
+| `--data` | `auto\|secrets-pii\|regulated\|standard\|public` | Data classification processed by target |
+| `--epss` | `0.0..1.0` | Explicit FIRST EPSS 30-day probability override |
+| `--kev` / `--ransomware` | flag | Confirm CISA KEV listing / KEV ransomware campaign use |
+| `--poc` / `--waf` | flag | Confirm public/verified PoC / confirm edge WAF or feature-flag guardrail |
+| `--kev-file` | file path | Local CISA KEV JSON catalog for `--offline` enclaves |
+| `--intel-mirror` | base URL | Opt-in Cloudflare D1 mirror URL for 1-round-trip KEV+EPSS lookup |
+| `--telemetry` | flag (`assess` only) | Opt-in anonymous zero-PII CWE/MT calibration ping (off by default) |
+| `--offline` / `--no-cache` | flag | Air-gapped zero-network mode / bypass `~/.cache/delta-t` |
+| `--mt-overlay-mode` | `hybrid\|prefix\|compat` | Numeric `CBS` `/MT` token format (`assess` & `batch`) |
+| `--cvss-version` | `3.0\|3.1\|4.0` | Prefix version used only in `compat` mode (`assess` & `batch`) |
+| `--mt-only` | flag (`assess` only) | Output standalone Mitigation Tempo overlay only |
+| `--format` / `--json` | `text\|json\|sarif\|markdown` | Output renderer (`ingest`/`fuse`/`ledger` support `text\|json\|markdown`) |
+| `--sarif-out` | file path | Write SARIF v2.1.0 file alongside stdout (`assess` & `batch`) |
+| `--fail-on` | `ACT\|ATTEND\|TRACK*\|TRACK` | Exit `2` if CISA SSVC meets or exceeds threshold (`assess` & `batch`) |
+| `--fail-on-tempo` | `BEHIND\|CONTESTED` | Exit `2` if OODA tempo status meets or exceeds threshold (`assess` & `batch`) |
+| `--no-banner` | flag | Suppress centered `Δt` ASCII startup banner |
+
+### Batch-Only Flag (`delta-t batch`)
+- `--from` / `--input <path>`: Path to Trivy, Grype, OSV-Scanner, Dependabot, `pip-audit`, SARIF v2.1.0, JSONL, or CVE list file.
+
+### Manual-Only Flags (`delta-t manual`)
+- `-C`, `-A`, `-R`, `-V`, `-E`, `-Rz`, `-MT` (each required integer `1..5`), plus `--epss`, `--kev`, `--poc`, `--json`, `--no-banner`.
+
+### Fusion Center Flags (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`)
+| Flag | Subcommands | Description |
+| :--- | :---: | :--- |
+| `--db <path>` | `ingest`, `fuse`, `ledger` | SQLite ledger path (default: `~/.local/share/delta-t/fusion.db`) |
+| `--from-advisory <md>` | `ingest` | Parse CWE, CVSS, VRT, repo, surface, title, and summary from Markdown advisory |
+| `--strip-chains` | `ingest` | Strip pre-written `Exploit Chain` sections from `--from-advisory` (blind triage) |
+| `--id <sub_id>` | `ingest`, `ledger` | Custom submission ID on `ingest`; full revision audit inspection on `ledger` |
+| `--external-ref <ref>` | `ingest` | External bug-bounty / PR / ticket identifier |
+| `--company`, `--app`, `--surface` | `ingest`, `ledger` | Hierarchical scope tags (`ledger` filters by `--company`, `--app`, `--repo`) |
+| `--title`, `--summary` | `ingest` | Submission title and technical description |
+| `--fuse-every <N>` | `ingest` | Trigger auto-fusion every `N` submissions in `--fuse-scope` (default `5`; `0` = off) |
+| `--fuse-scope` / `--scope-level` | `ingest` / `fuse` | Scope level: `surface` · `repo` (default) · `app` · `company` |
+| `--scope <val>` | `fuse` | Target scope value (e.g. `anthropics/scone-bench`); omit to fuse all repos |
+| `--llm` | `ingest`, `fuse` | `auto` (default) · `anthropic` · `openai` · `deepseek` · `gemini` · `ollama` · `custom` · `none` |
+| `--llm-url <url>` | `ingest`, `fuse` | Custom endpoint or base URL override for any provider/proxy |
+| `--llm-style` | `ingest`, `fuse` | `auto` · `openai-chat` · `openai-responses` · `anthropic` · `gemini` |
+| `--llm-model <name>` | `ingest`, `fuse` | Model name override (e.g. `deepseek-reasoner`, `claude-sonnet-4-20250514`, `gpt-4o`) |
+| `--llm-effort` | `ingest`, `fuse` | `auto` · `none` · `low` · `medium` · `high` · `max` |
+| `--llm-max-tokens <int>` | `ingest`, `fuse` | Max output tokens override |
+| `--llm-temperature <float>` | `ingest`, `fuse` | Sampling temperature override |
+| `--llm-timeout <sec>` | `ingest`, `fuse` | HTTP timeout in seconds for LLM verification calls |
+| `--env-file <path>` | `ingest`, `fuse` | Explicit `.env` path override |
+| `--non-interactive` | `ingest`, `fuse` | Never prompt on TTY when LLM credentials are missing |
+| `--report-dir <dir>` | `ingest`, `fuse` | Write `.v1.json` and `.v2.json` report files to disk |
+| `--notify-webhook <url>` | `ingest`, `fuse` | Send `#EF4444` escalation payload to Slack/Discord/Teams/generic webhook |
+| `--fail-on-escalation` | `ingest`, `fuse` | Exit `3` when an LLM-verified chain rewrites a report to `v2+` with worsened risk |
+| `--escalated-only` | `ledger` | Filter ledger view to submissions rewritten to `v2+` |
+| `--color` | `ingest`, `fuse`, `ledger` | `always` (default) · `auto` · `never` for ANSI Bold Red escalation alerts |
+
+---
+
+## 5.3 Complete `.env` & Environment Variable Reference
+
+| Variable | Purpose |
+| :--- | :--- |
+| `DELTA_T_LLM_PROVIDER` | Default provider (`auto`, `anthropic`, `openai`, `deepseek`, `gemini`, `ollama`, `custom`, `none`) |
+| `DELTA_T_LLM_STYLE` | Decoupled wire protocol (`auto`, `openai-chat`, `openai-responses`, `anthropic`, `gemini`) |
+| `DELTA_T_LLM_URL` | Endpoint or base URL override across any provider or corporate AI gateway |
+| `DELTA_T_LLM_API_KEY` | Generic Bearer / API key for custom endpoints or proxies |
+| `ANTHROPIC_API_KEY` | Anthropic Messages API key |
+| `OPENAI_API_KEY` | OpenAI Chat / Responses API key |
+| `DEEPSEEK_API_KEY` | DeepSeek API key (`api.deepseek.com` OpenAI or Anthropic format) |
+| `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Google Gemini API key (sent via `x-goog-api-key` header) |
+| `OLLAMA_HOST` | Local Ollama server base URL (e.g. `http://localhost:11434`) |
+| `DELTA_T_LLM_MODEL` | Default model override |
+| `DELTA_T_LLM_EFFORT` | Reasoning effort (`auto`, `none`, `low`, `medium`, `high`, `max`) |
+| `DELTA_T_LLM_MAX_TOKENS` | Max completion/output tokens override |
+| `DELTA_T_LLM_TEMPERATURE` | Sampling temperature (default `0.0`; auto-omitted when thinking requires) |
+| `DELTA_T_LLM_TIMEOUT` | HTTP request timeout in seconds (default `30`; auto-raised to `60` for reasoners) |
+| `DELTA_T_LLM_HEADERS` | JSON object of extra HTTP headers (e.g. `'{"cf-aig-authorization":"Bearer ..."}'`) |
+| `DELTA_T_MIN_CHAIN_CONFIDENCE` | Minimum LLM confidence in `[0.0, 1.0]` required to commit a `v2` chain (default `0.75`) |
+| `DELTA_T_NOTIFY_WEBHOOK` | Default webhook URL for Bold Red `v2` escalation notifications |
+| `GITHUB_TOKEN` / `NVD_API_KEY` | Optional tokens used by `delta-t assess` / `batch` live advisory enrichment |
+| `XDG_DATA_HOME` / `NO_COLOR` | Base path override for `delta-t/fusion.db` / disable ANSI color when `--color auto` |
+
+---
+
+## 5.4 Exit Code Reference (`0`–`3`)
+
+| Exit Code | Meaning |
+| :---: | :--- |
+| **`0`** | Assessment / ingestion / fusion succeeded with no breached policy gates |
+| **`1`** | Invalid CLI arguments, malformed CVSS/EPSS/VRT input, or unreadable file |
+| **`2`** | Breached `--fail-on` (CISA SSVC threshold) or `--fail-on-tempo` (OODA tempo gate) |
+| **`3`** | Breached `--fail-on-escalation` (Fusion Center `v1 → v2+` chain worsened risk posture) |
+
+---
+
+## 5.5 Complete `audit_trail` Rule ID Index (All 96 Deterministic Rules)
+
+Every `delta-t` JSON report records exact rule firings under `audit_trail`:
+
+### `C` — Criticality (`15` Rules)
+`C-BASE` (baseline `2`), `C-CROWN` (AST-verified auth/kms/billing/iam/pii crown jewels), `C-DATA-PII` (`secrets-pii` floor `4`), `C-DATA-REG` (`regulated` floor `4`), `C-HVA` (Federal HVA `5`), `C-INT` (internal asset baseline), `C-LIB-REACH` (high GitHub dependent reach), `C-PROD` (production service floor `3`), `C-PUB-LIB` (public library baseline `3`), `C-REG-HIGH` (`>= 1M` 30d registry downloads → `5`), `C-REG-MED` (`>= 50k` 30d downloads → `4`), `C-SAFETY` (`CVSS v4.0` physical/safety impact → `5`), `C-SAFETY-OVERRIDE` (safety overrides sandbox cap), `C-SANDBOX` (sandbox cap `1`), `C-SANDBOX-PII` (sandbox holding real secrets/PII floor `3`).
+
+### `A` — Accessibility (`14` Rules)
+`A-CBS-EST` (numeric `CBS` exposure fallback), `A-CVSS-AV` (base Attack Vector `N/A/L/P`), `A-CVSS-PRH` (`PR:H` `-1`), `A-CVSS-PRL-UI` (`PR:L` + `UI` cap `3`), `A-CVSS-UI` (`UI:R/A` `-1`), `A-CVSS-UIP` (`PR:N` + `UI:P` cap `4`), `A-DEV-DEP-ONLY` (`devDependency`-only cap `2`), `A-EXP-AIRGAP` (air-gapped cap `1`), `A-EXP-AUTH` (authenticated internet cap `4`), `A-EXP-INET` (internet reachability), `A-EXP-INT` (internal network cap `3`), `A-INV-ADJ` (`AV:A` cap `4`), `A-INV-LOCAL` (`AV:L/P` hard cap `3`), `A-PKG-UNIMPORTED` (unimported dependency `-1`).
+
+### `R` — Recuperability (`12` Rules)
+`R-CBS-PRESERVE` (numeric `CBS` preserves CWE DoS vs exfil floor), `R-CVSS-AVAIL` (pure Availability DoS cap `2`), `R-CVSS-CH` (`C:H` irreversible exfil `5`), `R-CVSS-CIH` (`C:H`+`I:H` full compromise `5`), `R-CVSS-LOW-CIA` (`Low`-only CIA cap `2`), `R-CVSS-LOW-NOCONF` (`C:N` + `I:L` cap `2`), `R-CVSS-ZERO` (zero CIA impact `1`), `R-CVSS4-RA` (`R:A` automatic recovery `-1`), `R-CVSS4-RI` (`R:I` irrecoverable `5`), `R-CVSS4-RU` (`R:U` user recovery floor `4`), `R-CWE` (CWE recuperability prior), `R-DATA-PII` (`secrets-pii` exfil floor `5`).
+
+### `V` — Vulnerability (`12` Rules)
+`V-ACTIVE` (CISA KEV or `E:A/H/F` → `5`), `V-CVSS-COMPLEX` (`AC:H` or `AT:P` `-1`), `V-CVSS-ZERO` (zero CIA `1`), `V-CVSS4-AUN` (`AU:N` non-automatable cap), `V-CVSS4-AUY` (`AU:Y` automatable `+1`), `V-CWE` (CWE weaponization prior), `V-EPSS-ELEV` (`EPSS >= 0.10` `+1`), `V-EPSS-HIGH` (`EPSS >= 0.50` `+2`), `V-EPSS-LOW` (`EPSS < 0.01` without KEV/PoC `-1`), `V-EPSS-PCT95` (`>= 95th` EPSS percentile floor `4`), `V-KEV-RANSOMWARE` (confirmed ransomware KEV → `5` + `15m` velocity floor), `V-POC` (verified PoC floor `4`/`5`).
+
+### `E` — Effect (`14` Rules)
+`E-CVSS-LOW-CIA` (minor `Low`-only CIA cap `2`), `E-CVSS-ZERO` (zero CIA `1`), `E-CWE` (CWE blast floor), `E-DEV-DEP-ONLY` (`devDependency`-only cap `2`), `E-HVA` (Federal HVA service `5`), `E-PROD-DATA` (regulated/secrets prod floor `4`), `E-REG-HIGH` (`>= 1M` 30d library downloads `5`), `E-REG-MED` (`>= 50k` 30d downloads `4`), `E-SAFETY` (physical/safety impact `5`), `E-SANDBOX` (sandbox cap `1`), `E-SCOPE` (`S:C` or `SC/SI/SA:H` cross-boundary `+1`), `E-SUB-LOW` (minor subsequent `SC:L` guard), `E-SUPPLY-HIGH` (high clone/fork library reach), `E-SUPPLY-MED` (moderate library reach).
+
+### `RZ` — Recognizability (`7` Rules)
+`RZ-CWE` (CWE scanner/LLM discoverability prior), `RZ-FEED` (public KEV/PoC threat-feed indexing → `5`), `RZ-PRIVATE` (private repo `-1`), `RZ-PUBLIC` (public repo `+1`), `RZ-RANSOMWARE` (ransomware kit indexing `5`), `RZ-TRAFFIC` (high public clone/star visibility `+1`), `RZ-VIS-UNK` (offline local checkout unknown visibility `0`).
+
+### `MT` — Mitigation Tempo (`14` Rules)
+`MT-BASE` (baseline `2`), `MT-CAP-MEM` (memory-safety CWE cap `3` without rapid canary), `MT-CAP-REBUILD` (`code-rebuild-only` CWE cap `4`, or `3` without CI tests), `MT-CD` (verified CD deploy workflow `+1`), `MT-CI-NO-TESTS` (CI workflow present without test runner execution `0`), `MT-CI-TESTS` (verified CI test execution `+1`), `MT-COLD` (`> 180d` dormant repo `-1`), `MT-CVSS4-REH` (`CVSS v4.0 RE:H` high response effort `-1`), `MT-GUARD-MISMATCH` (repo has guardrails incompatible with this CWE `0`), `MT-GUARDRAIL` (verified CWE-compatible guardrail `+1` / floor `4–5`), `MT-RECENCY-UNK` (offline unknown push recency `0`), `MT-TESTS` (AST-verified test suite `+1`), `MT-WAF-OVERRIDE` (explicit `--waf` compatible with CWE), `MT-WARM` (recent push/release cadence).
+
+### `FUSION` — Exploit-Chain Catalyst Rules (`8` Rules)
+`CHAIN-BYPASS-TO-LEAK`, `CHAIN-BYPASS-TO-SINK`, `CHAIN-LEAK-TO-BYPASS`, `CHAIN-LEAK-TO-SINK`, `CHAIN-MULTI-BYPASS`, `CHAIN-PIVOT-TO-BYPASS`, `CHAIN-PIVOT-TO-LEAK`, `CHAIN-PIVOT-TO-SINK`.

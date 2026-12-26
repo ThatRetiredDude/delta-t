@@ -1,0 +1,103 @@
+# Δt (`delta-t`) Comprehensive Wiki & Operator Manual
+
+> **Defender Tempo ($\tau_D$) vs. Adversary Exploit Velocity ($\tau_A$)**
+> Bridging legacy compliance vulnerability triage (`CVSS`, `VRT`, `EPSS`, `KEV`) and warfighter OODA-loop containment (`CARVER-V`, `/MT:1–5`, `CISA SSVC`, and LLM-verified multi-finding exploit-chain fusion) — **100% zero-dependency Python `>=3.9` stdlib** under the **Apache-2.0 License** by `@ThatRetiredDude`.
+
+---
+
+## Master Table of Contents
+
+1. **[01 — Quickstart Guide (5 Minutes to First Triage)](01-Quickstart-Guide.md)**
+   - [1.1 Installation & Zero-Dependency Guarantee](01-Quickstart-Guide.md#11-installation--zero-dependency-guarantee)
+   - [1.2 Live CVE / GHSA Point-and-Shoot Assessment](01-Quickstart-Guide.md#12-live-cve--ghsa-point-and-shoot-assessment)
+   - [1.3 Bugcrowd VRT & Raw CWE + CVSS Triage (0-Day / Pentest Mode)](01-Quickstart-Guide.md#13-bugcrowd-vrt--raw-cwe--cvss-triage-0-day--pentest-mode)
+   - [1.4 Air-Gapped / Classified Enclave Mode (`--offline`)](01-Quickstart-Guide.md#14-air-gapped--classified-enclave-mode---offline)
+   - [1.5 Drop-In Standalone `/MT` CVSS Overlay (`--mt-only`)](01-Quickstart-Guide.md#15-drop-in-standalone-mt-cvss-overlay---mt-only)
+   - [1.6 Multi-Scanner Batch Triage (`delta-t batch`)](01-Quickstart-Guide.md#16-multi-scanner-batch-triage-delta-t-batch)
+   - [1.7 3-Command Fusion Center Setup (`ingest` → `fuse` → `ledger`)](01-Quickstart-Guide.md#17-3-command-fusion-center-setup-ingest--fuse--ledger)
+   - [1.8 Output Formats (`text`, `json`, `sarif`, `markdown`)](01-Quickstart-Guide.md#18-output-formats-text-json-sarif-markdown)
+2. **[02 — Time-Margin Math, CARVER-V & CISA SSVC Engine](02-Math-and-CARVER-V-Engine.md)**
+   - [2.1 Core Clock Equations ($\tau_D, \tau_A, \Delta t, \rho$)](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
+   - [2.2 EPSS Survival Hazard ($\lambda_{\text{day}}$) & 14-Day Guardrail Risk Reduction ($\eta = 0.80$)](02-Math-and-CARVER-V-Engine.md#22-epss-survival-hazard--14-day-guardrail-risk-reduction)
+   - [2.3 Uncertainty Confidence Intervals (`[Δt_p10 .. Δt_p90]`) & Pre-Exploit Tempo Deficit](02-Math-and-CARVER-V-Engine.md#23-uncertainty-confidence-intervals--pre-exploit-tempo-deficit)
+   - [2.4 The 7 Axes of `CARVER-V/MT` (`C`, `A`, `R`, `V`, `E`, `Rz`, `MT`)](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
+   - [2.5 Multi-Language AST Code Inspection & Anti-Gaming Invariants](02-Math-and-CARVER-V-Engine.md#25-multi-language-ast-code-inspection--anti-gaming-invariants)
+   - [2.6 CVSS v3.0 / v3.1 / v4.0 (`EQ1–EQ6`) & Numeric `CBS` Modes](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
+   - [2.7 207-CWE Guardrail Feasibility Catalog & 254 Bugcrowd VRT Mappings](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--254-bugcrowd-vrt-mappings)
+   - [2.8 Official 36-Row 4-Factor CISA SSVC Decision Tree](02-Math-and-CARVER-V-Engine.md#28-official-36-row-4-factor-cisa-ssvc-decision-tree)
+3. **[03 — Δt Fusion Center & BYO-API LLM Chain Verifier](03-Fusion-Center-and-BYO-LLM.md)**
+   - [3.1 Why Single-Finding Triage Misses Compound Chains](03-Fusion-Center-and-BYO-LLM.md#31-why-single-finding-triage-misses-compound-chains)
+   - [3.2 4-Tier Asset Scope Hierarchy (`company → app → repo → surface`)](03-Fusion-Center-and-BYO-LLM.md#32-4-tier-asset-scope-hierarchy-company--app--repo--surface)
+   - [3.3 Fail-Closed 3-Step Chain Sandwich ("LLM Decides the Link, Math Decides the Score")](03-Fusion-Center-and-BYO-LLM.md#33-fail-closed-3-step-chain-sandwich)
+   - [3.4 Chain Roles, 8 Catalyst Transitions & Anti-Gaming Rules](03-Fusion-Center-and-BYO-LLM.md#34-chain-roles-8-catalyst-transitions--anti-gaming-rules)
+   - [3.5 Where All to Set Your LLM Endpoint & API Key (6 Precedence Tiers)](03-Fusion-Center-and-BYO-LLM.md#35-where-all-to-set-your-llm-endpoint--api-key-6-precedence-tiers)
+   - [3.6 Decoupled Wire Styles (`openai-chat`, `openai-responses`, `anthropic`, `gemini`)](03-Fusion-Center-and-BYO-LLM.md#36-decoupled-wire-styles-openai-chat-openai-responses-anthropic-gemini)
+   - [3.7 DeepSeek (`deepseek-chat` & `deepseek-reasoner`) & Reasoning Effort (`--llm-effort`)](03-Fusion-Center-and-BYO-LLM.md#37-deepseek-deepseek-chat--deepseek-reasoner--reasoning-effort---llm-effort)
+   - [3.8 Immutable `v1 → v2+` Report Rewrites, Bold Red Alerts & Webhooks](03-Fusion-Center-and-BYO-LLM.md#38-immutable-v1--v2-report-rewrites-bold-red-alerts--webhooks)
+   - [3.9 SQLite Ledger Schema (`fusion.db` → Cloudflare `D1` Portable)](03-Fusion-Center-and-BYO-LLM.md#39-sqlite-ledger-schema-fusiondb--cloudflare-d1-portable)
+4. **[04 — CI/CD GitHub Action, Multi-Scanner Batch & Cloudflare Companion](04-CI-CD-Batch-and-Cloudflare-Companion.md)**
+   - [4.1 Reusable GitHub Action (`action.yml`) Reference](04-CI-CD-Batch-and-Cloudflare-Companion.md#41-reusable-github-action-actionyml-reference)
+   - [4.2 2D Policy Gates (`--fail-on` SSVC + `--fail-on-tempo` OODA)](04-CI-CD-Batch-and-Cloudflare-Companion.md#42-2d-policy-gates---fail-on-ssvc----fail-on-tempo-ooda)
+   - [4.3 SARIF v2.1.0 & GitHub Code Scanning Integration](04-CI-CD-Batch-and-Cloudflare-Companion.md#43-sarif-v210--github-code-scanning-integration)
+   - [4.4 Multi-Scanner Batch Ingestion & `devDependency` Reachability Pruning](04-CI-CD-Batch-and-Cloudflare-Companion.md#44-multi-scanner-batch-ingestion--devdependency-reachability-pruning)
+   - [4.5 Optional Cloudflare Edge Companion (`D1`, Private `R2` Vault, SVG Badges & `428,094`-Entry Explorer)](04-CI-CD-Batch-and-Cloudflare-Companion.md#45-optional-cloudflare-edge-companion)
+5. **[05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All 96 Audit Rule IDs)](05-CLI-Env-and-Rule-Index.md)**
+   - [5.1 A–Z Concept & Terminology Index](05-CLI-Env-and-Rule-Index.md#51-az-concept--terminology-index)
+   - [5.2 Complete CLI Subcommand & Flag Reference](05-CLI-Env-and-Rule-Index.md#52-complete-cli-subcommand--flag-reference)
+   - [5.3 Complete `.env` & Environment Variable Reference](05-CLI-Env-and-Rule-Index.md#53-complete-env--environment-variable-reference)
+   - [5.4 Exit Code Reference (`0`–`3`)](05-CLI-Env-and-Rule-Index.md#54-exit-code-reference-03)
+   - [5.5 Complete `audit_trail` Rule ID Index (All 96 Deterministic Rules)](05-CLI-Env-and-Rule-Index.md#55-complete-audit_trail-rule-id-index-all-96-deterministic-rules)
+
+---
+
+## System Architecture at a Glance
+
+```mermaid
+flowchart LR
+    subgraph Inputs["Vulnerability & Target Inputs"]
+        A1["CVE / GHSA / CWE / CVSS v3.0-v4.0 / CBS"]
+        A2["Bugcrowd VRT (254 Classes / P1-P5)"]
+        A3["Scanner Reports (Trivy, Grype, OSV, Dependabot, pip-audit, SARIF)"]
+        A4["Target Repo / Monorepo Subpath (AST + CI/CD + Guardrails)"]
+    end
+
+    subgraph Engine["Zero-Dependency Δt Core (Python >=3.9 stdlib)"]
+        B1["CARVER-V (C, A, R, V, E, Rz) + MT:1-5"]
+        B2["Clock & Survival Math (τ_D, τ_A, Δt, ρ, λ_day)"]
+        B3["Official 36-Row CISA SSVC Tree"]
+    end
+
+    subgraph Fusion["Local-First Δt Fusion Center (SQLite + BYO-LLM)"]
+        F1["4-Tier Ledger (company -> app -> repo -> surface)"]
+        F2["Step 1: $0 Anti-Gaming CWE/CVSS Prefilter"]
+        F3["Step 2: Mandatory BYO-API LLM Proof (.env / Terminal)"]
+        F4["Step 3: Deterministic v1 -> v2 Rewrite & Bold Red Alert"]
+    end
+
+    Inputs --> Engine
+    Engine -->|"text / JSON / Markdown / SARIF 2.1.0"| Out["2D CI Policy Gates & Audit Trail"]
+    Engine --> F1 --> F2 --> F3 --> F4
+```
+
+---
+
+## Which Command Should I Run?
+
+| Use Case | Command | Network Behavior |
+| :--- | :--- | :--- |
+| Score one known CVE or GHSA against a repo | `delta-t assess --repo owner/repo --cve CVE-2024-3094` | Queries NVD/OSV/GHSA + FIRST EPSS + CISA KEV (or `--intel-mirror`) |
+| Score a brand-new 0-day / pentest bug offline | `delta-t assess --repo . --cwe CWE-89 --cvss "CVSS:4.0/..." --offline` | **100% air-gapped** (`0` packets) |
+| Score by Bugcrowd VRT priority or ID | `delta-t assess --repo . --vrt idor --exposure internet --offline` | **100% air-gapped** (`0` packets) |
+| Append `/MT:<1-5>` onto an existing CVSS pipeline | `delta-t assess --repo . --cwe CWE-78 --cvss 9.8 --mt-only` | **100% air-gapped** when CWE+CVSS supplied |
+| Triage an entire Trivy / Grype / Dependabot scan | `delta-t batch --repo . --from trivy.json --fail-on ACT` | Batch EPSS (100 CVEs/call) + KEV (or `--offline`) |
+| Collect bug-bounty reports & auto-detect chains | `delta-t ingest ... --fuse-every 5` / `delta-t fuse` / `delta-t ledger` | Local SQLite; calls **only** your configured BYO-API LLM during fusion |
+
+---
+
+## Empirical Validation Summary (`1999–2026`)
+
+- **`428,094` historical CVEs & Bugcrowd VRT classes (`856,188` dual-posture assessments)** scored across 28 years of vulnerability history (`61,228` CVSS v4.0, `251,550` CVSS v3.1, `43,084` CVSS v3.0, `71,978` CVSS v2.0 `CBS`, and `254` VRT leaves) at `62,359` assessments/sec with **`0` crashes**.
+- **`99.26%` network CISA KEV recall** (vs. `38.95%` for legacy `CVSS >= 9.0` thresholds).
+- **`99.97%` non-safety high-CVSS / low-EPSS noise compression** across `117,460` unexploited `CVSS >= 7.0` findings.
+- **`99.28%` metric-aligned `CVSS v3.1 ↔ v4.0` SSVC parity** across `31,167` dual-scored pairs.
+- Explore the live searchable historical ledger: https://delta-t.phrdgjz6zd.workers.dev
