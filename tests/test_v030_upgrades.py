@@ -31,7 +31,7 @@ from delta_t.cli import main as cli_main  # noqa: E402
 
 class TestV030Upgrades(unittest.TestCase):
     def test_version_is_030_pre_beta_and_zero_non_stdlib_imports(self) -> None:
-        self.assertEqual(__version__, "0.3.0")
+        self.assertEqual(__version__, "0.3.1")
         stdlib = sys.stdlib_module_names
         pkg_dir = REPO_ROOT / "src" / "delta_t"
         import ast
@@ -376,12 +376,19 @@ class TestV030Upgrades(unittest.TestCase):
                 "INPUT_MISSION_TIER": "prod",
                 "INPUT_OFFLINE": "true",
                 "INPUT_MT_ONLY": "false",
-                "INPUT_SARIF_FILE": str(root / "action-batch.sarif"),
+                "INPUT_SARIF_FILE": str(root / "delta-t" / "action-batch.sarif"),
                 "INPUT_FAIL_ON_SSVC": "ACT",
             }
-            proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 2)
-            self.assertTrue((root / "action-batch.sarif").is_file())
+            proc = subprocess.run(
+                [sys.executable, "-c", script],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            self.assertEqual(proc.returncode, 2, (proc.stderr or "") + (proc.stdout or ""))
+            self.assertTrue((root / "delta-t" / "action-batch.sarif").is_file())
 
     def test_opt_in_intel_mirror_and_zero_default_phone_home(self) -> None:
         from unittest import mock

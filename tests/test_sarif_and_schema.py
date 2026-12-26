@@ -107,7 +107,7 @@ class TestSarifSchemaAndCLI(unittest.TestCase):
             self.assertIn("Δt (`delta-t`)", md_buf.getvalue())
 
         # Backwards-compatible `import carver_v` shim works and stays pre-beta (< 1.0.0)
-        self.assertEqual(carver_v.__version__, "0.3.0")
+        self.assertEqual(carver_v.__version__, "0.3.1")
         self.assertTrue(carver_v.__version__.startswith("0."))
         self.assertTrue(callable(carver_v.assess_vulnerability))
         self.assertTrue(callable(carver_v.parse_cvss))

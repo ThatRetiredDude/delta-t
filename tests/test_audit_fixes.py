@@ -117,8 +117,9 @@ class TestAuditFixes(unittest.TestCase):
         self.assertIn('"json_path": str(json_path)', batch_block)
 
     def test_docs_spec_and_wiki_links(self) -> None:
+        from delta_t._version import __version__
         spec_head = "\n".join((REPO_ROOT / "SPEC.md").read_text(encoding="utf-8").splitlines()[:10])
-        self.assertIn("0.3.0", spec_head)
+        self.assertIn(__version__, spec_head)
         for md_file in sorted((REPO_ROOT / "docs" / "wiki").glob("*.md")):
             text = md_file.read_text(encoding="utf-8")
             for m in re.finditer(r"\[[^\]]+\]\(([^)]+)\)", text):

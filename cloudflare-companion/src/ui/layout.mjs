@@ -11,6 +11,25 @@ export function escXml(raw) {
     .replace(/'/g, "&#39;");
 }
 
+export function normalizeSafeOrigin(raw) {
+  try {
+    const s = String(raw ?? "").trim();
+    const u = new URL(s);
+    if (
+      (u.protocol === "https:" || u.protocol === "http:") &&
+      /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(u.host) &&
+      (u.pathname === "/" || u.pathname === "") &&
+      !u.search &&
+      !u.hash &&
+      !s.includes("`") &&
+      !s.includes("${")
+    ) {
+      return `${u.protocol}//${u.host}`.toLowerCase();
+    }
+  } catch (_) {}
+  return "https://deltat.dev";
+}
+
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
@@ -606,11 +625,13 @@ export function renderPage({
   extraCss = "",
   bodyHtml = "",
   pageScript = "",
+  scriptNonce = "",
 }) {
-  const safeOrigin = escXml(origin.replace(/\/+$/, ""));
+  const safeOrigin = escXml(normalizeSafeOrigin(origin));
   const safeTitle = escXml(title);
   const safeDesc = escXml(description);
   const safeCanonical = `${safeOrigin}${escXml(canonicalPath)}`;
+  const encodedBeaconPath = encodeURIComponent(String(canonicalPath || "/")).replace(/'/g, "%27");
   const navItems = [
     { id: "home", href: "/", label: "Overview" },
     { id: "triage", href: "/triage", label: "Live Triage" },
@@ -649,7 +670,8 @@ export function renderPage({
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${safeTitle}">
 <meta name="twitter:description" content="${safeDesc}">
-<style>${SHARED_CSS}${extraCss}</style>
+<link rel="preload" as="image" href="/_dt/mark.gif?p=${encodedBeaconPath}&amp;m=preload">
+<style>${SHARED_CSS}.dt-grid-mark{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;background-image:url("/_dt/grid.gif?p=${encodedBeaconPath}&m=css");}${extraCss}</style>
 </head>
 <body>
 <header class="site-header">
@@ -709,10 +731,11 @@ ${bodyHtml}
       <div>Apache License 2.0 · Copyright 2026 <code>@ThatRetiredDude</code> · Distributed "AS IS", without warranty of any kind.</div>
       <div>Edge Observatory powered by Cloudflare</div>
     </div>
+    <span class="dt-grid-mark" aria-hidden="true"><img src="/_dt/pulse.gif?p=${encodedBeaconPath}&amp;m=img" alt="" width="1" height="1" decoding="async"></span>
   </div>
 </footer>
 
-<script>
+<script${scriptNonce ? ` nonce="${escXml(scriptNonce)}"` : ""}>
 ${SHARED_SCRIPT}
 ${pageScript}
 </script>

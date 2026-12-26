@@ -22,11 +22,12 @@ DEFAULT_WIKI_REMOTE = "https://github.com/ThatRetiredDude/delta-t.wiki.git"
 
 def _validate_wiki_remote(remote: str) -> str:
     clean = (remote or "").strip()
-    if not clean or clean.startswith("-") or any(ch in clean for ch in ("\r", "\n", "\x00")):
+    if not clean or clean.startswith("-") or ".." in clean or any(ch in clean for ch in ("\r", "\n", "\x00")):
         raise ValueError(f"Invalid GitHub wiki remote URL: {remote!r}")
+    owner_repo_pat = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]+\.wiki\.git"
     if not (
-        re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?", clean)
-        or re.fullmatch(r"git@github\.com:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?", clean)
+        re.fullmatch(rf"https://github\.com/{owner_repo_pat}", clean)
+        or re.fullmatch(rf"git@github\.com:{owner_repo_pat}", clean)
     ):
         raise ValueError(
             f"Refusing untrusted wiki remote {remote!r}; expected https://github.com/<owner>/<repo>.wiki.git or git@github.com:<owner>/<repo>.wiki.git"

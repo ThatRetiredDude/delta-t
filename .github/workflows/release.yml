@@ -10,10 +10,7 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+permissions: {}
 
 concurrency:
   group: release-main
@@ -23,6 +20,8 @@ jobs:
   check-version:
     name: Check release version & tag gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
@@ -30,13 +29,13 @@ jobs:
       is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
       should_release: ${{ steps.ver.outputs.should_release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - name: Verify pyproject.toml == _version.py and check existing tag
+      - name: Verify pyproject.toml == _version.py == CITATION.cff and check existing tag
         id: ver
         shell: bash
         run: |
@@ -46,9 +45,18 @@ jobs:
 
           pyproj = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
           ver = str(pyproj["project"]["version"]).strip()
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[a-z0-9.-]*)", ver):
+              raise SystemExit(f"Invalid version format in pyproject.toml: {ver!r}")
+
           m = re.search(r'__version__\s*=\s*"([^"]+)"', Path("src/delta_t/_version.py").read_text(encoding="utf-8"))
           if not m or m.group(1).strip() != ver:
               raise SystemExit(f"Version mismatch: pyproject.toml={ver!r} vs src/delta_t/_version.py={m.group(1) if m else None!r}")
+
+          cff = Path("CITATION.cff")
+          if cff.is_file():
+              cm = re.search(r'^version:\s*"([^"]+)"', cff.read_text(encoding="utf-8"), re.MULTILINE)
+              if not cm or cm.group(1).strip() != ver:
+                  raise SystemExit(f"Version mismatch: pyproject.toml={ver!r} vs CITATION.cff={cm.group(1) if cm else None!r}")
 
           tag = f"v{ver}"
           major = ver.split(".", 1)[0]
@@ -85,16 +93,20 @@ jobs:
     needs: [check-version, verify-matrix]
     if: needs.check-version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
       - name: Build universal wheel (.whl) and sdist (.tar.gz)
         run: |
-          python -m pip install --upgrade pip build
+          python -m pip install --no-cache-dir "build==1.2.2.post1"
           python -m build --outdir dist
           (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
@@ -104,7 +116,7 @@ jobs:
           /tmp/verify-venv/bin/pip install --no-deps dist/*.whl
           /tmp/verify-venv/bin/delta-t assess --repo . --cwe CWE-89 --cvss 8.8 --offline --json >/dev/null
       - name: Generate SLSA Build Provenance Attestation
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             dist/*.whl
@@ -121,7 +133,7 @@ jobs:
           git tag -f "${MAJOR_TAG}" "${TAG}"
           git push -f origin "refs/tags/${MAJOR_TAG}"
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: ${{ needs.check-version.outputs.tag }}
           name: "Δt (delta-t) ${{ needs.check-version.outputs.tag }}"
@@ -143,6 +155,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && inputs.sync_homebrew == true)
       )
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
       - name: Sync Homebrew formula in ThatRetiredDude/homebrew-tap
         env:
@@ -150,37 +163,77 @@ jobs:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ needs.check-version.outputs.tag }}
           VERSION: ${{ needs.check-version.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           if [ -z "${TAP_DEPLOY_KEY}" ] && [ -z "${TAP_TOKEN}" ]; then
             echo "Neither HOMEBREW_TAP_DEPLOY_KEY nor HOMEBREW_TAP_TOKEN is set; skipping automatic Homebrew tap sync."
             exit 0
           fi
+
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([a-z0-9.-]*)$ ]]; then
+            echo "::error::Invalid release tag format: ${TAG}"
+            exit 1
+          fi
+
+          if [ "${EVENT_NAME}" = "push" ]; then
+            TAG_SHA=$(git ls-remote --tags https://github.com/ThatRetiredDude/delta-t.git "refs/tags/${TAG}^{}" | awk '{print $1}')
+            if [ -z "${TAG_SHA}" ]; then
+              TAG_SHA=$(git ls-remote --tags https://github.com/ThatRetiredDude/delta-t.git "refs/tags/${TAG}" | awk '{print $1}')
+            fi
+            if [ "${TAG_SHA}" != "${EXPECTED_SHA}" ]; then
+              echo "::error::Tag ${TAG} resolved to ${TAG_SHA:-empty}, expected ${EXPECTED_SHA}"
+              exit 1
+            fi
+          fi
+
+          WORK_DIR=$(mktemp -d)
+          chmod 700 "${WORK_DIR}"
+          trap 'rm -rf "${WORK_DIR}"' EXIT
+
           TARBALL_URL="https://github.com/ThatRetiredDude/delta-t/archive/refs/tags/${TAG}.tar.gz"
-          curl -fsSL "${TARBALL_URL}" -o /tmp/delta-t-src.tar.gz
-          TARBALL_SHA=$(sha256sum /tmp/delta-t-src.tar.gz | awk '{print $1}')
+          curl -fsSL "${TARBALL_URL}" -o "${WORK_DIR}/delta-t-src.tar.gz"
+          TARBALL_SHA=$(sha256sum "${WORK_DIR}/delta-t-src.tar.gz" | awk '{print $1}')
+          if ! [[ "${TARBALL_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Unexpected tarball SHA-256: ${TARBALL_SHA}"
+            exit 1
+          fi
+
+          TAP_DIR="${WORK_DIR}/homebrew-tap"
           if [ -n "${TAP_DEPLOY_KEY}" ]; then
-            SSH_DIR=$(mktemp -d)
+            SSH_DIR="${WORK_DIR}/ssh"
+            mkdir -p "${SSH_DIR}"
             chmod 700 "${SSH_DIR}"
             printf '%s\n' "${TAP_DEPLOY_KEY}" > "${SSH_DIR}/id_ed25519"
             chmod 600 "${SSH_DIR}/id_ed25519"
             printf 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n' > "${SSH_DIR}/known_hosts"
             export GIT_SSH_COMMAND="ssh -i ${SSH_DIR}/id_ed25519 -o UserKnownHostsFile=${SSH_DIR}/known_hosts -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
-            git clone "git@github.com:ThatRetiredDude/homebrew-tap.git" /tmp/homebrew-tap
+            git clone "git@github.com:ThatRetiredDude/homebrew-tap.git" "${TAP_DIR}"
           else
-            git clone "https://x-access-token:${TAP_TOKEN}@github.com/ThatRetiredDude/homebrew-tap.git" /tmp/homebrew-tap
+            AUTH_B64=$(printf 'x-access-token:%s' "${TAP_TOKEN}" | base64 | tr -d '\n')
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" clone "https://github.com/ThatRetiredDude/homebrew-tap.git" "${TAP_DIR}"
           fi
-          mkdir -p /tmp/homebrew-tap/Formula
-          TARBALL_URL="${TARBALL_URL}" TARBALL_SHA="${TARBALL_SHA}" python3 - <<'PYEOF'
-          import os
+
+          mkdir -p "${TAP_DIR}/Formula"
+          TARBALL_URL="${TARBALL_URL}" TARBALL_SHA="${TARBALL_SHA}" TAP_DIR="${TAP_DIR}" python3 - <<'PYEOF'
+          import os, re
           from pathlib import Path
+
+          url = os.environ["TARBALL_URL"]
+          sha = os.environ["TARBALL_SHA"]
+          if not re.fullmatch(r"https://github\.com/ThatRetiredDude/delta-t/archive/refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(?:[a-z0-9.-]*)\.tar\.gz", url):
+              raise SystemExit(f"Unsafe TARBALL_URL: {url!r}")
+          if not re.fullmatch(r"[0-9a-f]{64}", sha):
+              raise SystemExit(f"Unsafe TARBALL_SHA: {sha!r}")
 
           formula = f'''class DeltaT < Formula
             include Language::Python::Virtualenv
 
             desc "Defender vs. Attacker Time Margin (Δt = τ_A − τ_D) vulnerability triage CLI"
             homepage "https://deltat.dev"
-            url "{os.environ["TARBALL_URL"]}"
-            sha256 "{os.environ["TARBALL_SHA"]}"
+            url "{url}"
+            sha256 "{sha}"
             license "Apache-2.0"
 
             depends_on "python@3.12"
@@ -195,16 +248,21 @@ jobs:
             end
           end
           '''
-          Path("/tmp/homebrew-tap/Formula/delta-t.rb").write_text(formula, encoding="utf-8")
+          Path(os.environ["TAP_DIR"]).joinpath("Formula", "delta-t.rb").write_text(formula, encoding="utf-8")
           PYEOF
-          cd /tmp/homebrew-tap
+
+          cd "${TAP_DIR}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/delta-t.rb
           if ! git diff --cached --quiet; then
             git commit -m "delta-t ${VERSION}"
-            git push origin HEAD
+            if [ -n "${TAP_DEPLOY_KEY}" ]; then
+              git push origin HEAD
+            else
+              AUTH_B64=$(printf 'x-access-token:%s' "${TAP_TOKEN}" | base64 | tr -d '\n')
+              git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push origin HEAD
+            fi
           else
             echo "Homebrew formula already up to date for ${VERSION}."
           fi
-          rm -rf "${SSH_DIR:-}" /tmp/homebrew-tap /tmp/delta-t-src.tar.gz

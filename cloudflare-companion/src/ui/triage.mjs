@@ -2,7 +2,7 @@
 // Copyright 2026 ThatRetiredDude
 // Live Edge Triage Calculator (/triage) — Interactive Δt / CARVER-V / SSVC scorecard & Recent CISA KEV Catalog
 
-import { escXml, renderPage } from "./layout.mjs";
+import { escXml, normalizeSafeOrigin, renderPage } from "./layout.mjs";
 
 const TRIAGE_CSS = `
   .page-head { padding: 34px 0 24px; }
@@ -131,7 +131,8 @@ const TRIAGE_CSS = `
 `;
 
 export function renderTriagePage(origin) {
-  const safeOrigin = escXml(origin.replace(/\/+$/, ""));
+  const cleanOrigin = normalizeSafeOrigin(origin);
+  const safeOrigin = escXml(cleanOrigin);
   const bodyHtml = `
 <section class="page-head">
   <div class="container">
@@ -347,7 +348,7 @@ function updateCliSnippet() {
   if (waf) parts.push('--waf');
   if (poc) parts.push('--poc');
   if (kev) parts.push('--kev');
-  parts.push('--intel-mirror ${safeOrigin}');
+  parts.push('--intel-mirror ' + ${JSON.stringify(cleanOrigin)});
   document.getElementById('cli-mirror-cmd').textContent = parts.join(' ');
 }
 

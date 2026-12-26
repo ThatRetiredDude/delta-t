@@ -2,7 +2,7 @@
 // Copyright 2026 ThatRetiredDude
 // Landing page (/) — What Delta t is, Why it exists, Interactive Clock Race, How It Works, and 60s Quickstart
 
-import { escXml, renderPage } from "./layout.mjs";
+import { escXml, normalizeSafeOrigin, renderPage } from "./layout.mjs";
 
 const HOME_CSS = `
   .hero-section {
@@ -298,7 +298,8 @@ const HOME_CSS = `
 `;
 
 export function renderHomePage(origin) {
-  const safeOrigin = escXml(origin.replace(/\/+$/, ""));
+  const cleanOrigin = normalizeSafeOrigin(origin);
+  const safeOrigin = escXml(cleanOrigin);
   const bodyHtml = `
 <section class="hero-section">
   <div class="container">
@@ -688,7 +689,7 @@ delta-t assess \\\\
   --cve CVE-2025-29927 \\\\
   --exposure internet \\\\
   --mission-tier prod \\\\
-  --intel-mirror ${safeOrigin}\`,
+  --intel-mirror ${cleanOrigin}\`,
     note: 'Returns Δt, [Δt_p10 .. Δt_p90], ρ, full CARVER-V/MT vector, CISA SSVC decision, 80% containment guardrail, and line-by-line audit trail.'
   },
   mt: {

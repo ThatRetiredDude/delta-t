@@ -16,6 +16,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from ._version import __version__
@@ -64,20 +65,31 @@ def _safe_json_for_script(obj: Any) -> str:
     )
 
 
-def write_text_file_safe(path: Union[str, Path], content: str, *, mode: int = 0o644) -> Path:
-    """Write UTF-8 text to disk refusing symlinks (including ancestor symlinks) on POSIX & Windows."""
+def _is_os_alias_symlink(path: Path) -> bool:
+    """Allow standard macOS top-level OS symlink aliases (/tmp, /var, /etc -> /private/*)."""
+    return os.name == "posix" and sys.platform == "darwin" and str(path) in ("/tmp", "/var", "/etc")
+
+
+def validate_no_symlink_ancestors(path: Union[str, Path], *, label: str = "output") -> Path:
+    """Validate that path and every ancestor directory (except macOS OS aliases) are not symlinks."""
     target = Path(path).expanduser()
     if target.is_symlink():
-        raise ValueError(f"Refusing to write output through symlink: {target}")
+        raise ValueError(f"Refusing to write {label} through symlink: {target}")
     abs_target = Path(os.path.abspath(str(target)))
     for anc in abs_target.parents:
-        # Allow macOS top-level OS aliases (/tmp -> /private/tmp, /var -> /private/var), block all nested symlink dirs
-        if len(anc.parts) <= 2 and os.name == "posix":
+        if _is_os_alias_symlink(anc):
             continue
         if anc.is_symlink():
-            raise ValueError(f"Refusing to write output inside symlink directory: {anc}")
+            raise ValueError(f"Refusing to write {label} inside symlink directory: {anc}")
+    return target
+
+
+def write_text_file_safe(path: Union[str, Path], content: str, *, mode: int = 0o644) -> Path:
+    """Write UTF-8 text to disk refusing symlinks (including ancestor symlinks) on POSIX & Windows."""
+    target = validate_no_symlink_ancestors(path, label="output")
+    abs_target = Path(os.path.abspath(str(target)))
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.parent.is_symlink():
+    if abs_target.parent.is_symlink() and not _is_os_alias_symlink(abs_target.parent):
         raise ValueError(f"Refusing to write output inside symlink directory: {target.parent}")
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(str(target), flags, mode)
@@ -149,8 +161,24 @@ def _render_quadrant_svg(points: Sequence[Dict[str, Any]]) -> str:
 
     dots_svg: List[str] = []
     for idx, pt in enumerate(points):
-        tau_d = float(pt.get("tau_d_minutes") or 2880.0)
-        tau_a = float(pt.get("tau_a_minutes") or 240.0)
+        try:
+            tau_d = float(pt.get("tau_d_minutes") if pt.get("tau_d_minutes") is not None else 2880.0)
+        except (TypeError, ValueError):
+            tau_d = 2880.0
+        if not math.isfinite(tau_d) or tau_d <= 0.0:
+            tau_d = 2880.0
+        try:
+            tau_a = float(pt.get("tau_a_minutes") if pt.get("tau_a_minutes") is not None else 240.0)
+        except (TypeError, ValueError):
+            tau_a = 240.0
+        if not math.isfinite(tau_a) or tau_a <= 0.0:
+            tau_a = 240.0
+        try:
+            cvss_val = float(pt.get("cvss") if pt.get("cvss") is not None else 0.0)
+        except (TypeError, ValueError):
+            cvss_val = 0.0
+        if not math.isfinite(cvss_val):
+            cvss_val = 0.0
         # Tiny deterministic jitter so stacked points remain hoverable
         jx = ((idx % 5) - 2) * 3.0
         jy = (((idx // 5) % 5) - 2) * 3.0
@@ -162,7 +190,7 @@ def _render_quadrant_svg(points: Sequence[Dict[str, Any]]) -> str:
         radius = 7 if pt.get("escalated") else 5.5
         tip = (
             f"{pt.get('id', '')} | SSVC={ssvc} | OODA={pt.get('ooda', '')} "
-            f"| Δt={pt.get('delta_t_human', '')} | CVSS={pt.get('cvss', 0):.1f} | {pt.get('label', '')}"
+            f"| Δt={pt.get('delta_t_human', '')} | CVSS={cvss_val:.1f} | {pt.get('label', '')}"
         )
         dots_svg.append(
             f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{radius:.1f}" fill="{fill}" '

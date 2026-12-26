@@ -5,7 +5,7 @@
 > **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and CISA SSVC scoring — pure zero-dependency Python stdlib.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Status: Alpha 0.3.0](https://img.shields.io/badge/Status-Pre--Beta%200.3.0-orange.svg)](SPEC.md)
+[![Status: Pre-Beta 0.3.1](https://img.shields.io/badge/Status-Pre--Beta%200.3.1-orange.svg)](SPEC.md)
 [![Wiki & Operator Manual](https://img.shields.io/badge/Docs-Comprehensive_Wiki-10b981.svg)](https://github.com/ThatRetiredDude/delta-t/wiki)
 [![Live Ledger: 428k CVEs & VRTs](https://img.shields.io/badge/deltat.dev-428%2C094_Scored-0ea5e9.svg)](https://deltat.dev)
 
@@ -119,13 +119,13 @@ delta-t --version
 ### macOS, Linux & Windows — `uv` / `pipx` / `pip` (No `git` Required)
 ```bash
 # Isolated install with uv (creates native `delta-t` / `delta-t.exe` shim):
-uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.1/delta_t-0.3.1-py3-none-any.whl
 
 # Or with pipx:
-pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.1/delta_t-0.3.1-py3-none-any.whl
 
 # Or directly with pip (PowerShell / CMD / Bash — Python 3.10+):
-python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.1/delta_t-0.3.1-py3-none-any.whl
 ```
 
 ### From Source (Contributors / `dev` Branch)

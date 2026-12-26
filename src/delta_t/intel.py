@@ -55,7 +55,7 @@ _SENSITIVE_REDIRECT_HEADERS = frozenset({
 
 
 def _validate_http_url(url: str) -> str:
-    """Validate that url uses http/https and does not target cloud metadata or link-local IPs."""
+    """Validate that url uses http/https and does not target cloud metadata, unspecified, or link-local IPs."""
     raw = (url or "").strip()
     if not raw or any(ch in raw for ch in ("\r", "\n", "\x00")):
         raise ValueError(f"Invalid URL: {url!r}")
@@ -63,10 +63,21 @@ def _validate_http_url(url: str) -> str:
     scheme = (parsed.scheme or "").lower()
     if scheme not in ("https", "http"):
         raise ValueError(f"Blocked non-HTTP(S) URL scheme {scheme!r}: {url!r}")
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
+    raw_host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not raw_host:
         raise ValueError(f"URL missing hostname: {url!r}")
-    if host in _METADATA_HOSTNAMES:
+    if ":" not in raw_host:
+        try:
+            host = raw_host.encode("idna").decode("ascii").lower().rstrip(".")
+        except UnicodeError as exc:
+            raise ValueError(f"Invalid IDNA hostname {raw_host!r}: {exc}") from exc
+        if not host or not host.isascii():
+            raise ValueError(f"Invalid hostname {raw_host!r}")
+    else:
+        if not raw_host.isascii():
+            raise ValueError(f"Invalid non-ASCII IPv6 host {raw_host!r}")
+        host = raw_host
+    if host in _METADATA_HOSTNAMES or host.endswith(".metadata.google.internal"):
         raise ValueError(f"Blocked cloud metadata hostname {host!r}")
     try:
         ip = ipaddress.ip_address(host)
@@ -81,8 +92,12 @@ def _validate_http_url(url: str) -> str:
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
             candidates.append(ip.ipv4_mapped)
         for cand_ip in candidates:
-            if cand_ip.is_link_local or str(cand_ip) in ("169.254.169.254", "169.254.170.2", "fd00:ec2::254"):
-                raise ValueError(f"Blocked link-local / cloud metadata IP {host!r}")
+            if (
+                cand_ip.is_link_local
+                or cand_ip.is_unspecified
+                or str(cand_ip) in ("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254")
+            ):
+                raise ValueError(f"Blocked link-local / unspecified / cloud metadata IP {host!r}")
     return raw
 
 

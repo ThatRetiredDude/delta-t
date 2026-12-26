@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.3.0 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.3.1 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CVSS4_LEVELS,
@@ -11,7 +11,7 @@ import {
   VRT_ALIASES,
   VRT_CATALOG,
 } from "./engine_data.mjs";
-import { FAVICON_SVG, renderPage } from "./ui/layout.mjs";
+import { FAVICON_SVG, normalizeSafeOrigin, renderPage } from "./ui/layout.mjs";
 import { renderHomePage } from "./ui/home.mjs";
 import { renderTriagePage } from "./ui/triage.mjs";
 import { renderLedgerPage } from "./ui/ledger.mjs";
@@ -111,11 +111,15 @@ const ADV_LADDER = [
   [5.0, 60],
 ];
 
+function ownGet(obj, key) {
+  return obj && Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
 function resolveVrtEdge(raw) {
   if (!raw) return null;
   const norm = String(raw).trim().toUpperCase().replace(/[\s-]+/g, "_");
-  const canonical = VRT_ALIASES[norm] || norm;
-  return VRT_CATALOG[canonical] || null;
+  const canonical = ownGet(VRT_ALIASES, norm) || norm;
+  return ownGet(VRT_CATALOG, canonical) || null;
 }
 
 const CVE_STRICT_RE = /^CVE-\d{4}-\d{4,7}$/;
@@ -137,6 +141,12 @@ const VAULT_SAFE_CONTENT_TYPES = new Set([
 const ALLOWED_OODA_STATUSES = new Set(["INSIDE", "CONTESTED", "BEHIND"]);
 const ALLOWED_SSVC_DECISIONS = new Set(["ACT", "ATTEND", "TRACK*", "TRACK"]);
 const ALLOWED_CVSS_VERSIONS = new Set(["3.0", "3.1", "4.0", "numeric"]);
+const PIXEL_1X1_GIF = new Uint8Array([
+  0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00,
+  0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02,
+  0x44, 0x01, 0x00, 0x3b,
+]);
 
 function parseOptionalBool(raw) {
   if (raw === undefined || raw === null || raw === "") return undefined;
@@ -315,11 +325,58 @@ function roundup31(val) {
   return (Math.floor(intInput / 10000) + 1) / 10.0;
 }
 
+const CVSS3_AV = Object.assign(Object.create(null), { N: 0.85, A: 0.62, L: 0.55, P: 0.2 });
+const CVSS3_AC = Object.assign(Object.create(null), { L: 0.77, H: 0.44 });
+const CVSS3_PR_U = Object.assign(Object.create(null), { N: 0.85, L: 0.62, H: 0.27 });
+const CVSS3_PR_C = Object.assign(Object.create(null), { N: 0.85, L: 0.68, H: 0.5 });
+const CVSS3_UI = Object.assign(Object.create(null), { N: 0.85, R: 0.62 });
+const CVSS3_S = Object.assign(Object.create(null), { U: true, C: true });
+const CVSS3_CIA = Object.assign(Object.create(null), { H: 0.56, L: 0.22, N: 0 });
+const CVSS3_E = Object.assign(Object.create(null), { X: true, U: true, P: true, F: true, H: true });
+const CVSS4_ENUMS = Object.assign(Object.create(null), {
+  AV: new Set(["N", "A", "L", "P"]),
+  AC: new Set(["L", "H"]),
+  AT: new Set(["N", "P"]),
+  PR: new Set(["N", "L", "H"]),
+  UI: new Set(["N", "P", "A"]),
+  VC: new Set(["H", "L", "N"]),
+  VI: new Set(["H", "L", "N"]),
+  VA: new Set(["H", "L", "N"]),
+  SC: new Set(["H", "L", "N"]),
+  SI: new Set(["H", "L", "N"]),
+  SA: new Set(["H", "L", "N"]),
+  E: new Set(["X", "A", "P", "U"]),
+  CR: new Set(["X", "H", "M", "L"]),
+  IR: new Set(["X", "H", "M", "L"]),
+  AR: new Set(["X", "H", "M", "L"]),
+  MAV: new Set(["X", "N", "A", "L", "P"]),
+  MAC: new Set(["X", "L", "H"]),
+  MAT: new Set(["X", "N", "P"]),
+  MPR: new Set(["X", "N", "L", "H"]),
+  MUI: new Set(["X", "N", "P", "A"]),
+  MVC: new Set(["X", "H", "L", "N"]),
+  MVI: new Set(["X", "H", "L", "N"]),
+  MVA: new Set(["X", "H", "L", "N"]),
+  MSC: new Set(["X", "H", "L", "N"]),
+  MSI: new Set(["X", "S", "H", "L", "N"]),
+  MSA: new Set(["X", "S", "H", "L", "N"]),
+  S: new Set(["X", "N", "P"]),
+  AU: new Set(["X", "N", "Y"]),
+  R: new Set(["X", "A", "U", "I"]),
+  V: new Set(["X", "D", "C"]),
+  RE: new Set(["X", "L", "M", "H"]),
+  U: new Set(["X", "Clear", "Green", "Amber", "Red"]),
+});
+const CVSS4_EQ5 = Object.assign(Object.create(null), { A: 0, P: 1, U: 2 });
+
 function parseCvssEdge(rawInput) {
   const raw = String(rawInput || "").trim().replace(/\/MT:[1-5]$/i, "");
   const cleanRaw = raw.replace(/^CBS:/i, "");
   if (/^\d{1,2}(\.\d+)?$/.test(cleanRaw)) {
-    const sc = Math.max(0, Math.min(10, parseFloat(cleanRaw)));
+    const sc = parseFloat(cleanRaw);
+    if (!Number.isFinite(sc) || sc < 0 || sc > 10) {
+      throw new Error("Invalid numeric CVSS score (expected 0.0..10.0)");
+    }
     return { raw: String(sc), version: "numeric", base_score: sc, metrics_known: false, metrics: {} };
   }
   if (!/^CVSS:(?:3\.0|3\.1|4\.0)\/[A-Za-z0-9:./_-]+$/i.test(raw) && !/^[A-Za-z]{1,3}:[A-Za-z0-9]+(?:\/[A-Za-z]{1,3}:[A-Za-z0-9]+)*$/.test(raw)) {
@@ -328,20 +385,38 @@ function parseCvssEdge(rawInput) {
   const parts = raw.split("/");
   const head = parts[0] || "";
   const ver = head.startsWith("CVSS:") ? head.slice(5) : "3.1";
-  const m = {};
+  const m = Object.create(null);
   for (let i = head.startsWith("CVSS:") ? 1 : 0; i < parts.length; i++) {
-    const [k, v] = parts[i].split(":");
-    if (k && v) m[k] = v;
+    const seg = parts[i].split(":");
+    if (seg.length !== 2 || !seg[0] || !seg[1]) {
+      throw new Error(`Malformed CVSS metric segment: ${parts[i]}`);
+    }
+    m[seg[0]] = seg[1];
   }
   if (ver === "3.1" || ver === "3.0") {
-    const av = { N: 0.85, A: 0.62, L: 0.55, P: 0.2 }[m.AV || "N"] ?? 0.85;
-    const ac = { L: 0.77, H: 0.44 }[m.AC || "L"] ?? 0.77;
-    const scChanged = m.S === "C";
-    const pr = (scChanged ? { N: 0.85, L: 0.68, H: 0.5 } : { N: 0.85, L: 0.62, H: 0.27 })[m.PR || "N"] ?? 0.85;
-    const ui = { N: 0.85, R: 0.62 }[m.UI || "N"] ?? 0.85;
-    const c = { H: 0.56, L: 0.22, N: 0 }[m.C || "N"] ?? 0;
-    const integ = { H: 0.56, L: 0.22, N: 0 }[m.I || "N"] ?? 0;
-    const a = { H: 0.56, L: 0.22, N: 0 }[m.A || "N"] ?? 0;
+    const avKey = m.AV || "N";
+    const acKey = m.AC || "L";
+    const sKey = m.S || "U";
+    const prKey = m.PR || "N";
+    const uiKey = m.UI || "N";
+    const cKey = m.C || "N";
+    const iKey = m.I || "N";
+    const aKey = m.A || "N";
+    const av = ownGet(CVSS3_AV, avKey);
+    const ac = ownGet(CVSS3_AC, acKey);
+    if (!ownGet(CVSS3_S, sKey)) throw new Error(`Invalid CVSS v3 metric S:${sKey}`);
+    const scChanged = sKey === "C";
+    const pr = ownGet(scChanged ? CVSS3_PR_C : CVSS3_PR_U, prKey);
+    const ui = ownGet(CVSS3_UI, uiKey);
+    const c = ownGet(CVSS3_CIA, cKey);
+    const integ = ownGet(CVSS3_CIA, iKey);
+    const a = ownGet(CVSS3_CIA, aKey);
+    if (av === undefined || ac === undefined || pr === undefined || ui === undefined || c === undefined || integ === undefined || a === undefined) {
+      throw new Error("Invalid CVSS v3 base metric value");
+    }
+    if (m.E !== undefined && !ownGet(CVSS3_E, m.E)) {
+      throw new Error(`Invalid CVSS v3 metric E:${m.E}`);
+    }
     const iss = 1 - (1 - c) * (1 - integ) * (1 - a);
     const impact = scChanged ? 7.52 * (iss - 0.029) - 3.25 * Math.pow(iss - 0.02, 15) : 6.42 * iss;
     const expl = 8.22 * av * ac * pr * ui;
@@ -351,19 +426,25 @@ function parseCvssEdge(rawInput) {
       version: ver,
       base_score: Number(base.toFixed(1)),
       metrics_known: true,
-      AV: m.AV || "N",
-      AC: m.AC || "L",
-      PR: m.PR || "N",
-      UI: m.UI || "N",
-      C: m.C || "N",
-      I: m.I || "N",
-      A: m.A || "N",
-      subsequent_high: scChanged && (m.C === "H" || m.I === "H"),
-      subsequent_any: scChanged && (m.C !== "N" || m.I !== "N" || m.A !== "N"),
+      AV: avKey,
+      AC: acKey,
+      PR: prKey,
+      UI: uiKey,
+      C: cKey,
+      I: iKey,
+      A: aKey,
+      subsequent_high: scChanged && (cKey === "H" || iKey === "H"),
+      subsequent_any: scChanged && (cKey !== "N" || iKey !== "N" || aKey !== "N"),
       safety_impact: false,
       AU: null,
       E: m.E === "H" || m.E === "F" ? "A" : (m.E === "P" ? "P" : null),
     };
+  }
+  for (const [k, v] of Object.entries(m)) {
+    const allowed = ownGet(CVSS4_ENUMS, k);
+    if (!allowed || !allowed.has(v)) {
+      throw new Error(`Invalid CVSS v4 metric ${k}:${v}`);
+    }
   }
   // Exact FIRST.org CVSS v4.0 MacroVector (EQ1-EQ6) + max-severity distance interpolation
   const cvss4Score = computeCvss4Edge(m);
@@ -420,7 +501,7 @@ function computeCvss4Edge(selected) {
   const sa = cvss4Metric(selected, "SA");
   const eq4 = (msi === "S" || msa === "S") ? 0 : ((sc === "H" || si === "H" || sa === "H") ? 1 : 2);
   const e = cvss4Metric(selected, "E");
-  const eq5 = { A: 0, P: 1, U: 2 }[e] ?? 0;
+  const eq5 = e === "A" ? 0 : (e === "P" ? 1 : (e === "U" ? 2 : 0));
   const cr = cvss4Metric(selected, "CR");
   const ir = cvss4Metric(selected, "IR");
   const ar = cvss4Metric(selected, "AR");
@@ -784,7 +865,7 @@ async function runEdgeAssessment(params, env) {
   }
   const cweId = String(rawCwe || intel?.advisory?.cwe || vrtPreset?.cwe || "CWE-863").toUpperCase();
   const cweNumKey = cweId.replace(/^CWE-/i, "");
-  const cweProf = CWE_PROFILES[cweNumKey] || CWE_PROFILES[cweId] || {
+  const cweProf = ownGet(CWE_PROFILES, cweNumKey) || ownGet(CWE_PROFILES, cweId) || {
     name: `${cweId} (Standard Heuristic Profile)`,
     family: "generic",
     r: 3,
@@ -811,9 +892,14 @@ async function runEdgeAssessment(params, env) {
   const kevRansomware = kevRansomwareParam !== undefined
     ? kevRansomwareParam
     : String(intel?.kev?.ransomware_use || "").toLowerCase() === "known";
-  const epss = params.epss !== undefined && params.epss !== null && params.epss !== ""
-    ? Number(params.epss)
-    : (intel?.epss?.epss ?? vrtPreset?.epss ?? null);
+  let epss = intel?.epss?.epss ?? vrtPreset?.epss ?? null;
+  if (params.epss !== undefined && params.epss !== null && String(params.epss).trim() !== "") {
+    const parsedEpss = Number(params.epss);
+    if (!Number.isFinite(parsedEpss) || parsedEpss < 0 || parsedEpss > 1) {
+      throw new Error("Invalid epss (expected finite number between 0 and 1)");
+    }
+    epss = parsedEpss;
+  }
   const epssPct = intel?.epss?.percentile ?? null;
   const hasPocParam = parseOptionalBool(params.has_poc !== undefined ? params.has_poc : params.poc);
   const hasPoc = hasPocParam !== undefined ? hasPocParam : Boolean(vrtPreset?.poc);
@@ -829,7 +915,8 @@ async function runEdgeAssessment(params, env) {
     if (dataSens === "secrets-pii") C = 5;
   }
 
-  let A = cvss.metrics_known ? ({ N: 5, A: 3, L: 2, P: 1 }[cvss.AV] ?? 4) : (cvss.base_score >= 8 ? 4 : 3);
+  const avMap = Object.assign(Object.create(null), { N: 5, A: 3, L: 2, P: 1 });
+  let A = cvss.metrics_known ? (ownGet(avMap, cvss.AV) ?? 4) : (cvss.base_score >= 8 ? 4 : 3);
   if (cvss.metrics_known) {
     if (cvss.PR === "H") A -= 1;
     else if (cvss.PR === "L" && (cvss.UI === "R" || cvss.UI === "A")) A -= 1;
@@ -884,8 +971,16 @@ async function runEdgeAssessment(params, env) {
   if (inKev || kevRansomware || (typeof epss === "number" && epss >= 0.3)) Rz = 5;
   Rz = clamp(Rz);
 
-  let mt = params.mt ? clamp(Number(params.mt)) : 2;
-  if (!params.mt) {
+  let explicitMt = null;
+  if (params.mt !== undefined && params.mt !== null && String(params.mt).trim() !== "") {
+    const parsedMt = Number(params.mt);
+    if (!Number.isInteger(parsedMt) || parsedMt < 1 || parsedMt > 5) {
+      throw new Error("Invalid mt (expected integer between 1 and 5)");
+    }
+    explicitMt = parsedMt;
+  }
+  let mt = explicitMt !== null ? explicitMt : 2;
+  if (explicitMt === null) {
     if (repo.has_ci) mt += 1;
     if (repo.has_tests) mt += 1;
     if ((repo.has_guard || hasWaf) && !cweProf.rebuild) mt += 1;
@@ -923,7 +1018,7 @@ async function runEdgeAssessment(params, env) {
 
   return {
     schema_version: "carver-v/1.0-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.0" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.1" },
     target_repo: repo.full_name,
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
@@ -1096,8 +1191,23 @@ function renderSvgBadge(res) {
 </svg>`;
 }
 
-function htmlResponse(html, hstsHeader) {
-  return new Response(html, {
+function generateCspNonce() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function hashLogRef(raw) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(raw || "")));
+  return Array.from(new Uint8Array(digest).slice(0, 6), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function htmlResponse(html, hstsHeader, isHead = false) {
+  const nonce = generateCspNonce();
+  const body = String(html).replace("<script>", `<script nonce="${nonce}">`);
+  return new Response(isHead ? null : body, {
     headers: {
       ...hstsHeader,
       "Content-Type": "text/html; charset=utf-8",
@@ -1107,7 +1217,7 @@ function htmlResponse(html, hstsHeader) {
       "Referrer-Policy": "no-referrer",
       "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
       "Content-Security-Policy":
-        "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        `default-src 'self'; script-src 'self' 'nonce-${nonce}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     },
   });
 }
@@ -1286,7 +1396,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname.toLowerCase() === "www.deltat.dev") {
-      const target = `https://deltat.dev${url.pathname}${url.search}`;
+      const cleanPath = url.pathname.replace(/^\/{2,}/, "/");
+      const target = `https://deltat.dev${cleanPath}${url.search}`;
       return new Response(null, {
         status: 301,
         headers: {
@@ -1296,6 +1407,9 @@ export default {
         },
       });
     }
+    const safeOrigin = normalizeSafeOrigin(url.origin);
+    const isHead = request.method === "HEAD";
+    const isGetOrHead = request.method === "GET" || isHead;
     const path = url.pathname;
     const isPrivilegedRoute = path === "/api/v1/vault" || path.startsWith("/api/v1/vault/") || path.startsWith("/api/v1/admin/");
     const hstsHeader = url.protocol === "https:" ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload" } : {};
@@ -1324,38 +1438,38 @@ export default {
 
     try {
       // 1. Multi-Page Observatory Web UI (/, /triage, /ledger, /docs + assets & redirects)
-      if (request.method === "GET") {
+      if (isGetOrHead) {
         if (path === "/") {
-          return htmlResponse(renderHomePage(url.origin), hstsHeader);
+          return htmlResponse(renderHomePage(safeOrigin), hstsHeader, isHead);
         }
         if (path === "/triage" || path === "/triage/") {
-          return htmlResponse(renderTriagePage(url.origin), hstsHeader);
+          return htmlResponse(renderTriagePage(safeOrigin), hstsHeader, isHead);
         }
         if (path === "/ledger" || path === "/ledger/") {
-          return htmlResponse(renderLedgerPage(url.origin), hstsHeader);
+          return htmlResponse(renderLedgerPage(safeOrigin), hstsHeader, isHead);
         }
         const permalinkMatch = path.match(/^\/(cve|ledger)\/([^/]+)$/);
         if (permalinkMatch) {
           const routeKind = permalinkMatch[1];
           const dec = safeDecodeParam(permalinkMatch[2]);
           if (!dec.ok) {
-            return new Response("Malformed URL encoding", { status: 400, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
+            return new Response(isHead ? null : "Malformed URL encoding", { status: 400, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
           }
           const rawId = dec.value.trim();
           const normId = rawId.toUpperCase().startsWith("CVE-") ? rawId.toUpperCase() : rawId;
           const validCve = CVE_STRICT_RE.test(normId);
           const validVrt = VRT_PERMALINK_RE.test(normId);
           if ((routeKind === "cve" && !validCve) || (routeKind === "ledger" && !validCve && !validVrt)) {
-            return new Response("Invalid CVE or VRT identifier", { status: 400, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
+            return new Response(isHead ? null : "Invalid CVE or VRT identifier", { status: 400, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
           }
           const entry = await resolvePermalinkEntry(normId, env);
           if (!entry) {
-            return new Response("Not found", { status: 404, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
+            return new Response(isHead ? null : "Not found", { status: 404, headers: { ...baseSecHeaders, "Content-Type": "text/plain; charset=utf-8" } });
           }
-          return htmlResponse(renderPermalinkPage(entry, `/${routeKind}`), hstsHeader);
+          return htmlResponse(renderPermalinkPage(entry, `/${routeKind}`), hstsHeader, isHead);
         }
         if (path === "/docs" || path === "/docs/") {
-          return htmlResponse(renderDocsPage(url.origin), hstsHeader);
+          return htmlResponse(renderDocsPage(safeOrigin), hstsHeader, isHead);
         }
         if (path === "/playground" || path === "/playground/") {
           return new Response(null, { status: 302, headers: { ...baseSecHeaders, Location: `/triage${url.search}` } });
@@ -1369,8 +1483,19 @@ export default {
         if (path === "/api" || path === "/api/" || path === "/api/v1" || path === "/api/v1/") {
           return new Response(null, { status: 302, headers: { ...baseSecHeaders, Location: "/docs#api" } });
         }
+        if (/^\/_dt\/[a-z0-9_-]{1,32}\.gif$/i.test(path)) {
+          return new Response(isHead ? null : PIXEL_1X1_GIF, {
+            headers: {
+              ...baseSecHeaders,
+              "Content-Type": "image/gif",
+              "Cache-Control": "no-store, no-cache, must-revalidate, private",
+              Pragma: "no-cache",
+              Expires: "0",
+            },
+          });
+        }
         if (path === "/favicon.svg") {
-          return new Response(FAVICON_SVG, {
+          return new Response(isHead ? null : FAVICON_SVG, {
             headers: {
               ...baseSecHeaders,
               "Content-Type": "image/svg+xml; charset=utf-8",
@@ -1380,7 +1505,7 @@ export default {
           });
         }
         if (path === "/robots.txt") {
-          return new Response(`User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`, {
+          return new Response(isHead ? null : `User-agent: *\nAllow: /\nSitemap: ${safeOrigin}/sitemap.xml\n`, {
             headers: {
               ...baseSecHeaders,
               "Content-Type": "text/plain; charset=utf-8",
@@ -1389,7 +1514,7 @@ export default {
           });
         }
         if (path === "/sitemap.xml") {
-          return new Response(renderSitemapXml(url.origin), {
+          return new Response(isHead ? null : renderSitemapXml(safeOrigin), {
             headers: {
               ...baseSecHeaders,
               "Content-Type": "application/xml; charset=utf-8",
@@ -1411,7 +1536,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.3.0",
+          version: env.APP_VERSION || "0.3.1",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,
@@ -1451,7 +1576,7 @@ export default {
 
       // 4. Dynamic SVG Shield Badge (/badge/:owner/:repo/:cve.svg)
       const badgeMatch = path.match(/^\/badge\/([^/]+)\/([^/]+)\/([^/]+)\.svg$/);
-      if (badgeMatch && request.method === "GET") {
+      if (badgeMatch && isGetOrHead) {
         const decOwner = safeDecodeParam(badgeMatch[1]);
         const decRepo = safeDecodeParam(badgeMatch[2]);
         const decCve = safeDecodeParam(badgeMatch[3]);
@@ -1469,7 +1594,7 @@ export default {
           exposure: url.searchParams.get("exposure") || "internet",
           mission_tier: url.searchParams.get("mission_tier") || "prod",
         }, env);
-        return new Response(renderSvgBadge(res), {
+        return new Response(isHead ? null : renderSvgBadge(res), {
           headers: {
             "Content-Type": "image/svg+xml; charset=utf-8",
             "Cache-Control": "public, max-age=300",
@@ -1782,12 +1907,12 @@ export default {
             }
             throw putErr;
           }
-          console.log(JSON.stringify({ message: "vault object stored", key: objKey, size: putRes.size }));
+          console.log(JSON.stringify({ message: "vault object stored", key_ref: await hashLogRef(objKey), size: putRes.size }));
           return Response.json({ ok: true, key: putRes.key, size: putRes.size, etag: putRes.etag }, { status: 201, headers: privateHeaders });
         }
         if (request.method === "DELETE") {
           await env.VAULT_BUCKET.delete(objKey);
-          console.log(JSON.stringify({ message: "vault object deleted", key: objKey }));
+          console.log(JSON.stringify({ message: "vault object deleted", key_ref: await hashLogRef(objKey) }));
           return Response.json({ ok: true, deleted: objKey }, { headers: privateHeaders });
         }
       }

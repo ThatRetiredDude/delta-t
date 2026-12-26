@@ -57,6 +57,7 @@ We eat our own OODA-loop dogfood:
 ### Out of Scope
 - Denial-of-service / volumetric rate-limit flooding against the public Cloudflare Observatory (`deltat.dev`)
 - Disagreements over heuristic CWE/CVSS prior calibration that do not violate a documented mathematical or anti-gaming invariant in [`SPEC.md`](SPEC.md) (open a standard GitHub Issue for calibration proposals)
+- DNS rebinding against operator-supplied local CLI URLs (`--llm-url`, `--intel-mirror`, `--webhook`). `delta-t` enforces `http(s)`-only schemes, blocks cloud metadata/link-local/unspecified literal IPs and IDNA bypasses, and blocks cross-origin credential redirects, but is designed as a local CLI tool rather than a multi-tenant SSRF proxy; wrappers exposing CLI flags to untrusted users should enforce egress DNS/IP filtering at the host network boundary.
 
 ### Safe Harbor
 Good-faith security research conducted in compliance with this policy—avoiding privacy violations, service disruption, or access to third-party data—is authorized. Researchers who responsibly disclose valid findings will receive full credit in the published GitHub Security Advisory (`GHSA`) and release notes unless anonymity is requested.

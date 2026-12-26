@@ -2,7 +2,7 @@
 // Copyright 2026 ThatRetiredDude
 // Docs, CLI, Fusion Center & Edge API Reference (/docs)
 
-import { escXml, renderPage } from "./layout.mjs";
+import { escXml, normalizeSafeOrigin, renderPage } from "./layout.mjs";
 
 const DOCS_CSS = `
   .page-head { padding: 34px 0 22px; }
@@ -98,7 +98,7 @@ const DOCS_CSS = `
 `;
 
 export function renderDocsPage(origin) {
-  const safeOrigin = escXml(origin.replace(/\/+$/, ""));
+  const safeOrigin = escXml(normalizeSafeOrigin(origin));
   const bodyHtml = `
 <section class="page-head">
   <div class="container">
