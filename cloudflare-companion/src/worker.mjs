@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.3.1 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.3.2 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CVSS4_LEVELS,
@@ -141,6 +141,7 @@ const VAULT_SAFE_CONTENT_TYPES = new Set([
 const ALLOWED_OODA_STATUSES = new Set(["INSIDE", "CONTESTED", "BEHIND"]);
 const ALLOWED_SSVC_DECISIONS = new Set(["ACT", "ATTEND", "TRACK*", "TRACK"]);
 const ALLOWED_CVSS_VERSIONS = new Set(["3.0", "3.1", "4.0", "numeric"]);
+const LEDGER_FILTER_TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PIXEL_1X1_GIF = new Uint8Array([
   0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00,
   0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00,
@@ -1018,7 +1019,7 @@ async function runEdgeAssessment(params, env) {
 
   return {
     schema_version: "carver-v/1.0-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.1" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.2" },
     target_repo: repo.full_name,
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
@@ -1536,7 +1537,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.3.1",
+          version: env.APP_VERSION || "0.3.2",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,
@@ -1682,6 +1683,15 @@ export default {
         const family = (url.searchParams.get("family") || "").trim();
         const ssvc = (url.searchParams.get("ssvc") || "").trim();
         const yearRaw = (url.searchParams.get("year") || "").trim();
+        if (tag && !LEDGER_FILTER_TOKEN_RE.test(tag)) {
+          return Response.json({ error: "Invalid tag filter" }, { status: 400, headers: publicCors });
+        }
+        if (family && !LEDGER_FILTER_TOKEN_RE.test(family)) {
+          return Response.json({ error: "Invalid family filter" }, { status: 400, headers: publicCors });
+        }
+        if (ssvc && !ALLOWED_SSVC_DECISIONS.has(ssvc)) {
+          return Response.json({ error: "Invalid ssvc filter (expected ACT, ATTEND, TRACK*, or TRACK)" }, { status: 400, headers: publicCors });
+        }
         const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "25", 10) || 25));
         const offset = Math.max(0, Math.min(10000, parseInt(url.searchParams.get("offset") || "0", 10) || 0));
 
@@ -1770,6 +1780,9 @@ export default {
           return Response.json({ error: "Malformed URL encoding in ledger entry ID" }, { status: 400, headers: publicCors });
         }
         const rawId = dec.value;
+        if (rawId.length > 140 || /[\x00-\x1f\x7f]/.test(rawId)) {
+          return Response.json({ error: "Invalid ledger entry ID" }, { status: 400, headers: publicCors });
+        }
         const key = rawId.startsWith("VRT:") ? rawId : rawId.toUpperCase();
         const row = await env.DB.prepare("SELECT * FROM historical_ledger WHERE entry_id = ?1").bind(key).first();
         if (!row) return Response.json({ error: "Not found in historical ledger" }, { status: 404, headers: publicCors });
