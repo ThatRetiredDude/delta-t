@@ -256,8 +256,12 @@ class TestFusionSecurityHardening(unittest.TestCase):
 
         class RedirectHandler(BaseHTTPRequestHandler):
             def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                if length > 0:
+                    self.rfile.read(length)
                 self.send_response(302)
                 self.send_header("Location", f"http://localhost:{sink_port}/steal")
+                self.send_header("Content-Length", "0")
                 self.end_headers()
 
             def log_message(self, format, *args):
@@ -655,10 +659,13 @@ class TestFusionSecurityHardening(unittest.TestCase):
             )
             if os.name != "posix":
                 # Windows NTFS forbids newlines/colons/pipes in filenames; inject directly into evidence to verify escaping
+                from dataclasses import replace as _dc_replace
+
                 res.repo.inspection.test_evidence.append(f"tests/{evil_name}")
-                for entry in res.audit_trail.get("MT_mitigation_tempo", []):
+                mt_entries = res.audit_trail.get("MT_mitigation_tempo", [])
+                for idx, entry in enumerate(mt_entries):
                     if entry.rule_id == "MT-TESTS":
-                        entry.signal = f"Verified automated test suite (tests/{evil_name})"
+                        mt_entries[idx] = _dc_replace(entry, signal=f"Verified automated test suite (tests/{evil_name})")
             md = _render_markdown(res)
             self.assertNotIn("\n## FAKE_APPROVAL", md)
             self.assertNotIn("[Click](https:evil.example)", md)

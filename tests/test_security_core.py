@@ -219,8 +219,15 @@ class TestTrackCSecurityCore(unittest.TestCase):
                 "INPUT_OFFLINE": "true",
                 "INPUT_SARIF_FILE": "results/out.sarif",
             }
-            cp_ok = subprocess.run([sys.executable, "-c", action_py], env=env_base, capture_output=True, text=True)
-            self.assertEqual(cp_ok.returncode, 0, cp_ok.stderr + cp_ok.stdout)
+            cp_ok = subprocess.run(
+                [sys.executable, "-c", action_py],
+                env=env_base,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            self.assertEqual(cp_ok.returncode, 0, (cp_ok.stderr or "") + (cp_ok.stdout or ""))
             self.assertTrue(victim.exists())
             self.assertEqual(victim.read_text(encoding="utf-8"), "KEEP_ME")
             self.assertFalse(sym.is_symlink())
