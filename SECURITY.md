@@ -26,7 +26,9 @@ To help us reproduce and triage rapidly, please include:
    - GitHub Action (`action.yml` — e.g., untrusted input/expression handling)
    - Optional Cloudflare Edge Companion (`cloudflare-companion/*` — e.g., Worker API endpoints, D1 query parameterization, or R2 Vault auth)
 2. **Minimal Reproducer / Proof of Concept (PoC):** Exact CLI command, malformed vector/report payload, or repository fixture demonstrating the issue.
-3. **Suggested `CWE` & `CVSS v4.0 / v3.1` (Optional):** We dogfood `delta-t` on every incoming report (`Δt`, `CARVER-V/MT`, and `CISA SSVC`), including multi-finding chain checks in the Fusion Center.
+3. **Suggested `CWE` & `CVSS v4.0` Vector (Preferred — `CVSS v3.1` or Bugcrowd `VRT` Accepted as Fallback):**
+   - **Preferred:** `CVSS:4.0/...` (including `AT`, `VC/VI/VA`, `SC/SI/SA`, `UI:N/P/A`, and optional `AU`/`R`/`RE` supplementals) + leaf `CWE` ID(s), which feed directly into `delta-t`'s `CARVER-V/MT` axes and Fusion Center precondition-collapse checks (`AT:P → AT:N`).
+   - **Accepted Fallbacks:** `CVSS:3.1/...` or Bugcrowd `VRT` (`P1–P5` / VRT ID). We dogfood `delta-t` on every incoming report (`Δt`, `CARVER-V/MT`, `CISA SSVC`, and multi-finding chain checks).
 
 ---
 
