@@ -707,7 +707,7 @@ ${bodyHtml}
     </div>
     <div class="footer-bottom">
       <div>Apache License 2.0 · Copyright 2026 <code>@ThatRetiredDude</code> · Distributed "AS IS", without warranty of any kind.</div>
-      <div>Edge Observatory powered by Cloudflare Workers, D1 &amp; Private R2</div>
+      <div>Edge Observatory powered by Cloudflare</div>
     </div>
   </div>
 </footer>
