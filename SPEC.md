@@ -1,9 +1,9 @@
-# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.2.0`)
+# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.3.0`)
 
 **Status:** Pre-Beta Draft Specification (`carver-v/1.0-draft`)
 **Author:** ThatRetiredDude
 **License:** Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
-**Reference Implementation:** `delta-t` (`0.2.0`, zero-dependency Python stdlib)
+**Reference Implementation:** `delta-t` (`0.3.0`, zero-dependency Python stdlib)
 **JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
 
 ---
@@ -155,3 +155,13 @@ Instead of linear sum cutoffs, `delta-t` evaluates the exact 36-row **CISA SSVC 
 - **Mission & Well-Being (`high` | `medium` | `low`):** `low` for `sandbox` (unless physical safety impact); `high` for `hvasset`, `safety_impact`, or `C >= 5`; else `medium` (`C >= 3`) or `low`.
 
 `ACT` is strictly gated on `active` exploitation with `high` (or `medium` + `automatable` + `total`) mission impact; `sandbox` assets can never reach `ACT` unless physical safety impact (`CVSS 4.0 S:P` / `MSI:S` / `MSA:S`) triggers the safety override. Operational SLAs strictly respect $\tau_D$ ceilings (`MT:5 < 15m`, `MT:4 < 4h`, `MT:3 < 24-72h`, `ATTEND + MT:1` uses interim isolation `< 72h` + architectural redesign `> 30d`), and SSVC is paired with `MT` in a 2D `operational_dispatch` directive.
+
+---
+
+## 7. `0.3.0` Operational Extensions (VRT, Batch Ingestion, & Fusion Center)
+
+1. **Bugcrowd VRT Priors (`--vrt`):** Callers without a CVE/GHSA or CVSS vector MAY supply a Bugcrowd VRT priority (`P1`–`P5`), canonical VRT ID, or alias (`sqli`, `idor`, `ssrf`, etc.) to resolve deterministic CWE, CVSS v3.1/v4.0, baseline EPSS, and PoC defaults without inventing arbitrary severities.
+2. **Multi-Scanner Batch Triage (`delta-t batch --from <report>`):** Implementations auto-detect Trivy, Grype, OSV-Scanner, GitHub Dependabot, `pip-audit`, SARIF v2.1.0, and JSONL/CVE lists, scan the target repository once, batch-enrich FIRST.org EPSS (100 CVEs/request) and CISA KEV (or optional `--intel-mirror` / `--kev-file`), prune unreachable `devDependencies`, and rank findings by SSVC, OODA tempo status, and $\Delta t$.
+3. **Local-First Δt Fusion Center (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`):**
+   - Persists immutable `v1` assessments in a local SQLite WAL ledger scoped by a 4-tier asset hierarchy (`company → app → repo → surface`) and optionally writes versioned JSON reports (`.v1.json`, `.v2.json`) carrying an optional top-level `fusion` metadata object (see [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)).
+   - **Fail-Closed 3-Step Chain Sandwich:** (1) deterministic `$0` CWE/CVSS catalyst prefilter (8 directed transitions + anti-gaming `Low`/read-only guards), (2) **mandatory** BYO-API LLM handoff verification (`Confidence >= 0.75`, configured via `.env`, CLI `--llm-url`/`--llm-style`/`--llm-effort`, or interactive TTY prompt), and (3) deterministic CVSS v4.0 + `CARVER-V` compound re-scoring. Unverified candidates MUST NOT rewrite reports or emit escalation alerts (`exit 3` on `--fail-on-escalation`).

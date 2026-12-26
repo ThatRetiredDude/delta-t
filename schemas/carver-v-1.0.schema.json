@@ -313,6 +313,26 @@
     "notes": {
       "type": "array",
       "items": { "type": "string" }
+    },
+    "fusion": {
+      "type": "object",
+      "description": "Optional Δt Fusion Center revision metadata attached to versioned .v1.json / .v2.json ledger reports.",
+      "properties": {
+        "submission_id": { "type": "string" },
+        "external_ref": { "type": ["string", "null"] },
+        "version": { "type": "integer", "minimum": 1 },
+        "status": { "type": "string" },
+        "hierarchy": { "type": "object" },
+        "chain_roles": { "type": "array", "items": { "type": "string" } },
+        "chain_id": { "type": ["string", "null"] },
+        "chained_with": { "type": "array", "items": { "type": "string" } },
+        "verification_mode": { "type": ["string", "null"] },
+        "llm_provider": { "type": ["string", "null"] },
+        "confidence": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+        "escalated": { "type": "boolean" },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "narrative": { "type": ["string", "null"] }
+      }
     }
   }
 }

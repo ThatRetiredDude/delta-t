@@ -492,7 +492,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_assess.add_argument("--kev", action="store_true", default=None, help="Flag if listed in CISA KEV.")
     p_assess.add_argument("--ransomware", action="store_true", default=None, help="Flag confirmed CISA KEV ransomware campaign exploitation.")
     p_assess.add_argument("--poc", action="store_true", default=None, help="Flag if a deterministic PoC / exploit exists.")
-    p_assess.add_argument("--waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail capability.")
+    p_assess.add_argument("--waf", dest="waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail capability.")
+    p_assess.add_argument("--no-waf", dest="waf", action="store_false", help="Explicitly deny edge WAF / gateway / feature-flag guardrail credit on this target/route.")
     p_assess.add_argument(
         "--mt-overlay-mode",
         choices=["hybrid", "prefix", "compat"],
@@ -559,7 +560,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--exposure", choices=["auto", "internet", "auth-internet", "internal", "airgapped"], default="auto")
     p_batch.add_argument("--mission-tier", choices=["auto", "hvasset", "prod", "internal", "sandbox"], default="auto")
     p_batch.add_argument("--data", choices=["auto", "secrets-pii", "regulated", "standard", "public"], default="auto")
-    p_batch.add_argument("--waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail.")
+    p_batch.add_argument("--waf", dest="waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail.")
+    p_batch.add_argument("--no-waf", dest="waf", action="store_false", help="Explicitly deny edge WAF / gateway / feature-flag guardrail credit.")
     p_batch.add_argument("--mt-overlay-mode", choices=["hybrid", "prefix", "compat"], default="hybrid")
     p_batch.add_argument("--cvss-version", choices=["3.0", "3.1", "4.0"], default="3.1")
     p_batch.add_argument("--kev-file", default=None, help="Path to local CISA KEV JSON catalog.")
@@ -628,7 +630,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_ing.add_argument("--epss", type=float, default=None)
     p_ing.add_argument("--kev", action="store_true", default=None)
     p_ing.add_argument("--poc", action="store_true", default=None)
-    p_ing.add_argument("--waf", action="store_true", default=None)
+    p_ing.add_argument("--waf", dest="waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail capability.")
+    p_ing.add_argument("--no-waf", dest="waf", action="store_false", help="Explicitly deny edge WAF / gateway / feature-flag guardrail credit.")
+    p_ing.add_argument("--kev-file", default=None, help="Path to local CISA KEV JSON catalog (for air-gapped enclaves).")
+    p_ing.add_argument(
+        "--intel-mirror",
+        default=None,
+        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://delta-t.phrdgjz6zd.workers.dev) for fast KEV/EPSS/advisory lookup.",
+    )
     p_ing.add_argument("--offline", action="store_true", help="Disable all outbound enrichment calls.")
     p_ing.add_argument(
         "--fuse-every",
@@ -744,7 +753,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 in_kev=True if args.kev else None,
                 kev_ransomware=True if args.ransomware else None,
                 has_poc=True if args.poc else None,
-                has_waf_or_flag=True if args.waf else None,
+                has_waf_or_flag=args.waf,
                 mt_overlay_mode=args.mt_overlay_mode,
                 compat_cvss_version=args.cvss_version,
                 package=args.package,
@@ -829,7 +838,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 exposure=args.exposure,
                 mission_tier=args.mission_tier,
                 data_sensitivity=args.data,
-                has_waf_or_flag=True if args.waf else None,
+                has_waf_or_flag=args.waf,
                 mt_overlay_mode=args.mt_overlay_mode,
                 compat_cvss_version=args.cvss_version,
                 kev_file=args.kev_file,
@@ -1005,7 +1014,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     epss=args.epss,
                     in_kev=True if args.kev else None,
                     has_poc=True if args.poc else None,
-                    has_waf_or_flag=True if args.waf else None,
+                    has_waf_or_flag=args.waf,
+                    kev_file=args.kev_file,
+                    intel_mirror=args.intel_mirror,
                     offline=args.offline,
                     fuse_every=max(0, args.fuse_every),
                     fuse_scope=args.fuse_scope,

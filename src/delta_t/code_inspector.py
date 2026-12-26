@@ -1663,14 +1663,15 @@ def _extract_manifest_dependencies(scan_root: Path, res: CodeInspection) -> None
     res.dev_only_dependencies.update(dev_deps - run_deps)
 
 
-def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, bool]:
+def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, bool, bool]:
     """Extract package identifiers & archetype hints from standard manifests.
 
-    Returns (has_library_manifest, has_cli_scripts, has_service_manifest).
+    Returns (has_library_manifest, has_cli_scripts, has_service_manifest, has_infra_manifest).
     """
     is_lib = False
     is_cli = False
     is_svc = False
+    is_infra = False
 
     for fname in ("pyproject.toml", "package.json", "Cargo.toml"):
         fpath = scan_root / fname
@@ -1688,6 +1689,44 @@ def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, 
             if fname == "Cargo.toml" and (scan_root / "src" / "main.rs").is_file():
                 is_cli = True
 
+    # Go, legacy Python, Ruby, PHP, JVM, Swift, and .NET library/CLI manifests (local-vs-remote parity)
+    for fname in (
+        "go.mod",
+        "setup.py",
+        "setup.cfg",
+        "Gemfile",
+        "composer.json",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "Package.swift",
+    ):
+        fpath = scan_root / fname
+        if fpath.is_file():
+            try:
+                fpath.resolve().relative_to(scan_root)
+            except (OSError, ValueError):
+                continue
+            is_lib = True
+            if fname == "go.mod" and ((scan_root / "main.go").is_file() or (scan_root / "cmd").is_dir()):
+                is_cli = True
+
+    try:
+        for child in scan_root.iterdir():
+            if not child.is_file():
+                continue
+            try:
+                child.resolve().relative_to(scan_root)
+            except (OSError, ValueError):
+                continue
+            low_name = child.name.lower()
+            if low_name.endswith((".gemspec", ".csproj")):
+                is_lib = True
+            elif low_name in ("action.yml", "action.yaml"):
+                is_infra = True
+    except OSError:
+        pass
+
     # Wrangler / Cloudflare Worker config (TOML, JSON, JSONC)
     for wname in ("wrangler.toml", "wrangler.json", "wrangler.jsonc"):
         wp = scan_root / wname
@@ -1701,7 +1740,7 @@ def _parse_manifests(scan_root: Path, res: CodeInspection) -> Tuple[bool, bool, 
                 _record(res.guardrail_evidence, "edge-waf", f"{wname}: Cloudflare Workers edge entrypoint")
 
     _extract_manifest_dependencies(scan_root, res)
-    return is_lib, is_cli, is_svc
+    return is_lib, is_cli, is_svc, is_infra
 
 
 def _check_path_crown_jewels(rel_path: str, res: CodeInspection, *, allow_dir_tokens: bool) -> None:
@@ -1754,8 +1793,8 @@ def inspect_local_codebase(repo_root: Path, subpath: Optional[str] = None) -> Co
     else:
         scan_root = root
 
-    is_lib, is_cli, is_svc = _parse_manifests(scan_root, res)
-    iac_file_count = 0
+    is_lib, is_cli, is_svc, is_infra = _parse_manifests(scan_root, res)
+    iac_file_count = 1 if is_infra else 0
     code_file_count = 0
     test_imports_accum: Set[str] = set()
 
@@ -2004,12 +2043,32 @@ def inspect_remote_tree_paths(
         res.files_scanned += 1
         is_top_level = len(dir_parts) == 0
 
-        if fname in ("pyproject.toml", "package.json", "cargo.toml", "setup.py", "go.mod"):
+        if (
+            fname in (
+                "pyproject.toml",
+                "package.json",
+                "cargo.toml",
+                "setup.py",
+                "setup.cfg",
+                "go.mod",
+                "gemfile",
+                "composer.json",
+                "pom.xml",
+                "build.gradle",
+                "build.gradle.kts",
+                "package.swift",
+            )
+            or fname.endswith((".gemspec", ".csproj"))
+        ):
             has_any_pkg_manifest = True
             if is_top_level:
                 has_root_pkg_manifest = True
 
-        if fname in ("dockerfile", "docker-compose.yml", "docker-compose.yaml", "chart.yaml") or ext in (".tf", ".hcl"):
+        if (
+            fname in ("dockerfile", "docker-compose.yml", "docker-compose.yaml", "chart.yaml")
+            or (is_top_level and fname in ("action.yml", "action.yaml"))
+            or ext in (".tf", ".hcl")
+        ):
             res.has_container_or_iac = True
             iac_count += 1
             if is_top_level and fname in ("dockerfile", "docker-compose.yml", "docker-compose.yaml", "chart.yaml"):

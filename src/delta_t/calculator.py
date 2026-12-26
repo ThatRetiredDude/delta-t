@@ -594,8 +594,22 @@ def assess_vulnerability(
         v_score = 5
         _log("V_vulnerability", "V-ACTIVE", "Active exploitation confirmed (CISA KEV or CVSS E:A)", "set=5", "threat-intel")
     elif effective_poc or cvss_parsed.exploit_maturity == "P":
-        v_score = max(v_score, 4 if cvss_parsed.attack_complexity == "H" else 5)
-        _log("V_vulnerability", "V-POC", "Deterministic PoC / exploit reference confirmed", f"floor={v_score}", "threat-intel")
+        has_poc_friction = (
+            cvss_parsed.metrics_known
+            and (
+                cvss_parsed.attack_complexity == "H"
+                or cvss_parsed.attack_requirements == "P"
+                or cvss_parsed.user_interaction in ("R", "A")
+            )
+        )
+        if low_only_impact_cvss and has_poc_friction:
+            poc_floor = 3
+        elif has_poc_friction or low_only_impact_cvss:
+            poc_floor = 4
+        else:
+            poc_floor = 5
+        v_score = max(v_score, poc_floor)
+        _log("V_vulnerability", "V-POC", "Deterministic PoC / exploit reference confirmed", f"floor={poc_floor}", "threat-intel")
 
     if effective_epss is not None:
         if effective_epss >= 0.50:

@@ -1869,6 +1869,8 @@ class FusionLedger:
         in_kev: Optional[bool] = None,
         has_poc: Optional[bool] = None,
         has_waf_or_flag: Optional[bool] = None,
+        kev_file: Optional[str] = None,
+        intel_mirror: Optional[str] = None,
         offline: bool = False,
         fuse_every: int = 0,
         fuse_scope: str = "repo",
@@ -1913,6 +1915,8 @@ class FusionLedger:
             in_kev=in_kev,
             has_poc=has_poc,
             has_waf_or_flag=has_waf_or_flag,
+            kev_file=kev_file,
+            intel_mirror=intel_mirror,
             offline=offline,
         )
 

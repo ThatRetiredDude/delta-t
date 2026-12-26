@@ -79,6 +79,10 @@ inputs:
     description: "Optional path to local CISA KEV JSON catalog (for air-gapped enclaves)."
     required: false
     default: ""
+  intel-mirror:
+    description: "Optional Δt Cloudflare D1 mirror base URL (e.g. https://delta-t.phrdgjz6zd.workers.dev) for fast KEV/EPSS/advisory lookup."
+    required: false
+    default: ""
   mt-overlay-mode:
     description: "Numeric CBS overlay mode: hybrid | prefix | compat."
     required: false
@@ -189,6 +193,7 @@ runs:
         INPUT_POC: ${{ inputs.poc }}
         INPUT_WAF: ${{ inputs.waf }}
         INPUT_KEV_FILE: ${{ inputs.kev-file }}
+        INPUT_INTEL_MIRROR: ${{ inputs.intel-mirror }}
         INPUT_MT_OVERLAY_MODE: ${{ inputs.mt-overlay-mode }}
         INPUT_CVSS_VERSION: ${{ inputs.cvss-version }}
         INPUT_MT_ONLY: ${{ inputs.mt-only }}
@@ -273,6 +278,7 @@ runs:
                     data_sensitivity=opt("INPUT_DATA_SENSITIVITY") or "auto",
                     has_waf_or_flag=opt_bool("INPUT_WAF"),
                     kev_file=opt("INPUT_KEV_FILE"),
+                    intel_mirror=opt("INPUT_INTEL_MIRROR"),
                     mt_overlay_mode=opt("INPUT_MT_OVERLAY_MODE") or "hybrid",
                     compat_cvss_version=opt("INPUT_CVSS_VERSION") or "3.1",
                     offline=offline,
@@ -299,6 +305,30 @@ runs:
             if step_summary:
                 with open(step_summary, "a", encoding="utf-8") as fh:
                     fh.write(md + "\n\n")
+
+            gh_out = os.environ.get("GITHUB_OUTPUT")
+            if gh_out:
+                top = batch_res.assessments[0] if batch_res.assessments else None
+                outputs = {
+                    "carver_vector": top.carver_v.vector_string if top else "",
+                    "cvss_mt_vector": (top.standalone_cvss_with_mt or "") if top else "",
+                    "mt_overlay": top.mt_overlay if top else "",
+                    "mt_score": str(top.carver_v.mitigation_tempo.score) if top else "",
+                    "delta_t_human": top.carver_v.ooda.delta_t_human if (top and top.carver_v.ooda) else "",
+                    "rho": f"{top.carver_v.ooda.rho:.3f}" if (top and top.carver_v.ooda) else "",
+                    "ooda_status": top.carver_v.ooda.status if (top and top.carver_v.ooda) else "",
+                    "ssvc_decision": top.carver_v.ssvc_decision if top else "",
+                    "raw_total": str(top.carver_v.raw_total) if top else "",
+                    "normalized_index": f"{top.carver_v.normalized_index:.1f}" if top else "",
+                    "recommended_sla": top.carver_v.bod_22_01_sla if top else "",
+                    "sarif_path": sarif_resolved,
+                    "json_path": str(json_path),
+                }
+                delim = f"EOF_{uuid.uuid4().hex}"
+                with open(gh_out, "a", encoding="utf-8") as fh:
+                    for k, v in outputs.items():
+                        fh.write(f"{k}<<{delim}\n{v}\n{delim}\n")
+
             print(md)
             if fail_on is not None and any(_SSVC_RANK[a.carver_v.ssvc_decision] >= _SSVC_RANK[fail_on] for a in batch_res.assessments):
                 print(f"::error::delta-t batch policy gate failed: SSVC >= {fail_on}")
@@ -330,6 +360,7 @@ runs:
                 has_poc=opt_bool("INPUT_POC"),
                 has_waf_or_flag=opt_bool("INPUT_WAF"),
                 kev_file=opt("INPUT_KEV_FILE"),
+                intel_mirror=opt("INPUT_INTEL_MIRROR"),
                 mt_overlay_mode=opt("INPUT_MT_OVERLAY_MODE") or "hybrid",
                 compat_cvss_version=opt("INPUT_CVSS_VERSION") or "3.1",
                 offline=offline,

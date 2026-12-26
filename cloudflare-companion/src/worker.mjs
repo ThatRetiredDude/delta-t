@@ -2,6 +2,16 @@
 // Copyright 2026 ThatRetiredDude
 // Δt (delta-t) 0.3.0 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
+import {
+  CVSS4_LEVELS,
+  CVSS4_LOOKUP,
+  CVSS4_MAX_COMPOSED,
+  CVSS4_MAX_SEVERITY,
+  CWE_PROFILES,
+  VRT_ALIASES,
+  VRT_CATALOG,
+} from "./engine_data.mjs";
+
 const CISA_SSVC_TABLE = {
   "none|no|partial|low": "TRACK",
   "none|no|partial|medium": "TRACK",
@@ -57,45 +67,12 @@ const ADV_LADDER = [
   [5.0, 60],
 ];
 
-const CWE_PROFILES = {
-  "CWE-78": { name: "OS Command Injection", family: "injection-rce", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Clamp shell invocation to execve argument array or block route via WAF / feature-flag kill switch" },
-  "CWE-89": { name: "SQL Injection", family: "data-exfil", r: 5, v: 5, rz: 5, e: 4, rebuild: false, hint: "Bind query parameters immediately or deploy WAF SQLi rule + read-only DB role clamp" },
-  "CWE-94": { name: "Code Injection", family: "injection-rce", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Disable dynamic eval/exec path behind emergency feature flag or edge route block" },
-  "CWE-79": { name: "Cross-site Scripting (XSS)", family: "client-web", r: 3, v: 4, rz: 5, e: 3, rebuild: false, hint: "Deploy strict Content-Security-Policy (CSP) header at edge + context-aware output encoding" },
-  "CWE-22": { name: "Path Traversal", family: "filesystem", r: 4, v: 5, rz: 5, e: 4, rebuild: false, hint: "Block traversal sequences at WAF and canonicalize path with realpath() inside base directory" },
-  "CWE-200": { name: "Exposure of Sensitive Information", family: "data-exfil", r: 5, v: 4, rz: 4, e: 3, rebuild: false, hint: "Strip sensitive fields at egress/serializer middleware and rotate any exposed tokens" },
-  "CWE-266": { name: "Incorrect Privilege Assignment", family: "authz", r: 5, v: 4, rz: 4, e: 5, rebuild: false, hint: "Clamp assigned IAM/RBAC role to least privilege and revoke over-privileged grants immediately" },
-  "CWE-269": { name: "Improper Privilege Management", family: "authz", r: 5, v: 4, rz: 3, e: 5, rebuild: true, hint: "Clamp IAM/RBAC role permissions to least privilege and disable privilege-elevation path" },
-  "CWE-287": { name: "Improper Authentication", family: "secrets-auth", r: 4, v: 5, rz: 4, e: 5, rebuild: false, hint: "Enforce upstream gateway JWT/mTLS/SSO policy on exposed route before refactoring auth logic" },
-  "CWE-306": { name: "Missing Authentication for Critical Function", family: "secrets-auth", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Gate unauthenticated route behind gateway JWT/mTLS policy or disable route via feature flag" },
-  "CWE-352": { name: "Cross-Site Request Forgery (CSRF)", family: "client-web", r: 3, v: 4, rz: 4, e: 3, rebuild: false, hint: "Enforce SameSite=Lax/Strict cookies and anti-CSRF header check at gateway/middleware" },
-  "CWE-400": { name: "Uncontrolled Resource Consumption (DoS)", family: "availability", r: 1, v: 4, rz: 4, e: 2, rebuild: false, hint: "Apply edge rate-limit, payload size cap, and execution timeout" },
-  "CWE-416": { name: "Use After Free", family: "memory-safety", r: 4, v: 3, rz: 3, e: 4, rebuild: true, hint: "Isolate unsafe path behind feature toggle / hardened allocator while shipping memory-safe fix" },
-  "CWE-502": { name: "Deserialization of Untrusted Data", family: "injection-rce", r: 5, v: 5, rz: 4, e: 5, rebuild: false, hint: "Reject untrusted serialized content-types at edge / feature-flag endpoint off" },
-  "CWE-506": { name: "Embedded Malicious Code", family: "supply-chain", r: 5, v: 4, rz: 4, e: 5, rebuild: true, hint: "Quarantine compromised build artifacts immediately, revoke signing credentials, and rebuild from clean source" },
-  "CWE-539": { name: "Persistent Cookies Containing Sensitive Information", family: "secrets-auth", r: 4, v: 3, rz: 4, e: 3, rebuild: false, hint: "Set Vary: Cookie / Cache-Control: private,no-store at proxy and rotate session keys" },
-  "CWE-601": { name: "Open Redirect", family: "client-web", r: 2, v: 4, rz: 5, e: 2, rebuild: false, hint: "Enforce strict allowlist of relative/trusted redirect hosts in gateway or router middleware" },
-  "CWE-611": { name: "XML External Entity Reference (XXE)", family: "data-exfil", r: 5, v: 5, rz: 5, e: 4, rebuild: false, hint: "Block DOCTYPE/ENTITY payloads at WAF, disable DTDs in XML parser, and restrict outbound egress" },
-  "CWE-639": { name: "Insecure Direct Object Reference (IDOR)", family: "authz", r: 4, v: 5, rz: 4, e: 3, rebuild: false, hint: "Scope DB lookup by authenticated session tenant_id in shared data-access guard" },
-  "CWE-693": { name: "Protection Mechanism Failure", family: "secrets-auth", r: 4, v: 4, rz: 4, e: 4, rebuild: false, hint: "Re-assert defense-in-depth control at upstream WAF/gateway while repairing bypassed guard" },
-  "CWE-787": { name: "Out-of-bounds Write", family: "memory-safety", r: 4, v: 3, rz: 3, e: 4, rebuild: true, hint: "Insert explicit bounds assertion / length clamp ahead of buffer write or disable parser path via flag" },
-  "CWE-798": { name: "Use of Hard-coded Credentials", family: "secrets-auth", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Revoke and rotate exposed credential immediately; credential rotation outpaces code refactor" },
-  "CWE-862": { name: "Missing Authorization", family: "authz", r: 4, v: 4, rz: 4, e: 4, rebuild: false, hint: "Add deny-by-default tenant/role guard middleware or gateway route policy" },
-  "CWE-863": { name: "Incorrect Authorization", family: "authz", r: 4, v: 4, rz: 3, e: 4, rebuild: false, hint: "Enforce strict object-ownership check in shared authorization decorator or gate route via flag" },
-  "CWE-915": { name: "Improperly Controlled Modification of Dynamically-Determined Object Attributes", family: "injection-rce", r: 4, v: 5, rz: 4, e: 4, rebuild: false, hint: "Block __proto__/constructor/prototype keys at WAF/middleware and enforce strict DTO allowlists" },
-  "CWE-917": { name: "Expression Language Injection (EL / OGNL / JNDI)", family: "injection-rce", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Deploy WAF EL/JNDI payload block + outbound egress deny + disable expression evaluation lookup flag" },
-  "CWE-918": { name: "Server-Side Request Forgery (SSRF)", family: "pivot-cloud", r: 5, v: 5, rz: 4, e: 5, rebuild: false, hint: "Block RFC1918/link-local/IMDS (169.254.169.254) in egress firewall/dialer & enforce IMDSv2" },
-  "CWE-1333": { name: "Inefficient Regular Expression Complexity (ReDoS)", family: "availability", r: 1, v: 4, rz: 5, e: 2, rebuild: false, hint: "Cap input string length ahead of regex evaluation at edge/middleware" },
-  "CWE-1392": { name: "Use of Default Credentials", family: "secrets-auth", r: 5, v: 5, rz: 5, e: 5, rebuild: false, hint: "Rotate default credentials immediately and block external management login at edge gateway" },
-};
-
-const VRT_PRESETS = {
-  P1: { cwe: "CWE-94", cvss: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", epss: 0.15, poc: true },
-  P2: { cwe: "CWE-639", cvss: "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N", epss: 0.04, poc: false },
-  P3: { cwe: "CWE-79", cvss: "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N", epss: 0.008, poc: false },
-  P4: { cwe: "CWE-601", cvss: "CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:N/A:N", epss: 0.002, poc: false },
-  P5: { cwe: "CWE-693", cvss: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N", epss: 0.0005, poc: false },
-};
+function resolveVrtEdge(raw) {
+  if (!raw) return null;
+  const norm = String(raw).trim().toUpperCase().replace(/[\s-]+/g, "_");
+  const canonical = VRT_ALIASES[norm] || norm;
+  return VRT_CATALOG[canonical] || null;
+}
 
 // Constant-time secret verification using Web Crypto SHA-256 + timingSafeEqual (no length timing leak)
 async function verifyVaultKey(request, env) {
@@ -182,28 +159,16 @@ function parseCvssEdge(rawInput) {
       E: m.E === "H" || m.E === "F" ? "A" : (m.E === "P" ? "P" : null),
     };
   }
-  // CVSS v4.0 approximation / exact base band for edge UI
+  // Exact FIRST.org CVSS v4.0 MacroVector (EQ1-EQ6) + max-severity distance interpolation
+  const cvss4Score = computeCvss4Edge(m);
   const vc = m.VC || "N", vi = m.VI || "N", va = m.VA || "N";
   const sc = m.SC || "N", si = m.SI || "N", sa = m.SA || "N";
-  const allZero = [vc, vi, va, sc, si, sa].every(x => x === "N");
-  let est = 7.5;
-  if (allZero) est = 0.0;
-  else {
-    est = 4.0;
-    if (m.AV === "N") est += 1.8; else if (m.AV === "A") est += 1.0; else if (m.AV === "L") est += 0.5;
-    if (m.AC === "L" && m.AT !== "P") est += 0.9;
-    if (m.PR === "N") est += 0.9; else if (m.PR === "L") est += 0.4;
-    if (m.UI === "N") est += 0.7; else if (m.UI === "P") est += 0.3;
-    if (vc === "H" || vi === "H") est += 1.2;
-    if (vc === "H" && vi === "H") est += 0.5;
-    if (sc === "H" || si === "H") est += 0.7;
-    est = Math.min(10.0, Math.round(est * 10) / 10);
-  }
   const safety = m.S === "P" || m.MSI === "S" || m.MSA === "S";
   return {
     raw,
     version: "4.0",
-    base_score: est,
+    base_score: cvss4Score.score,
+    macro_vector: cvss4Score.macro,
     metrics_known: true,
     AV: m.AV || "N",
     AC: m.AC || "L",
@@ -219,6 +184,116 @@ function parseCvssEdge(rawInput) {
     AU: m.AU || null,
     E: m.E || null,
   };
+}
+
+function cvss4Metric(selected, key) {
+  const val = selected[key] || "X";
+  if (key === "E" && val === "X") return "A";
+  if ((key === "CR" || key === "IR" || key === "AR") && val === "X") return "H";
+  const modKey = "M" + key;
+  if (selected[modKey] && selected[modKey] !== "X") return selected[modKey];
+  return val;
+}
+
+function computeCvss4Edge(selected) {
+  const av = cvss4Metric(selected, "AV");
+  const pr = cvss4Metric(selected, "PR");
+  const ui = cvss4Metric(selected, "UI");
+  const eq1 = (av === "N" && pr === "N" && ui === "N") ? 0 : ((av === "N" || pr === "N" || ui === "N") && av !== "P" ? 1 : 2);
+  const ac = cvss4Metric(selected, "AC");
+  const at = cvss4Metric(selected, "AT");
+  const eq2 = (ac === "L" && at === "N") ? 0 : 1;
+  const vc = cvss4Metric(selected, "VC");
+  const vi = cvss4Metric(selected, "VI");
+  const va = cvss4Metric(selected, "VA");
+  const eq3 = (vc === "H" && vi === "H") ? 0 : ((vc === "H" || vi === "H" || va === "H") ? 1 : 2);
+  const msi = cvss4Metric(selected, "MSI");
+  const msa = cvss4Metric(selected, "MSA");
+  const sc = cvss4Metric(selected, "SC");
+  const si = cvss4Metric(selected, "SI");
+  const sa = cvss4Metric(selected, "SA");
+  const eq4 = (msi === "S" || msa === "S") ? 0 : ((sc === "H" || si === "H" || sa === "H") ? 1 : 2);
+  const e = cvss4Metric(selected, "E");
+  const eq5 = { A: 0, P: 1, U: 2 }[e] ?? 0;
+  const cr = cvss4Metric(selected, "CR");
+  const ir = cvss4Metric(selected, "IR");
+  const ar = cvss4Metric(selected, "AR");
+  const eq6 = ((cr === "H" && vc === "H") || (ir === "H" && vi === "H") || (ar === "H" && va === "H")) ? 0 : 1;
+
+  const macro = `${eq1}${eq2}${eq3}${eq4}${eq5}${eq6}`;
+  if ([vc, vi, va, sc, si, sa].every(v => v === "N")) {
+    return { score: 0.0, macro };
+  }
+  const value = CVSS4_LOOKUP[macro];
+  if (value === undefined) return { score: 0.0, macro };
+
+  const sEq1 = CVSS4_LOOKUP[`${eq1 + 1}${eq2}${eq3}${eq4}${eq5}${eq6}`];
+  const sEq2 = CVSS4_LOOKUP[`${eq1}${eq2 + 1}${eq3}${eq4}${eq5}${eq6}`];
+  const sEq4 = CVSS4_LOOKUP[`${eq1}${eq2}${eq3}${eq4 + 1}${eq5}${eq6}`];
+  const sEq5 = CVSS4_LOOKUP[`${eq1}${eq2}${eq3}${eq4}${eq5 + 1}${eq6}`];
+  let sEq36;
+  if (eq3 === 0 && eq6 === 0) {
+    const left = CVSS4_LOOKUP[`${eq1}${eq2}${eq3}${eq4}${eq5}${eq6 + 1}`];
+    const right = CVSS4_LOOKUP[`${eq1}${eq2}${eq3 + 1}${eq4}${eq5}${eq6}`];
+    sEq36 = (left !== undefined && right !== undefined) ? Math.max(left, right) : (left ?? right);
+  } else if (eq3 === 1 && eq6 === 0) {
+    sEq36 = CVSS4_LOOKUP[`${eq1}${eq2}${eq3}${eq4}${eq5}${eq6 + 1}`];
+  } else if ((eq3 === 0 && eq6 === 1) || (eq3 === 1 && eq6 === 1)) {
+    sEq36 = CVSS4_LOOKUP[`${eq1}${eq2}${eq3 + 1}${eq4}${eq5}${eq6}`];
+  } else {
+    sEq36 = CVSS4_LOOKUP[`${eq1}${eq2}${eq3 + 1}${eq4}${eq5}${eq6 + 1}`];
+  }
+
+  const eq1Max = CVSS4_MAX_COMPOSED.eq1[String(eq1)] || [];
+  const eq2Max = CVSS4_MAX_COMPOSED.eq2[String(eq2)] || [];
+  const eq36Max = (CVSS4_MAX_COMPOSED.eq3[String(eq3)] || {})[String(eq6)] || [];
+  const eq4Max = CVSS4_MAX_COMPOSED.eq4[String(eq4)] || [];
+  const eq5Max = CVSS4_MAX_COMPOSED.eq5[String(eq5)] || [];
+
+  let dists = null;
+  outer: for (const m1 of eq1Max) {
+    for (const m2 of eq2Max) {
+      for (const m36 of eq36Max) {
+        for (const m4 of eq4Max) {
+          for (const m5 of eq5Max) {
+            const maxMap = {};
+            for (const tok of (m1 + m2 + m36 + m4 + m5).split("/")) {
+              const idx = tok.indexOf(":");
+              if (idx > 0) maxMap[tok.slice(0, idx)] = tok.slice(idx + 1);
+            }
+            const cur = {};
+            let ok = true;
+            for (const [k, lvls] of Object.entries(CVSS4_LEVELS)) {
+              const diff = lvls[cvss4Metric(selected, k)] - lvls[maxMap[k]];
+              if (!(diff >= 0)) { ok = false; break; }
+              cur[k] = diff;
+            }
+            if (ok) { dists = cur; break outer; }
+          }
+        }
+      }
+    }
+  }
+  if (!dists) return { score: Math.round(value * 10) / 10, macro };
+
+  const dEq1 = dists.AV + dists.PR + dists.UI;
+  const dEq2 = dists.AC + dists.AT;
+  const dEq36 = dists.VC + dists.VI + dists.VA + dists.CR + dists.IR + dists.AR;
+  const dEq4 = dists.SC + dists.SI + dists.SA;
+  const msEq1 = Number(CVSS4_MAX_SEVERITY.eq1[String(eq1)]);
+  const msEq2 = Number(CVSS4_MAX_SEVERITY.eq2[String(eq2)]);
+  const msEq36 = Number(CVSS4_MAX_SEVERITY.eq3eq6[String(eq3)][String(eq6)]);
+  const msEq4 = Number(CVSS4_MAX_SEVERITY.eq4[String(eq4)]);
+
+  let nExisting = 0;
+  let normSum = 0;
+  if (sEq1 !== undefined) { nExisting++; normSum += (value - sEq1) * (dEq1 / msEq1); }
+  if (sEq2 !== undefined) { nExisting++; normSum += (value - sEq2) * (dEq2 / msEq2); }
+  if (sEq36 !== undefined) { nExisting++; normSum += (value - sEq36) * (dEq36 / msEq36); }
+  if (sEq4 !== undefined) { nExisting++; normSum += (value - sEq4) * (dEq4 / msEq4); }
+  if (sEq5 !== undefined) { nExisting++; }
+  const rawScore = Math.max(0, Math.min(10, value - (nExisting > 0 ? normSum / nExisting : 0)));
+  return { score: Math.floor(rawScore * 10 + 0.5 + 1e-12) / 10, macro };
 }
 
 function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, confidence = "high" }) {
@@ -469,8 +544,7 @@ async function runEdgeAssessment(params, env) {
   const exposure = params.exposure || "internet";
   const missionTier = params.mission_tier || "prod";
   const dataSens = params.data || "standard";
-  const vrtKey = params.vrt ? String(params.vrt).toUpperCase() : null;
-  const vrtPreset = vrtKey && VRT_PRESETS[vrtKey] ? VRT_PRESETS[vrtKey] : null;
+  const vrtPreset = resolveVrtEdge(params.vrt);
 
   const [intel, repo] = await Promise.all([
     params.cve ? lookupIntelD1(params.cve, env) : Promise.resolve(null),
@@ -540,7 +614,11 @@ async function runEdgeAssessment(params, env) {
   if (cvss.AU === "Y") V = Math.max(V, 5);
   else if (cvss.AU === "N" && !inKev && !hasPoc) V -= 1;
   if (kevRansomware || inKev || cvss.E === "A") V = 5;
-  else if (hasPoc || cvss.E === "P") V = Math.max(V, cvss.AC === "H" ? 4 : 5);
+  else if (hasPoc || cvss.E === "P") {
+    const pocFriction = cvss.metrics_known && (cvss.AC === "H" || cvss.AT === "P" || cvss.UI === "R" || cvss.UI === "A");
+    const pocFloor = (lowOnlyImpact && pocFriction) ? 3 : ((pocFriction || lowOnlyImpact) ? 4 : 5);
+    V = Math.max(V, pocFloor);
+  }
   if (typeof epss === "number") {
     if (epss >= 0.5) V = Math.max(V, 5);
     else if (epss >= 0.15 || (epssPct && epssPct >= 0.95 && epss >= 0.03)) V = Math.max(V, 4);
