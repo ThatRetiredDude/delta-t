@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use Δt (delta-t) or the CARVER-V/MT specification in research, standards, or security tooling, please cite it as below."
 title: "Δt (delta-t): Defender vs. Attacker Time Margin & CARVER-V/MT Vulnerability Tempo Engine"
 type: software
-version: "0.3.0"
+version: "0.3.1"
 date-released: "2026-12-25"
 license: Apache-2.0
 repository-code: "https://github.com/ThatRetiredDude/delta-t"

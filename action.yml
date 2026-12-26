@@ -260,17 +260,31 @@ runs:
                 fh.write(text)
             return path
 
+        def _is_os_alias_symlink(p: Path) -> bool:
+            return os.name == "posix" and sys.platform == "darwin" and str(p) in ("/tmp", "/var", "/etc")
+
+        def _check_no_symlink_ancestors(target: Path, raw_label: str) -> None:
+            if target.is_symlink():
+                print(f"::error::Refusing to write SARIF output through symlink: {raw_label!r}")
+                sys.exit(1)
+            abs_p = Path(os.path.abspath(str(target)))
+            for anc in abs_p.parents:
+                if _is_os_alias_symlink(anc):
+                    continue
+                if anc.is_symlink():
+                    print(f"::error::Refusing to write SARIF output inside symlink directory {anc}: {raw_label!r}")
+                    sys.exit(1)
+
         def _resolve_safe_sarif_path(raw_target: str) -> Path:
             raw_p = Path(raw_target)
-            if raw_p.is_symlink():
-                print(f"::error::Refusing to write SARIF output through symlink: {raw_target!r}")
-                sys.exit(1)
             ws_env = os.environ.get("GITHUB_WORKSPACE", "").strip()
             if ws_env:
                 ws_root = Path(ws_env).resolve()
                 candidate = (ws_root / raw_p) if not raw_p.is_absolute() else raw_p
+                _check_no_symlink_ancestors(candidate, raw_target)
                 resolved = candidate.resolve()
-                allowed_roots = [ws_root, runner_temp]
+                action_temp_dir = (runner_temp / "delta-t").resolve()
+                allowed_roots = [ws_root, action_temp_dir]
                 in_allowed = False
                 for allowed in allowed_roots:
                     try:
@@ -280,12 +294,13 @@ runs:
                     except ValueError:
                         continue
                 if not in_allowed:
-                    print(f"::error::sarif-file {raw_target!r} escapes GITHUB_WORKSPACE ({ws_root}) and RUNNER_TEMP ({runner_temp})")
+                    print(f"::error::sarif-file {raw_target!r} escapes GITHUB_WORKSPACE ({ws_root}) and dedicated temp dir ({action_temp_dir})")
                     sys.exit(1)
                 if candidate.is_symlink() or resolved.is_symlink():
                     print(f"::error::Refusing to write SARIF output through symlink: {raw_target!r}")
                     sys.exit(1)
                 return resolved
+            _check_no_symlink_ancestors(raw_p, raw_target)
             resolved = raw_p.resolve()
             if resolved.is_symlink():
                 print(f"::error::Refusing to write SARIF output through symlink: {raw_target!r}")

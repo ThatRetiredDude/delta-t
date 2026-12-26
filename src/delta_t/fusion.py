@@ -36,6 +36,7 @@ from .batch import parse_scanner_report
 from .calculator import AutoAssessment, assess_vulnerability
 from .cvss import ParsedCVSS, parse_cvss
 from .cwe import CWEProfile, _extract_cwe_numbers, get_cwe_profile
+from .html_report import validate_no_symlink_ancestors
 from .intel import fetch_epss_batch, load_kev_index
 from .model import AuditEntry
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
@@ -136,6 +137,7 @@ _BLOCKED_METADATA_HOSTS: Set[str] = {
     "instance-data",
     "169.254.169.254",
     "169.254.170.2",
+    "100.100.100.200",
     "fd00:ec2::254",
 }
 
@@ -177,24 +179,25 @@ def _safe_write_report_json(report_dir: Union[str, Path], filename: str, payload
     """Write a report JSON inside report_dir without following symlinks or allowing directory escape (FUS-01)."""
     if "/" in filename or "\\" in filename or ".." in filename or filename.startswith("."):
         raise ValueError(f"Unsafe report filename: {filename!r}")
-    rdir = Path(report_dir)
-    if rdir.is_symlink():
-        raise ValueError(f"Refusing to write reports through symlink directory: {rdir}")
+    rdir = Path(report_dir).expanduser()
+    out_file = validate_no_symlink_ancestors(rdir / filename, label="report")
     rdir.mkdir(parents=True, exist_ok=True)
     rdir_resolved = rdir.resolve()
-    out_file = rdir / filename
     if out_file.is_symlink():
         raise ValueError(f"Refusing to overwrite symlink report path: {out_file}")
     try:
         out_file.resolve().relative_to(rdir_resolved)
     except ValueError as exc:
         raise ValueError(f"Report path {out_file!r} escapes report_dir {rdir_resolved!r}") from exc
-    out_file.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(out_file), flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(payload, indent=2, allow_nan=False) + "\n")
     return out_file
 
 
 def _validate_http_url(url: str, *, purpose: str = "endpoint") -> str:
-    """Enforce http(s)-only scheme and block cloud metadata / link-local SSRF targets (FUS-04)."""
+    """Enforce http(s)-only scheme and block cloud metadata / unspecified / link-local SSRF targets (FUS-04)."""
     clean = (url or "").strip()
     if not clean or any(ch in clean for ch in ("\r", "\n", "\x00")):
         raise ValueError(f"Invalid {purpose} URL: empty or contains control characters")
@@ -202,9 +205,20 @@ def _validate_http_url(url: str, *, purpose: str = "endpoint") -> str:
     scheme = (parsed.scheme or "").lower()
     if scheme not in ("http", "https"):
         raise ValueError(f"Unsupported {purpose} URL scheme {scheme!r}; only 'http' and 'https' are allowed")
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
+    raw_host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not raw_host:
         raise ValueError(f"Invalid {purpose} URL: missing hostname")
+    if ":" not in raw_host:
+        try:
+            host = raw_host.encode("idna").decode("ascii").lower().rstrip(".")
+        except UnicodeError as exc:
+            raise ValueError(f"Invalid IDNA {purpose} hostname {raw_host!r}: {exc}") from exc
+        if not host or not host.isascii():
+            raise ValueError(f"Invalid {purpose} hostname {raw_host!r}")
+    else:
+        if not raw_host.isascii():
+            raise ValueError(f"Invalid non-ASCII IPv6 {purpose} host {raw_host!r}")
+        host = raw_host
     if host in _BLOCKED_METADATA_HOSTS or host.endswith(".metadata.google.internal"):
         raise ValueError(f"Blocked {purpose} URL host {host!r} (cloud metadata endpoint)")
     try:
@@ -220,8 +234,12 @@ def _validate_http_url(url: str, *, purpose: str = "endpoint") -> str:
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
             candidates.append(ip.ipv4_mapped)
         for cand_ip in candidates:
-            if cand_ip.is_link_local or str(cand_ip) in _BLOCKED_METADATA_HOSTS:
-                raise ValueError(f"Blocked {purpose} URL IP {host!r} (link-local/metadata range)")
+            if (
+                cand_ip.is_link_local
+                or cand_ip.is_unspecified
+                or str(cand_ip) in _BLOCKED_METADATA_HOSTS
+            ):
+                raise ValueError(f"Blocked {purpose} URL IP {host!r} (link-local/unspecified/metadata range)")
     return clean
 
 
@@ -1122,8 +1140,7 @@ def load_dotenv(env_file: Optional[Union[str, Path]] = None) -> Optional[Path]:
 
 def _upsert_dotenv_values(target_path: Path, updates: Dict[str, str]) -> None:
     """Atomically write/update allowlisted KEY=VALUE entries in `.env` with 0600 permissions, refusing symlinks & newlines (FUS-07)."""
-    if target_path.is_symlink():
-        raise ValueError(f"Refusing to write .env through symlink: {target_path}")
+    target_path = validate_no_symlink_ancestors(target_path, label=".env")
     for k, v in updates.items():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) or not _is_allowed_dotenv_key(k):
             raise ValueError(f"Disallowed .env key: {k!r}")
@@ -2145,9 +2162,10 @@ class FusionLedger:
 
     def __init__(self, db_path: Optional[Union[str, Path]] = None) -> None:
         is_default = db_path is None
-        self.db_path = Path(db_path) if db_path else default_fusion_db_path()
-        if self.db_path.is_symlink():
-            raise ValueError(f"Refusing to open symlink SQLite database: {self.db_path}")
+        self.db_path = validate_no_symlink_ancestors(
+            Path(db_path) if db_path else default_fusion_db_path(),
+            label="SQLite database",
+        )
         parent_existed = self.db_path.parent.exists()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         if not parent_existed or is_default:

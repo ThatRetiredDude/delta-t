@@ -21,6 +21,9 @@ on:
         required: false
         default: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y"
 
+permissions:
+  contents: read
+
 jobs:
   test-and-verify:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
@@ -42,8 +45,8 @@ jobs:
           - os: windows-latest
             python-version: "3.12"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install delta-t (zero external runtime deps)

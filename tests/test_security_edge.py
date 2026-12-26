@@ -667,6 +667,75 @@ console.log(JSON.stringify({
         self.assertTrue(res["hasFullHydration"])
         self.assertTrue(res["hasLedgerPermLink"])
 
+    def test_same_origin_observatory_pixel_beacons_across_all_pages(self) -> None:
+        res = _run_node_harness("""
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: {
+    prepare: (sql) => ({
+      bind() { return this; },
+      first: async () => sql.includes("historical_ledger") ? {
+        entry_id: "CVE-2025-29927",
+        year: 2025,
+        cwe: "CWE-287",
+        cvss_version: "3.1",
+        cvss_base: 9.1,
+        cvss_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        epss: 0.42,
+        in_kev: 1,
+        ransomware: 0,
+        carver_prod: 26,
+        vector_prod: "CARVER-V:1.0/C:4/A:5/R:4/V:5/E:4/Rz:4/MT:4",
+        ssvc_prod: "ACT",
+        ooda_prod: "INSIDE",
+        dt_prod_human: "+3h",
+        carver_hva: 28,
+        ssvc_hva: "ACT",
+        ooda_hva: "BEHIND",
+        dt_hva_human: "-9d",
+        title: "Next.js Middleware Bypass",
+        summary: "Middleware auth bypass",
+      } : null,
+      all: async () => ({ results: [] }),
+      run: async () => ({}),
+    }),
+  },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const pages = ["/", "/triage", "/ledger", "/docs", "/cve/CVE-2025-29927"];
+const checks = [];
+for (const p of pages) {
+  const r = await worker.fetch(new Request("https://deltat.dev" + p), env, ctx);
+  const html = await r.text();
+  const enc = encodeURIComponent(p);
+  checks.push({
+    path: p,
+    status: r.status,
+    hasImg: html.includes(`/_dt/pulse.gif?p=${enc}&amp;m=img`),
+    hasCss: html.includes(`/_dt/grid.gif?p=${enc}&m=css`),
+    hasPreload: html.includes(`/_dt/mark.gif?p=${enc}&amp;m=preload`),
+  });
+}
+const pix = await worker.fetch(new Request("https://deltat.dev/_dt/pulse.gif?p=%2Ftriage&m=img"), env, ctx);
+const pixBytes = new Uint8Array(await pix.arrayBuffer());
+console.log(JSON.stringify({
+  checks,
+  pixStatus: pix.status,
+  pixCt: pix.headers.get("content-type"),
+  pixCc: pix.headers.get("cache-control"),
+  pixLen: pixBytes.byteLength,
+}));
+""")
+        for item in res["checks"]:
+            self.assertEqual(item["status"], 200, item["path"])
+            self.assertTrue(item["hasImg"], item["path"])
+            self.assertTrue(item["hasCss"], item["path"])
+            self.assertTrue(item["hasPreload"], item["path"])
+        self.assertEqual(res["pixStatus"], 200)
+        self.assertEqual(res["pixCt"], "image/gif")
+        self.assertIn("no-store", res["pixCc"])
+        self.assertEqual(res["pixLen"], 43)
+
 
 if __name__ == "__main__":
     unittest.main()
