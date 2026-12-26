@@ -530,7 +530,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_assess.add_argument(
         "--intel-mirror",
         default=None,
-        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://delta-t.phrdgjz6zd.workers.dev) for sub-10ms KEV/EPSS/advisory lookup.",
+        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://deltat.dev) for sub-10ms KEV/EPSS/advisory lookup.",
     )
     p_assess.add_argument(
         "--telemetry",
@@ -588,7 +588,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument(
         "--intel-mirror",
         default=None,
-        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://delta-t.phrdgjz6zd.workers.dev).",
+        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://deltat.dev).",
     )
     p_batch.add_argument("--offline", action="store_true", help="Disable outbound network calls.")
     p_batch.add_argument("--no-cache", action="store_true", help="Bypass local ~/.cache/delta-t enrichment cache.")
@@ -656,7 +656,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ing.add_argument(
         "--intel-mirror",
         default=None,
-        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://delta-t.phrdgjz6zd.workers.dev) for fast KEV/EPSS/advisory lookup.",
+        help="Optional Δt Cloudflare D1 mirror base URL (e.g. https://deltat.dev) for fast KEV/EPSS/advisory lookup.",
     )
     p_ing.add_argument("--offline", action="store_true", help="Disable all outbound enrichment calls.")
     p_ing.add_argument(
@@ -752,6 +752,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -814,7 +820,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(_render_text(assessment, mt_only=args.mt_only))
 
         if args.telemetry and not args.offline:
-            mirror_url = (args.intel_mirror or "https://delta-t.phrdgjz6zd.workers.dev").rstrip("/")
+            mirror_url = (args.intel_mirror or "https://deltat.dev").rstrip("/")
             if assessment.carver_v.ooda is not None:
                 try:
                     t_url = _validate_http_url(f"{mirror_url}/api/v1/telemetry", purpose="telemetry")

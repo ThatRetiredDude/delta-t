@@ -257,8 +257,9 @@ class TestTrackCSecurityCore(unittest.TestCase):
                 # Normal write creates 0o700 dir and 0o600 file
                 intel._write_cache("normal_key", {"ok": True})
                 normal_path = intel._cache_path("normal_key")
-                self.assertEqual(cdir.stat().st_mode & 0o777, 0o700)
-                self.assertEqual(normal_path.stat().st_mode & 0o777, 0o600)
+                if os.name == "posix":
+                    self.assertEqual(cdir.stat().st_mode & 0o777, 0o700)
+                    self.assertEqual(normal_path.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(intel._read_cache("normal_key", 3600), {"ok": True})
 
                 # Pre-existing symlink at cache path must NOT be clobbered or read

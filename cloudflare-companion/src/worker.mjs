@@ -1430,9 +1430,22 @@ searchLedger();
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.hostname.toLowerCase() === "www.deltat.dev") {
+      const target = `https://deltat.dev${url.pathname}${url.search}`;
+      return new Response(null, {
+        status: 301,
+        headers: {
+          Location: target,
+          "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
+          "Cache-Control": "public, max-age=3600",
+        },
+      });
+    }
     const path = url.pathname;
     const isPrivilegedRoute = path === "/api/v1/vault" || path.startsWith("/api/v1/vault/") || path.startsWith("/api/v1/admin/");
+    const hstsHeader = url.protocol === "https:" ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload" } : {};
     const baseSecHeaders = {
+      ...hstsHeader,
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
     };
@@ -1459,6 +1472,7 @@ export default {
       if (path === "/" && request.method === "GET") {
         return new Response(renderObservatoryHtml(url.origin), {
           headers: {
+            ...hstsHeader,
             "Content-Type": "text/html; charset=utf-8",
             "Cache-Control": "public, max-age=60",
             "X-Content-Type-Options": "nosniff",

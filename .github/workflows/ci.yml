@@ -21,17 +21,35 @@ on:
 
 jobs:
   test-and-verify:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.12"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: Install delta-t (zero external runtime deps)
         run: pip install -e .
       - name: Run full unit & adversarial invariant test suite
         run: python -m unittest discover -s tests -v
       - name: Verify delta-t CLI + SARIF output (offline deterministic check)
+        shell: bash
         env:
           INPUT_CWE: ${{ inputs.cwe || 'CWE-89' }}
           INPUT_CVSS: ${{ inputs.cvss || 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y' }}

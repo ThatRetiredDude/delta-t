@@ -20,7 +20,7 @@ def _run_node_harness(js_body: str) -> dict:
     script = f"""
 import crypto from "node:crypto";
 globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-import worker from {json.dumps(str(WORKER_PATH))};
+import worker from {json.dumps(WORKER_PATH.as_uri())};
 
 {js_body}
 """
@@ -451,6 +451,29 @@ console.log(JSON.stringify({ dblStatus: dblEnc.status, cwe506: await cwe506.json
 """)
         self.assertEqual(res["dblStatus"], 400)
         self.assertLessEqual(res["cwe506"]["mitigation_tempo"]["score"], 3)
+
+    def test_custom_domain_www_redirect_and_hsts(self) -> None:
+        res = _run_node_harness("""
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const www = await worker.fetch(new Request("https://www.deltat.dev/api/v1/health?x=1"), env, ctx);
+const apex = await worker.fetch(new Request("https://deltat.dev/"), env, ctx);
+console.log(JSON.stringify({
+  wwwStatus: www.status,
+  wwwLoc: www.headers.get("Location"),
+  wwwHsts: www.headers.get("Strict-Transport-Security"),
+  apexStatus: apex.status,
+  apexHsts: apex.headers.get("Strict-Transport-Security"),
+}));
+""")
+        self.assertEqual(res["wwwStatus"], 301)
+        self.assertEqual(res["wwwLoc"], "https://deltat.dev/api/v1/health?x=1")
+        self.assertIn("max-age=31536000", res["wwwHsts"] or "")
+        self.assertEqual(res["apexStatus"], 200)
+        self.assertIn("max-age=31536000", res["apexHsts"] or "")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@
 
 ## 1.1 Installation & Zero-Dependency Guarantee
 
-`delta-t` requires **only Python `>= 3.9`** (`pyproject.toml` declares `dependencies = []`). No `pip` dependency tree, compiled C extensions, or third-party SDKs are installed.
+`delta-t` requires **only Python `>= 3.10`** (`pyproject.toml` declares `dependencies = []`). No `pip` dependency tree, compiled C extensions, or third-party SDKs are installed.
 
 ```bash
 git clone https://github.com/ThatRetiredDude/delta-t.git

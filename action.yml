@@ -80,7 +80,7 @@ inputs:
     required: false
     default: ""
   intel-mirror:
-    description: "Optional Δt Cloudflare D1 mirror base URL (e.g. https://delta-t.phrdgjz6zd.workers.dev) for fast KEV/EPSS/advisory lookup."
+    description: "Optional Δt Cloudflare D1 mirror base URL (e.g. https://deltat.dev) for fast KEV/EPSS/advisory lookup."
     required: false
     default: ""
   mt-overlay-mode:
@@ -173,6 +173,8 @@ runs:
       shell: bash
       env:
         PYTHONPATH: "${{ github.action_path }}/src"
+        PYTHONUTF8: "1"
+        PYTHONIOENCODING: "utf-8"
         GITHUB_TOKEN: ${{ inputs.github-token }}
         NVD_API_KEY: ${{ inputs.nvd-api-key }}
         INPUT_TARGET_REPO: ${{ inputs.target-repo }}
@@ -202,6 +204,9 @@ runs:
         INPUT_FAIL_ON_SSVC: ${{ inputs.fail-on-ssvc }}
         INPUT_FAIL_ON_TEMPO: ${{ inputs.fail-on-tempo }}
       run: |
+        if ! command -v python3 >/dev/null 2>&1 || ! python3 --version >/dev/null 2>&1; then
+          python3() { python "$@"; }
+        fi
         python3 - <<'PYEOF'
         import json
         import os
@@ -209,6 +214,13 @@ runs:
         import sys
         import tempfile
         import uuid
+
+        for _stream in (sys.stdout, sys.stderr):
+            if hasattr(_stream, "reconfigure"):
+                try:
+                    _stream.reconfigure(encoding="utf-8", errors="replace")
+                except Exception:
+                    pass
 
         from delta_t.batch import assess_batch_report
         from delta_t.calculator import assess_vulnerability

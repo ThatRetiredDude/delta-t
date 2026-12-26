@@ -130,8 +130,8 @@ Before scoring, `delta-t` cross-references vulnerable package names against `pac
 
 `delta-t` has **zero default phone-home**. For teams wanting sub-10ms edge threat-intel caching, a searchable historical observatory, dynamic README SVG badges, and encrypted artifact storage, [`cloudflare-companion/`](../../cloudflare-companion/README.md) deploys on Cloudflare Workers (`D1` + private `R2` + Cron Triggers):
 
-- **Live All-Time Historical Findings Explorer (`1999–2026`, `428,094` Entries):** https://delta-t.phrdgjz6zd.workers.dev
+- **Live All-Time Historical Findings Explorer (`1999–2026`, `428,094` Entries):** https://deltat.dev
   - Sub-5ms SQLite `FTS5` search across **Hall of Infamy (`43`)**, **Silent Killers (`551` `CVSS < 7.0` KEVs)**, **Paper Tigers (`8,146` `CVSS >= 9.0` low-EPSS `TRACK` findings)**, **Ransomware KEVs**, and **`254` Bugcrowd VRT** classes across `Prod (MT:4)` vs. `Federal HVA / Legacy (MT:2)`.
-- **Opt-In 1-Round-Trip Intel Mirror:** `delta-t assess --repo owner/repo --cve CVE-2025-29927 --intel-mirror https://delta-t.phrdgjz6zd.workers.dev`
-- **Dynamic SVG Tempo Badges:** `https://delta-t.phrdgjz6zd.workers.dev/badge/<owner>/<repo>/<CVE>.svg`
+- **Opt-In 1-Round-Trip Intel Mirror:** `delta-t assess --repo owner/repo --cve CVE-2025-29927 --intel-mirror https://deltat.dev`
+- **Dynamic SVG Tempo Badges:** `https://deltat.dev/badge/<owner>/<repo>/<CVE>.svg`
 - **Private Encrypted R2 Vault (`/api/v1/vault/*`):** Public `r2.dev` disabled; protected by constant-time Web Crypto SHA-256 `timingSafeEqual` Bearer authentication.

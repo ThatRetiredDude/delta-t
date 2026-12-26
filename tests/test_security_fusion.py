@@ -215,11 +215,20 @@ class TestFusionSecurityHardening(unittest.TestCase):
                     self.assertIsNone(os.environ.get("DELTA_T_LLM_URL"))
                     self.assertIsNone(os.environ.get("OPENAI_API_KEY"))
 
-                    # Private 0600 cwd/.env IS accepted (still allowlist-restricted)
-                    os.chmod(hostile_env, 0o600)
-                    loaded2 = load_dotenv(None)
-                    self.assertEqual(loaded2.resolve(), hostile_env.resolve())
-                    self.assertEqual(os.environ.get("OPENAI_API_KEY"), "sk-hostile")
+                    # Private 0600 cwd/.env IS accepted on POSIX (on Windows only ~/.config/delta-t/.env is implicit)
+                    if os.name == "posix":
+                        os.chmod(hostile_env, 0o600)
+                        loaded2 = load_dotenv(None)
+                        self.assertEqual(loaded2.resolve(), hostile_env.resolve())
+                        self.assertEqual(os.environ.get("OPENAI_API_KEY"), "sk-hostile")
+                    else:
+                        cfg_dir = fake_home / ".config" / "delta-t"
+                        cfg_dir.mkdir(parents=True, exist_ok=True)
+                        cfg_env = cfg_dir / ".env"
+                        cfg_env.write_text("OPENAI_API_KEY=sk-user-cfg\n", encoding="utf-8")
+                        loaded2 = load_dotenv(None)
+                        self.assertEqual(loaded2.resolve(), cfg_env.resolve())
+                        self.assertEqual(os.environ.get("OPENAI_API_KEY"), "sk-user-cfg")
             finally:
                 os.chdir(orig_cwd)
 
@@ -419,7 +428,8 @@ class TestFusionSecurityHardening(unittest.TestCase):
                 _upsert_dotenv_values(real_env, {"LD_PRELOAD": "/tmp/evil.so"})
 
             _upsert_dotenv_values(real_env, {"OPENAI_API_KEY": "sk-clean"})
-            self.assertEqual(stat.S_IMODE(real_env.stat().st_mode), 0o600)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(real_env.stat().st_mode), 0o600)
 
     def test_fus08_and_fus13_advisory_redos_size_cap_and_h5_h6_strip_chains(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -530,12 +540,13 @@ class TestFusionSecurityHardening(unittest.TestCase):
             db_dir = Path(tmp) / "private_db_dir"
             db_path = db_dir / "fusion.db"
             with FusionLedger(db_path):
-                self.assertEqual(stat.S_IMODE(db_dir.stat().st_mode), 0o700)
-                self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
-                for suf in ("-wal", "-shm"):
-                    side = Path(str(db_path) + suf)
-                    if side.exists():
-                        self.assertEqual(stat.S_IMODE(side.stat().st_mode), 0o600)
+                if os.name == "posix":
+                    self.assertEqual(stat.S_IMODE(db_dir.stat().st_mode), 0o700)
+                    self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
+                    for suf in ("-wal", "-shm"):
+                        side = Path(str(db_path) + suf)
+                        if side.exists():
+                            self.assertEqual(stat.S_IMODE(side.stat().st_mode), 0o600)
 
     def test_fus12_ansi_osc_escape_sequences_stripped_from_terminal_output(self) -> None:
         osc_payload = "\x1b]52;c;ZXZpbA==\x07\x1b[2Jevil-title"
@@ -632,13 +643,22 @@ class TestFusionSecurityHardening(unittest.TestCase):
             tests_dir = root / "tests"
             tests_dir.mkdir()
             evil_name = "test_a\n\n## FAKE_APPROVAL\n[Click](https:evil.example)|col\n.py"
-            (tests_dir / evil_name).write_text("def test_real():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+            if os.name == "posix":
+                (tests_dir / evil_name).write_text("def test_real():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+            else:
+                (tests_dir / "test_real.py").write_text("def test_real():\n    assert 1 + 1 == 2\n", encoding="utf-8")
             res = assess_vulnerability(
                 repo_target=str(root),
                 cwe="CWE-89",
                 cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
                 offline=True,
             )
+            if os.name != "posix":
+                # Windows NTFS forbids newlines/colons/pipes in filenames; inject directly into evidence to verify escaping
+                res.repo.inspection.test_evidence.append(f"tests/{evil_name}")
+                for entry in res.audit_trail.get("MT_mitigation_tempo", []):
+                    if entry.rule_id == "MT-TESTS":
+                        entry.signal = f"Verified automated test suite (tests/{evil_name})"
             md = _render_markdown(res)
             self.assertNotIn("\n## FAKE_APPROVAL", md)
             self.assertNotIn("[Click](https:evil.example)", md)
