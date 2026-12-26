@@ -893,35 +893,167 @@ def _upsert_dotenv_values(target_path: Path, updates: Dict[str, str]) -> None:
         pass
 
 
-def _resolve_llm_provider(provider: str) -> Optional[str]:
+_EFFORT_BUDGET_TOKENS: Dict[str, int] = {
+    "low": 1024,
+    "medium": 2048,
+    "high": 4096,
+    "max": 8192,
+}
+_OPENAI_EFFORT_MAP: Dict[str, str] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "max": "high",
+}
+
+
+def _resolve_api_key_for_provider(provider: str) -> str:
+    generic = os.environ.get("DELTA_T_LLM_API_KEY") or ""
+    if provider == "anthropic":
+        return os.environ.get("ANTHROPIC_API_KEY") or generic
+    if provider == "openai":
+        return os.environ.get("OPENAI_API_KEY") or generic
+    if provider == "deepseek":
+        return os.environ.get("DEEPSEEK_API_KEY") or generic
+    if provider == "gemini":
+        return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or generic
+    return (
+        generic
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("DEEPSEEK_API_KEY")
+        or os.environ.get("ANTHROPIC_API_KEY")
+        or os.environ.get("GEMINI_API_KEY")
+        or ""
+    )
+
+
+def _resolve_llm_provider(provider: str, llm_url: Optional[str] = None) -> Optional[str]:
     p = (provider or os.environ.get("DELTA_T_LLM_PROVIDER") or "auto").strip().lower()
+    eff_url = (llm_url or os.environ.get("DELTA_T_LLM_URL") or "").strip()
     if p in ("none", "off", "false", ""):
         return None
     if p == "custom":
-        return "custom" if os.environ.get("DELTA_T_LLM_URL") else None
+        return "custom" if eff_url else None
     if p != "auto":
         if p == "anthropic":
-            return "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else None
+            return "anthropic" if (_resolve_api_key_for_provider("anthropic") or eff_url) else None
         if p == "openai":
-            return "openai" if (os.environ.get("OPENAI_API_KEY") or os.environ.get("DELTA_T_LLM_API_KEY")) else None
+            return "openai" if (_resolve_api_key_for_provider("openai") or eff_url) else None
+        if p == "deepseek":
+            return "deepseek" if (_resolve_api_key_for_provider("deepseek") or eff_url) else None
         if p == "gemini":
-            return "gemini" if (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")) else None
+            return "gemini" if (_resolve_api_key_for_provider("gemini") or eff_url) else None
         if p == "ollama":
-            return "ollama" if (os.environ.get("OLLAMA_HOST") or os.environ.get("DELTA_T_LLM_URL")) else "ollama"
+            return "ollama"
         return None
 
-    # auto resolution order
-    if os.environ.get("DELTA_T_LLM_URL"):
+    # auto resolution order (honoring explicit URL host hints first)
+    if eff_url:
+        ulow = eff_url.lower()
+        if "api.deepseek.com" in ulow:
+            return "deepseek"
+        if "api.anthropic.com" in ulow:
+            return "anthropic"
+        if "generativelanguage.googleapis.com" in ulow:
+            return "gemini"
+        if "api.openai.com" in ulow:
+            return "openai"
+        if "localhost:11434" in ulow or "127.0.0.1:11434" in ulow:
+            return "ollama"
         return "custom"
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "anthropic"
     if os.environ.get("OPENAI_API_KEY"):
         return "openai"
+    if os.environ.get("DEEPSEEK_API_KEY"):
+        return "deepseek"
     if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
         return "gemini"
     if os.environ.get("OLLAMA_HOST"):
         return "ollama"
     return None
+
+
+def _resolve_wire_style(provider: str, style: Optional[str] = None, llm_url: Optional[str] = None) -> str:
+    """Decouple wire format (`openai-chat`, `openai-responses`, `anthropic`, `gemini`) from endpoint URL."""
+    s = (style or os.environ.get("DELTA_T_LLM_STYLE") or "auto").strip().lower()
+    if s in ("openai", "chat", "openai-chat"):
+        return "openai-chat"
+    if s in ("responses", "openai-responses"):
+        return "openai-responses"
+    if s == "anthropic":
+        return "anthropic"
+    if s == "gemini":
+        return "gemini"
+
+    eff_url = (llm_url or os.environ.get("DELTA_T_LLM_URL") or "").strip().lower()
+    if eff_url:
+        path = urllib.parse.urlparse(eff_url).path.rstrip("/")
+        if path.endswith("/messages") or "/anthropic" in path:
+            return "anthropic"
+        if path.endswith("/responses"):
+            return "openai-responses"
+        if ":generatecontent" in eff_url or "generativelanguage.googleapis.com" in eff_url:
+            return "gemini"
+        if path.endswith("/chat/completions"):
+            return "openai-chat"
+
+    if provider == "anthropic":
+        return "anthropic"
+    if provider == "gemini":
+        return "gemini"
+    return "openai-chat"
+
+
+def _build_endpoint_url(provider: str, wire_style: str, llm_url: Optional[str], model: str) -> str:
+    raw = (llm_url or os.environ.get("DELTA_T_LLM_URL") or "").strip()
+    if wire_style == "anthropic":
+        if raw:
+            u = raw.rstrip("/")
+            if u.endswith("/messages"):
+                return u
+            if u.endswith("/v1"):
+                return u + "/messages"
+            return u + "/v1/messages"
+        if provider == "deepseek":
+            return "https://api.deepseek.com/anthropic/v1/messages"
+        return "https://api.anthropic.com/v1/messages"
+
+    if wire_style == "openai-responses":
+        if raw:
+            u = raw.rstrip("/")
+            if u.endswith("/responses"):
+                return u
+            if u.endswith("/v1"):
+                return u + "/responses"
+            return u + "/v1/responses"
+        return "https://api.openai.com/v1/responses"
+
+    if wire_style == "gemini":
+        if raw:
+            if ":generateContent" in raw or ":generatecontent" in raw:
+                return raw
+            base = raw.rstrip("/")
+        else:
+            base = "https://generativelanguage.googleapis.com"
+        return f"{base}/v1beta/models/{urllib.parse.quote(model)}:generateContent"
+
+    # openai-chat (OpenAI, DeepSeek, Ollama, OpenRouter, vLLM, LiteLLM, custom)
+    if raw:
+        u = raw.rstrip("/")
+        if u.endswith("/chat/completions"):
+            return u
+        if u.endswith("/v1"):
+            return u + "/chat/completions"
+        if "api.deepseek.com" in u.lower():
+            return u + "/chat/completions"
+        return u + "/v1/chat/completions"
+    if provider == "deepseek":
+        return "https://api.deepseek.com/chat/completions"
+    if provider == "ollama":
+        host = (os.environ.get("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
+        return f"{host}/v1/chat/completions"
+    return "https://api.openai.com/v1/chat/completions"
 
 
 def prompt_llm_credentials_interactive(
@@ -930,7 +1062,7 @@ def prompt_llm_credentials_interactive(
     input_stream: Any = None,
     output_stream: Any = None,
 ) -> Optional[str]:
-    """Interactively prompt the user in the terminal for an LLM endpoint/provider and API key when unset."""
+    """Interactively prompt the user in the terminal for LLM endpoint/provider, wire style, effort, and API key."""
     in_s = input_stream or sys.stdin
     out_s = output_stream or sys.stderr
 
@@ -954,13 +1086,32 @@ def prompt_llm_credentials_interactive(
     out_s.flush()
 
     endpoint_in = _ask(
-        "LLM endpoint URL or provider (anthropic / openai / gemini / http://localhost:11434): "
+        "LLM endpoint URL or provider (anthropic / openai / deepseek / gemini / http://localhost:11434): "
     )
     if not endpoint_in:
         return None
 
     low = endpoint_in.lower().strip()
     is_local_ollama = low == "ollama" or "localhost:11434" in low or "127.0.0.1:11434" in low
+    is_custom_url = low.startswith(("http://", "https://")) and not any(
+        h in low
+        for h in (
+            "api.anthropic.com",
+            "api.openai.com",
+            "api.deepseek.com",
+            "generativelanguage.googleapis.com",
+            "localhost:11434",
+            "127.0.0.1:11434",
+        )
+    )
+
+    chosen_style = "auto"
+    if is_custom_url and not any(low.rstrip("/").endswith(sfx) for sfx in ("/messages", "/responses", "/chat/completions")):
+        style_in = _ask(
+            "Wire protocol style [openai-chat / openai-responses / anthropic / gemini] (Enter for openai-chat): "
+        ).lower().strip()
+        chosen_style = style_in if style_in in ("openai-chat", "openai-responses", "anthropic", "gemini") else "openai-chat"
+
     key_prompt = (
         "API key (optional for local Ollama; press Enter to skip): "
         if is_local_ollama
@@ -979,7 +1130,22 @@ def prompt_llm_credentials_interactive(
         os.environ["DELTA_T_LLM_PROVIDER"] = "anthropic"
         updates["DELTA_T_LLM_PROVIDER"] = "anthropic"
         updates["ANTHROPIC_API_KEY"] = api_key
+        if low.startswith(("http://", "https://")):
+            os.environ["DELTA_T_LLM_URL"] = endpoint_in
+            updates["DELTA_T_LLM_URL"] = endpoint_in
         resolved_provider = "anthropic"
+    elif low == "deepseek" or "api.deepseek.com" in low:
+        if not api_key:
+            out_s.write("[Δt Fusion Center] DeepSeek API key required; skipping LLM setup.\n")
+            return None
+        os.environ["DEEPSEEK_API_KEY"] = api_key
+        os.environ["DELTA_T_LLM_PROVIDER"] = "deepseek"
+        updates["DELTA_T_LLM_PROVIDER"] = "deepseek"
+        updates["DEEPSEEK_API_KEY"] = api_key
+        if low.startswith(("http://", "https://")):
+            os.environ["DELTA_T_LLM_URL"] = endpoint_in
+            updates["DELTA_T_LLM_URL"] = endpoint_in
+        resolved_provider = "deepseek"
     elif low == "gemini" or "generativelanguage.googleapis.com" in low:
         if not api_key:
             out_s.write("[Δt Fusion Center] Gemini API key required; skipping LLM setup.\n")
@@ -988,6 +1154,9 @@ def prompt_llm_credentials_interactive(
         os.environ["DELTA_T_LLM_PROVIDER"] = "gemini"
         updates["DELTA_T_LLM_PROVIDER"] = "gemini"
         updates["GEMINI_API_KEY"] = api_key
+        if low.startswith(("http://", "https://")):
+            os.environ["DELTA_T_LLM_URL"] = endpoint_in
+            updates["DELTA_T_LLM_URL"] = endpoint_in
         resolved_provider = "gemini"
     elif low == "openai" or "api.openai.com" in low:
         if not api_key:
@@ -1003,7 +1172,7 @@ def prompt_llm_credentials_interactive(
         resolved_provider = "openai"
     elif is_local_ollama:
         host_url = "http://localhost:11434" if low == "ollama" else endpoint_in
-        if host_url.endswith("/v1/chat/completions"):
+        if host_url.endswith("/chat/completions"):
             os.environ["DELTA_T_LLM_URL"] = host_url
             updates["DELTA_T_LLM_URL"] = host_url
         else:
@@ -1016,15 +1185,13 @@ def prompt_llm_credentials_interactive(
             updates["DELTA_T_LLM_API_KEY"] = api_key
         resolved_provider = "ollama"
     elif low.startswith(("http://", "https://")):
-        url_norm = endpoint_in.rstrip("/")
-        if not url_norm.endswith("/chat/completions"):
-            if url_norm.endswith("/v1"):
-                url_norm = url_norm + "/chat/completions"
-            else:
-                url_norm = url_norm + "/v1/chat/completions"
+        eff_style = chosen_style if chosen_style != "auto" else _resolve_wire_style("custom", "auto", endpoint_in)
+        url_norm = _build_endpoint_url("custom", eff_style, endpoint_in, "gpt-4o-mini")
         os.environ["DELTA_T_LLM_URL"] = url_norm
         os.environ["DELTA_T_LLM_PROVIDER"] = "custom"
+        os.environ["DELTA_T_LLM_STYLE"] = eff_style
         updates["DELTA_T_LLM_PROVIDER"] = "custom"
+        updates["DELTA_T_LLM_STYLE"] = eff_style
         updates["DELTA_T_LLM_URL"] = url_norm
         if api_key:
             os.environ["DELTA_T_LLM_API_KEY"] = api_key
@@ -1033,6 +1200,11 @@ def prompt_llm_credentials_interactive(
     else:
         out_s.write(f"[Δt Fusion Center] Unrecognized provider or endpoint {endpoint_in!r}.\n")
         return None
+
+    effort_in = _ask("Reasoning effort [auto / none / low / medium / high / max] (Enter for auto): ").lower().strip()
+    if effort_in in ("none", "low", "medium", "high", "max"):
+        os.environ["DELTA_T_LLM_EFFORT"] = effort_in
+        updates["DELTA_T_LLM_EFFORT"] = effort_in
 
     save_ans = _ask("Save endpoint & key to .env (chmod 0600) for future runs? [Y/n]: ")
     if save_ans.lower() in ("", "y", "yes"):
@@ -1044,7 +1216,9 @@ def prompt_llm_credentials_interactive(
 
 
 def _extract_json_object(text: str) -> Optional[Dict[str, Any]]:
-    cleaned = text.strip()
+    # Strip DeepSeek-R1 / local reasoning `<think>...</think>` blocks first so inner braces never corrupt JSON slicing
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I).strip()
+    cleaned = re.sub(r"^<think>.*$", "", cleaned, flags=re.S | re.I).strip() if "</think>" not in text.lower() and cleaned.lower().startswith("<think>") else cleaned
     m_fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.S)
     if m_fence:
         cleaned = m_fence.group(1)
@@ -1065,17 +1239,28 @@ def verify_chain_with_llm(
     *,
     provider: str,
     model: Optional[str] = None,
+    llm_url: Optional[str] = None,
+    llm_style: Optional[str] = None,
+    llm_effort: Optional[str] = None,
+    max_tokens: Optional[int] = None,
+    temperature: Optional[float] = None,
     min_confidence: Optional[float] = None,
-    timeout_sec: int = 25,
+    timeout_sec: Optional[int] = None,
 ) -> Tuple[bool, CandidateChain, Optional[str]]:
     """Pass 2 (FAIL-CLOSED): Mandatory BYO-API AI chain handoff verifier via stdlib `urllib.request`.
 
-    Never approves a chain if no LLM is configured, if the request errors, if output is non-JSON,
-    or if confidence falls below `min_confidence` (default 0.75).
+    Supports decoupled wire styles (`openai-chat`, `openai-responses`, `anthropic`, `gemini`),
+    native DeepSeek (`deepseek-chat` & `deepseek-reasoner` + `<think>` stripping), custom proxy URLs,
+    and reasoning effort (`auto`, `none`, `low`, `medium`, `high`, `max`).
     """
-    resolved = _resolve_llm_provider(provider)
+    resolved = _resolve_llm_provider(provider, llm_url=llm_url)
     if not resolved:
         return False, candidate, "No LLM endpoint/key configured in .env or environment; skipped v2 rewrite"
+
+    wire_style = _resolve_wire_style(resolved, style=llm_style, llm_url=llm_url)
+    eff_effort = (llm_effort or os.environ.get("DELTA_T_LLM_EFFORT") or "auto").strip().lower()
+    if eff_effort not in ("auto", "none", "low", "medium", "high", "max"):
+        eff_effort = "auto"
 
     conf_floor = min_confidence
     if conf_floor is None:
@@ -1085,7 +1270,66 @@ def verify_chain_with_llm(
             conf_floor = 0.75
     conf_floor = max(0.0, min(1.0, conf_floor))
 
+    eff_temp = temperature
+    if eff_temp is None:
+        try:
+            eff_temp = float(os.environ.get("DELTA_T_LLM_TEMPERATURE", "0.0"))
+        except ValueError:
+            eff_temp = 0.0
+
+    user_max_toks = max_tokens
+    if user_max_toks is None and os.environ.get("DELTA_T_LLM_MAX_TOKENS"):
+        try:
+            user_max_toks = int(os.environ["DELTA_T_LLM_MAX_TOKENS"])
+        except ValueError:
+            user_max_toks = None
+
+    eff_timeout = timeout_sec
+    explicit_timeout = timeout_sec is not None
+    if eff_timeout is None:
+        raw_to = os.environ.get("DELTA_T_LLM_TIMEOUT")
+        if raw_to:
+            try:
+                eff_timeout = int(raw_to)
+                explicit_timeout = True
+            except ValueError:
+                eff_timeout = 30
+        else:
+            eff_timeout = 30
+
+    extra_headers: Dict[str, str] = {}
+    if os.environ.get("DELTA_T_LLM_HEADERS"):
+        try:
+            parsed_h = json.loads(os.environ["DELTA_T_LLM_HEADERS"])
+            if isinstance(parsed_h, dict):
+                extra_headers = {str(k): str(v) for k, v in parsed_h.items()}
+        except json.JSONDecodeError:
+            pass
+
+    # Resolve default model per provider & effort
     eff_model = model or os.environ.get("DELTA_T_LLM_MODEL") or None
+    if not eff_model:
+        if resolved == "anthropic" or (wire_style == "anthropic" and resolved != "deepseek"):
+            eff_model = "claude-sonnet-4-20250514"
+        elif resolved == "deepseek":
+            eff_model = "deepseek-reasoner" if eff_effort in ("low", "medium", "high", "max") else "deepseek-chat"
+        elif resolved == "gemini" or wire_style == "gemini":
+            eff_model = "gemini-2.5-flash"
+        elif resolved == "ollama":
+            eff_model = "llama3.1"
+        else:
+            eff_model = "gpt-4o-mini"
+
+    is_deepseek_reasoner = "deepseek-reasoner" in eff_model.lower() or "deepseek-r1" in eff_model.lower()
+    thinking_active = eff_effort in ("low", "medium", "high", "max") or is_deepseek_reasoner
+    if thinking_active and not explicit_timeout and eff_timeout < 60:
+        eff_timeout = 60
+
+    endpoint_url = _build_endpoint_url(resolved, wire_style, llm_url, eff_model)
+    api_key = _resolve_api_key_for_provider(resolved)
+    is_local = resolved == "ollama" or "localhost" in endpoint_url or "127.0.0.1" in endpoint_url
+    if not api_key and not is_local and not extra_headers:
+        return False, candidate, f"API key not set for {resolved} ({wire_style}); skipped unverified candidate"
 
     prompt = (
         "You are a strict adversarial exploit-chain verifier for the delta-t (CARVER-V) triage engine.\n"
@@ -1118,107 +1362,163 @@ def verify_chain_with_llm(
 
     raw_reply = ""
     try:
-        if resolved == "anthropic":
-            key = os.environ.get("ANTHROPIC_API_KEY", "")
-            if not key:
-                return False, candidate, "ANTHROPIC_API_KEY not set; skipped unverified candidate"
-            mdl = eff_model or "claude-sonnet-4-20250514"
+        if wire_style == "anthropic":
+            headers: Dict[str, str] = {
+                "Content-Type": "application/json",
+                "anthropic-version": "2023-06-01",
+                "User-Agent": f"delta-t/{__version__}",
+            }
+            if api_key:
+                headers["x-api-key"] = api_key
+            headers.update(extra_headers)
+
+            body_payload: Dict[str, Any] = {
+                "model": eff_model,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            if eff_effort in _EFFORT_BUDGET_TOKENS and "api.deepseek.com" not in endpoint_url.lower():
+                budget = _EFFORT_BUDGET_TOKENS[eff_effort]
+                body_payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                body_payload["max_tokens"] = max(user_max_toks or 0, budget + 1024)
+            else:
+                body_payload["max_tokens"] = user_max_toks or (4096 if is_deepseek_reasoner else 800)
+                if not is_deepseek_reasoner:
+                    body_payload["temperature"] = eff_temp
+
             req = urllib.request.Request(
-                "https://api.anthropic.com/v1/messages",
-                data=json.dumps({
-                    "model": mdl,
-                    "max_tokens": 400,
-                    "temperature": 0.0,
-                    "messages": [{"role": "user", "content": prompt}],
-                }).encode("utf-8"),
-                headers={
-                    "Content-Type": "application/json",
-                    "x-api-key": key,
-                    "anthropic-version": "2023-06-01",
-                    "User-Agent": f"delta-t/{__version__}",
-                },
+                endpoint_url,
+                data=json.dumps(body_payload).encode("utf-8"),
+                headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
                 blocks = body.get("content") or []
-                raw_reply = " ".join(b.get("text", "") for b in blocks if isinstance(b, dict))
+                text_parts = [
+                    b.get("text", "")
+                    for b in blocks
+                    if isinstance(b, dict) and b.get("type", "text") == "text"
+                ]
+                raw_reply = " ".join(p for p in text_parts if p)
 
-        elif resolved in ("openai", "ollama", "custom"):
-            if resolved == "openai":
-                key = os.environ.get("OPENAI_API_KEY") or os.environ.get("DELTA_T_LLM_API_KEY") or ""
-                if not key:
-                    return False, candidate, "OPENAI_API_KEY not set; skipped unverified candidate"
-                url = os.environ.get("DELTA_T_LLM_URL") or "https://api.openai.com/v1/chat/completions"
-                mdl = eff_model or "gpt-4o-mini"
-                headers = {
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {key}",
-                    "User-Agent": f"delta-t/{__version__}",
-                }
-            elif resolved == "custom":
-                url = os.environ.get("DELTA_T_LLM_URL") or ""
-                if not url:
-                    return False, candidate, "DELTA_T_LLM_URL not set; skipped unverified candidate"
-                mdl = eff_model or "gpt-4o-mini"
-                headers = {"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"}
-                key = os.environ.get("DELTA_T_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-                if key:
-                    headers["Authorization"] = f"Bearer {key}"
+        elif wire_style == "openai-responses":
+            headers = {"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            headers.update(extra_headers)
+
+            resp_payload: Dict[str, Any] = {
+                "model": eff_model,
+                "input": prompt,
+                "max_output_tokens": user_max_toks or (4096 if eff_effort in _OPENAI_EFFORT_MAP else 800),
+            }
+            if eff_effort in _OPENAI_EFFORT_MAP:
+                resp_payload["reasoning"] = {"effort": _OPENAI_EFFORT_MAP[eff_effort]}
             else:
-                host = (os.environ.get("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
-                url = os.environ.get("DELTA_T_LLM_URL") or f"{host}/v1/chat/completions"
-                mdl = eff_model or "llama3.1"
-                headers = {"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"}
-                if os.environ.get("DELTA_T_LLM_API_KEY"):
-                    headers["Authorization"] = f"Bearer {os.environ['DELTA_T_LLM_API_KEY']}"
+                resp_payload["temperature"] = eff_temp
 
             req = urllib.request.Request(
-                url,
+                endpoint_url,
+                data=json.dumps(resp_payload).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                if isinstance(body.get("output_text"), str) and body["output_text"].strip():
+                    raw_reply = body["output_text"]
+                else:
+                    chunks: List[str] = []
+                    for item in body.get("output") or []:
+                        if not isinstance(item, dict) or item.get("type") == "reasoning":
+                            continue
+                        for c in item.get("content") or []:
+                            if isinstance(c, dict) and isinstance(c.get("text"), str):
+                                chunks.append(c["text"])
+                    raw_reply = " ".join(chunks)
+
+        elif wire_style == "openai-chat":
+            headers = {"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            headers.update(extra_headers)
+
+            is_deepseek_host = resolved == "deepseek" or "api.deepseek.com" in endpoint_url.lower()
+            chat_payload: Dict[str, Any] = {
+                "model": eff_model,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            if is_deepseek_host or is_deepseek_reasoner:
+                chat_payload["max_tokens"] = user_max_toks or (4096 if is_deepseek_reasoner else 800)
+                if not is_deepseek_reasoner and eff_effort in ("auto", "none"):
+                    chat_payload["temperature"] = eff_temp
+            elif eff_effort in _OPENAI_EFFORT_MAP:
+                chat_payload["reasoning_effort"] = _OPENAI_EFFORT_MAP[eff_effort]
+                if user_max_toks:
+                    chat_payload["max_completion_tokens"] = user_max_toks
+            else:
+                chat_payload["temperature"] = eff_temp
+                if user_max_toks:
+                    chat_payload["max_tokens"] = user_max_toks
+
+            req = urllib.request.Request(
+                endpoint_url,
+                data=json.dumps(chat_payload).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                choices = body.get("choices") or []
+                if choices:
+                    msg = choices[0].get("message") or {}
+                    raw_reply = msg.get("content") or ""
+
+        elif wire_style == "gemini":
+            headers = {"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"}
+            if api_key:
+                headers["x-goog-api-key"] = api_key
+            headers.update(extra_headers)
+
+            gen_cfg: Dict[str, Any] = {"temperature": eff_temp}
+            if user_max_toks:
+                gen_cfg["maxOutputTokens"] = user_max_toks
+            if eff_effort == "none":
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+            elif eff_effort in _EFFORT_BUDGET_TOKENS:
+                budget = _EFFORT_BUDGET_TOKENS[eff_effort]
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": budget}
+                if not user_max_toks:
+                    gen_cfg["maxOutputTokens"] = budget + 1024
+
+            req = urllib.request.Request(
+                endpoint_url,
                 data=json.dumps({
-                    "model": mdl,
-                    "temperature": 0.0,
-                    "messages": [{"role": "user", "content": prompt}],
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": gen_cfg,
                 }).encode("utf-8"),
                 headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-                choices = body.get("choices") or []
-                if choices:
-                    raw_reply = (choices[0].get("message") or {}).get("content", "")
-
-        elif resolved == "gemini":
-            key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
-            if not key:
-                return False, candidate, "GEMINI_API_KEY not set; skipped unverified candidate"
-            mdl = eff_model or "gemini-2.5-flash"
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(mdl)}:generateContent?key={urllib.parse.quote(key)}"
-            req = urllib.request.Request(
-                url,
-                data=json.dumps({
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.0},
-                }).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
                 cands = body.get("candidates") or []
                 if cands:
                     parts = ((cands[0].get("content") or {}).get("parts")) or []
-                    raw_reply = " ".join(p.get("text", "") for p in parts if isinstance(p, dict))
+                    raw_reply = " ".join(
+                        p.get("text", "")
+                        for p in parts
+                        if isinstance(p, dict) and not p.get("thought")
+                    )
         else:
-            return False, candidate, f"Unknown LLM provider {resolved!r}; skipped unverified candidate"
+            return False, candidate, f"Unsupported wire style {wire_style!r}; skipped unverified candidate"
 
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
-        return False, candidate, f"LLM verification failed ({resolved}: {exc}); skipped unverified candidate"
+        return False, candidate, f"LLM verification failed ({resolved}/{wire_style}: {exc}); skipped unverified candidate"
 
     parsed = _extract_json_object(raw_reply)
     if not parsed:
-        return False, candidate, f"LLM returned non-JSON ({resolved}); skipped unverified candidate"
+        return False, candidate, f"LLM returned non-JSON ({resolved}/{wire_style}); skipped unverified candidate"
 
     viable = parsed.get("handoff_viable") is True
     try:
@@ -1574,6 +1874,12 @@ class FusionLedger:
         fuse_scope: str = "repo",
         llm_provider: str = "auto",
         llm_model: Optional[str] = None,
+        llm_url: Optional[str] = None,
+        llm_style: Optional[str] = None,
+        llm_effort: Optional[str] = None,
+        llm_max_tokens: Optional[int] = None,
+        llm_temperature: Optional[float] = None,
+        llm_timeout: Optional[int] = None,
         env_file: Optional[Union[str, Path]] = None,
         interactive: bool = False,
         report_dir: Optional[Union[str, Path]] = None,
@@ -1585,7 +1891,7 @@ class FusionLedger:
             fuse_every > 0
             and interactive
             and llm_provider.strip().lower() not in ("none", "off", "false", "")
-            and _resolve_llm_provider(llm_provider) is None
+            and _resolve_llm_provider(llm_provider, llm_url=llm_url) is None
         ):
             prompt_llm_credentials_interactive(env_file=env_file)
 
@@ -1741,6 +2047,12 @@ class FusionLedger:
                 scope_value=scope_val,
                 llm_provider=llm_provider,
                 llm_model=llm_model,
+                llm_url=llm_url,
+                llm_style=llm_style,
+                llm_effort=llm_effort,
+                llm_max_tokens=llm_max_tokens,
+                llm_temperature=llm_temperature,
+                llm_timeout=llm_timeout,
                 env_file=env_file,
                 interactive=interactive,
                 report_dir=report_dir,
@@ -1753,7 +2065,7 @@ class FusionLedger:
             hierarchy=hierarchy,
             chain_roles=roles,
             v1_report=v1_dict,
-            pending_in_scope=(0 if (auto_fusion and auto_fusion.verified_chains_committed >= 0 and _resolve_llm_provider(llm_provider) is not None) else pending),
+            pending_in_scope=(0 if (auto_fusion and _resolve_llm_provider(llm_provider, llm_url=llm_url) is not None) else pending),
             fuse_threshold=fuse_every,
             auto_fusion=auto_fusion,
         )
@@ -1825,6 +2137,12 @@ class FusionLedger:
         scope_value: Optional[str] = None,
         llm_provider: str = "auto",
         llm_model: Optional[str] = None,
+        llm_url: Optional[str] = None,
+        llm_style: Optional[str] = None,
+        llm_effort: Optional[str] = None,
+        llm_max_tokens: Optional[int] = None,
+        llm_temperature: Optional[float] = None,
+        llm_timeout: Optional[int] = None,
         env_file: Optional[Union[str, Path]] = None,
         interactive: bool = False,
         report_dir: Optional[Union[str, Path]] = None,
@@ -1837,7 +2155,7 @@ class FusionLedger:
         if (
             interactive
             and llm_provider.strip().lower() not in ("none", "off", "false", "")
-            and _resolve_llm_provider(llm_provider) is None
+            and _resolve_llm_provider(llm_provider, llm_url=llm_url) is None
         ):
             prompt_llm_credentials_interactive(env_file=env_file)
 
@@ -1860,6 +2178,12 @@ class FusionLedger:
                     scope_value=rp,
                     llm_provider=llm_provider,
                     llm_model=llm_model,
+                    llm_url=llm_url,
+                    llm_style=llm_style,
+                    llm_effort=llm_effort,
+                    llm_max_tokens=llm_max_tokens,
+                    llm_temperature=llm_temperature,
+                    llm_timeout=llm_timeout,
                     env_file=env_file,
                     interactive=False,
                     report_dir=report_dir,
@@ -1904,7 +2228,7 @@ class FusionLedger:
             return result
 
         # FAIL-CLOSED LLM GATE: Never rewrite v1 -> v2 or fire Bold Red Alerts without an active LLM verifier
-        resolved_llm = _resolve_llm_provider(llm_provider)
+        resolved_llm = _resolve_llm_provider(llm_provider, llm_url=llm_url)
         if resolved_llm is None:
             result.notes.append(
                 f"Blocked unverified v2 rewrite for {len(pending_candidates)} Pass-1 math candidate(s): "
@@ -1915,7 +2239,15 @@ class FusionLedger:
         verified_chains: List[CandidateChain] = []
         for cand in pending_candidates:
             viable, updated_cand, note = verify_chain_with_llm(
-                cand, provider=resolved_llm, model=llm_model
+                cand,
+                provider=resolved_llm,
+                model=llm_model,
+                llm_url=llm_url,
+                llm_style=llm_style,
+                llm_effort=llm_effort,
+                max_tokens=llm_max_tokens,
+                temperature=llm_temperature,
+                timeout_sec=llm_timeout,
             )
             if note:
                 result.notes.append(note)

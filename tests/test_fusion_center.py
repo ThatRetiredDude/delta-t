@@ -29,12 +29,19 @@ from delta_t.fusion import (
 
 _LLM_ENV_KEYS = (
     "DELTA_T_LLM_PROVIDER",
+    "DELTA_T_LLM_STYLE",
     "DELTA_T_LLM_URL",
     "DELTA_T_LLM_API_KEY",
     "DELTA_T_LLM_MODEL",
+    "DELTA_T_LLM_EFFORT",
+    "DELTA_T_LLM_MAX_TOKENS",
+    "DELTA_T_LLM_TEMPERATURE",
+    "DELTA_T_LLM_TIMEOUT",
+    "DELTA_T_LLM_HEADERS",
     "DELTA_T_MIN_CHAIN_CONFIDENCE",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
+    "DEEPSEEK_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
     "OLLAMA_HOST",
@@ -224,7 +231,7 @@ class TestFusionCenter(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self._clean_env(), clear=True):
             tmp_path = Path(tmp)
             env_file = tmp_path / ".env"
-            fake_in = io.StringIO("https://openrouter.ai/api/v1\nsk-or-terminal-entered-key\ny\n")
+            fake_in = io.StringIO("https://openrouter.ai/api/v1\nopenai-chat\nsk-or-terminal-entered-key\nhigh\ny\n")
             fake_out = io.StringIO()
 
             provider = prompt_llm_credentials_interactive(
@@ -234,6 +241,8 @@ class TestFusionCenter(unittest.TestCase):
             )
             self.assertEqual(provider, "custom")
             self.assertEqual(os.environ.get("DELTA_T_LLM_URL"), "https://openrouter.ai/api/v1/chat/completions")
+            self.assertEqual(os.environ.get("DELTA_T_LLM_STYLE"), "openai-chat")
+            self.assertEqual(os.environ.get("DELTA_T_LLM_EFFORT"), "high")
             self.assertEqual(os.environ.get("DELTA_T_LLM_API_KEY"), "sk-or-terminal-entered-key")
             self.assertTrue(env_file.is_file())
             saved_txt = env_file.read_text(encoding="utf-8")
@@ -372,6 +381,153 @@ class TestFusionCenter(unittest.TestCase):
             out2 = buf2.getvalue()
             self.assertIn("\033[1;31m", out2)
             self.assertIn("REWRITTEN v1 -> v2", out2)
+
+    def test_wire_styles_anthropic_proxy_openai_responses_gemini_and_deepseek_reasoner(self) -> None:
+        """Verify decoupled wire styles (`anthropic`, `openai-responses`, `gemini`), custom URLs, effort levels, and DeepSeek R1 `<think>` parsing."""
+        from delta_t.fusion import discover_candidate_chains, verify_chain_with_llm
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo_dir = _make_sample_repo(tmp_path)
+            db_path = tmp_path / "styles.db"
+            with FusionLedger(db_path) as ledger, mock.patch.dict(os.environ, self._clean_env(), clear=True):
+                ledger.ingest_submission(
+                    repo_target=str(repo_dir),
+                    submission_id="S1",
+                    cwe="CWE-918",
+                    cvss="CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:L/SI:N/SA:N",
+                    offline=True,
+                )
+                ledger.ingest_submission(
+                    repo_target=str(repo_dir),
+                    submission_id="S2",
+                    cwe="CWE-522",
+                    cvss="CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:H/VI:N/VA:N/SC:L/SI:N/SA:N",
+                    offline=True,
+                )
+                recs = ledger._load_scope_records("repo", ledger.query_ledger()["submissions"][0]["repo"])
+                cand = discover_candidate_chains(recs, scope_level="repo", scope_value=recs[0].repo)[0]
+
+                # 1. Anthropic wire style on a custom gateway URL with effort='high' (Extended Thinking budget=4096)
+                os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
+                ant_resp = mock.MagicMock()
+                ant_resp.read.return_value = json.dumps({
+                    "content": [
+                        {"type": "thinking", "thinking": "Checking call graph { foo: 1 }..."},
+                        {"type": "text", "text": json.dumps({
+                            "handoff_viable": True,
+                            "confidence": 0.91,
+                            "shared_mechanism": "Shared HttpClient redirect",
+                            "attack_narrative": "SSRF drives redirect header leak.",
+                        })},
+                    ]
+                }).encode("utf-8")
+                ant_resp.__enter__.return_value = ant_resp
+                with mock.patch("urllib.request.urlopen", return_value=ant_resp) as m_ant:
+                    ok, _, err = verify_chain_with_llm(
+                        cand,
+                        provider="anthropic",
+                        llm_url="https://gateway.internal.example/anthropic",
+                        llm_style="anthropic",
+                        llm_effort="high",
+                    )
+                    self.assertTrue(ok, err)
+                    req_obj = m_ant.call_args[0][0]
+                    self.assertEqual(req_obj.full_url, "https://gateway.internal.example/anthropic/v1/messages")
+                    sent = json.loads(req_obj.data.decode("utf-8"))
+                    self.assertEqual(sent["thinking"], {"type": "enabled", "budget_tokens": 4096})
+                    self.assertGreaterEqual(sent["max_tokens"], 5120)
+                    self.assertNotIn("temperature", sent)
+
+                # 2. OpenAI `/v1/responses` wire style with effort='medium'
+                os.environ.pop("ANTHROPIC_API_KEY", None)
+                os.environ["OPENAI_API_KEY"] = "sk-oai-resp"
+                resp_api_mock = mock.MagicMock()
+                resp_api_mock.read.return_value = json.dumps({
+                    "output": [
+                        {"type": "reasoning", "summary": []},
+                        {"type": "message", "content": [{"type": "output_text", "text": json.dumps({
+                            "handoff_viable": True,
+                            "confidence": 0.88,
+                            "shared_mechanism": "webhook client",
+                            "attack_narrative": "Confirmed via Responses API.",
+                        })}]},
+                    ]
+                }).encode("utf-8")
+                resp_api_mock.__enter__.return_value = resp_api_mock
+                with mock.patch("urllib.request.urlopen", return_value=resp_api_mock) as m_resp:
+                    ok, _, err = verify_chain_with_llm(
+                        cand,
+                        provider="openai",
+                        llm_style="openai-responses",
+                        llm_effort="medium",
+                    )
+                    self.assertTrue(ok, err)
+                    req_obj = m_resp.call_args[0][0]
+                    self.assertEqual(req_obj.full_url, "https://api.openai.com/v1/responses")
+                    sent = json.loads(req_obj.data.decode("utf-8"))
+                    self.assertEqual(sent["reasoning"], {"effort": "medium"})
+                    self.assertNotIn("temperature", sent)
+
+                # 3. DeepSeek R1 (`DEEPSEEK_API_KEY` + effort='high' -> `deepseek-reasoner` + `<think>{braces}</think>` stripping)
+                os.environ.pop("OPENAI_API_KEY", None)
+                os.environ["DEEPSEEK_API_KEY"] = "sk-ds-test"
+                ds_mock = mock.MagicMock()
+                ds_mock.read.return_value = json.dumps({
+                    "choices": [{
+                        "message": {
+                            "reasoning_content": "Inspecting code { int x = 0; }...",
+                            "content": (
+                                "<think>Wait, let us check if (client != null) { followRedirect(); }</think>\n"
+                                '{"handoff_viable": true, "confidence": 0.96, '
+                                '"shared_mechanism": "HttpClientHandler", "attack_narrative": "DeepSeek R1 verified."}'
+                            ),
+                        }
+                    }]
+                }).encode("utf-8")
+                ds_mock.__enter__.return_value = ds_mock
+                with mock.patch("urllib.request.urlopen", return_value=ds_mock) as m_ds:
+                    ok, _, err = verify_chain_with_llm(
+                        cand,
+                        provider="auto",
+                        llm_effort="high",
+                    )
+                    self.assertTrue(ok, err)
+                    req_obj = m_ds.call_args[0][0]
+                    self.assertEqual(req_obj.full_url, "https://api.deepseek.com/chat/completions")
+                    sent = json.loads(req_obj.data.decode("utf-8"))
+                    self.assertEqual(sent["model"], "deepseek-reasoner")
+                    self.assertGreaterEqual(sent["max_tokens"], 4096)
+                    self.assertNotIn("temperature", sent)
+                    self.assertNotIn("reasoning_effort", sent)
+
+                # 4. Gemini Thinking (`x-goog-api-key` header, zero key leaked in query string!)
+                os.environ.pop("DEEPSEEK_API_KEY", None)
+                os.environ["GEMINI_API_KEY"] = "AIza-test-secret"
+                gem_mock = mock.MagicMock()
+                gem_mock.read.return_value = json.dumps({
+                    "candidates": [{
+                        "content": {
+                            "parts": [
+                                {"thought": True, "text": "Internal thought { ignore: true }"},
+                                {"text": '{"handoff_viable": true, "confidence": 0.90, "shared_mechanism": "oauth", "attack_narrative": "Gemini verified."}'},
+                            ]
+                        }
+                    }]
+                }).encode("utf-8")
+                gem_mock.__enter__.return_value = gem_mock
+                with mock.patch("urllib.request.urlopen", return_value=gem_mock) as m_gem:
+                    ok, _, err = verify_chain_with_llm(
+                        cand,
+                        provider="gemini",
+                        llm_effort="low",
+                    )
+                    self.assertTrue(ok, err)
+                    req_obj = m_gem.call_args[0][0]
+                    self.assertNotIn("AIza-test-secret", req_obj.full_url)
+                    self.assertEqual(req_obj.get_header("X-goog-api-key"), "AIza-test-secret")
+                    sent = json.loads(req_obj.data.decode("utf-8"))
+                    self.assertEqual(sent["generationConfig"]["thinkingConfig"], {"thinkingBudget": 1024})
 
 
 if __name__ == "__main__":

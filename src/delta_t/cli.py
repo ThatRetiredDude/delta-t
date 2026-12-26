@@ -642,15 +642,6 @@ def build_parser() -> argparse.ArgumentParser:
         default="repo",
         help="Hierarchy level for automatic every-N chain fusion (default: repo).",
     )
-    p_ing.add_argument(
-        "--llm",
-        choices=["auto", "anthropic", "openai", "gemini", "ollama", "custom", "none"],
-        default="auto",
-        help="Mandatory BYO-API Pass-2 AI chain verifier for v2 rewrites (default: auto from .env; prompts in terminal if unset).",
-    )
-    p_ing.add_argument("--llm-model", default=None, help="Optional model override for --llm.")
-    p_ing.add_argument("--env-file", default=None, help="Optional path to .env file with LLM endpoint & API key (default: ./.env).")
-    p_ing.add_argument("--non-interactive", action="store_true", help="Do not prompt in terminal if LLM endpoint/key is missing.")
     p_ing.add_argument("--report-dir", default=None, help="Optional directory to write immutable .v1.json and rewritten .v2.json reports.")
     p_ing.add_argument("--notify-webhook", default=None, help="Optional webhook URL (Slack/Discord/generic) for v2 escalation alerts.")
     p_ing.add_argument("--fail-on-escalation", action="store_true", help="Exit with code 3 if auto-fusion rewrites a report to v2+ with worsened risk.")
@@ -677,15 +668,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Target scope value (e.g. 'anthropics/scone-bench' or 'openai'); omit to fuse all repos in DB.",
     )
-    p_fuse.add_argument(
-        "--llm",
-        choices=["auto", "anthropic", "openai", "gemini", "ollama", "custom", "none"],
-        default="auto",
-        help="Mandatory BYO-API Pass-2 AI chain verifier for v2 rewrites (default: auto from .env; prompts in terminal if unset).",
-    )
-    p_fuse.add_argument("--llm-model", default=None, help="Optional model override for --llm.")
-    p_fuse.add_argument("--env-file", default=None, help="Optional path to .env file with LLM endpoint & API key (default: ./.env).")
-    p_fuse.add_argument("--non-interactive", action="store_true", help="Do not prompt in terminal if LLM endpoint/key is missing.")
     p_fuse.add_argument("--report-dir", default=None, help="Optional directory to write rewritten .v2.json reports.")
     p_fuse.add_argument("--notify-webhook", default=None, help="Optional webhook URL for v2 escalation alerts.")
     p_fuse.add_argument("--fail-on-escalation", action="store_true", help="Exit with code 3 if any report escalates to v2+.")
@@ -693,6 +675,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_fuse.add_argument("--format", choices=["text", "json", "markdown"], default="text")
     p_fuse.add_argument("--json", action="store_true", help="Shortcut for --format json.")
     p_fuse.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner.")
+
+    for _p_llm in (p_ing, p_fuse):
+        _p_llm.add_argument(
+            "--llm",
+            choices=["auto", "anthropic", "openai", "deepseek", "gemini", "ollama", "custom", "none"],
+            default="auto",
+            help="Mandatory BYO-API Pass-2 AI chain verifier for v2 rewrites (default: auto from .env; prompts in terminal if unset).",
+        )
+        _p_llm.add_argument("--llm-url", default=None, help="Endpoint or base URL override (works with OpenAI, Anthropic, DeepSeek, Gemini, Ollama, or proxies).")
+        _p_llm.add_argument(
+            "--llm-style",
+            choices=["auto", "openai-chat", "openai-responses", "anthropic", "gemini"],
+            default=None,
+            help="Decoupled wire protocol style (default: auto-detected from URL/provider).",
+        )
+        _p_llm.add_argument("--llm-model", default=None, help="Optional model override (e.g. claude-sonnet-4-20250514, gpt-4o, deepseek-reasoner).")
+        _p_llm.add_argument(
+            "--llm-effort",
+            choices=["auto", "none", "low", "medium", "high", "max"],
+            default=None,
+            help="Reasoning / thinking effort level (OpenAI reasoning_effort, Anthropic thinking budget, DeepSeek reasoner, Gemini thinkingBudget).",
+        )
+        _p_llm.add_argument("--llm-max-tokens", type=int, default=None, help="Max output tokens override.")
+        _p_llm.add_argument("--llm-temperature", type=float, default=None, help="Sampling temperature override (auto-omitted when thinking/reasoning requires).")
+        _p_llm.add_argument("--llm-timeout", type=int, default=None, help="HTTP timeout in seconds for LLM verification calls.")
+        _p_llm.add_argument("--env-file", default=None, help="Optional path to .env file with LLM endpoint & API key (default: ./.env).")
+        _p_llm.add_argument("--non-interactive", action="store_true", help="Do not prompt in terminal if LLM endpoint/key is missing.")
 
     # 6. `ledger` (Δt Fusion Center inspection)
     p_led = sub.add_parser(
@@ -1002,6 +1011,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                     fuse_scope=args.fuse_scope,
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
+                    llm_url=args.llm_url,
+                    llm_style=args.llm_style,
+                    llm_effort=args.llm_effort,
+                    llm_max_tokens=args.llm_max_tokens,
+                    llm_temperature=args.llm_temperature,
+                    llm_timeout=args.llm_timeout,
                     env_file=args.env_file,
                     interactive=is_tty,
                     report_dir=args.report_dir,
@@ -1038,6 +1053,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                     scope_value=args.scope_value,
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
+                    llm_url=args.llm_url,
+                    llm_style=args.llm_style,
+                    llm_effort=args.llm_effort,
+                    llm_max_tokens=args.llm_max_tokens,
+                    llm_temperature=args.llm_temperature,
+                    llm_timeout=args.llm_timeout,
                     env_file=args.env_file,
                     interactive=is_tty,
                     report_dir=args.report_dir,
