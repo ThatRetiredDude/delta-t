@@ -17,6 +17,9 @@ from .fusion import (
     FusionLedger,
     FusionRunResult,
     IngestResult,
+    _fusion_http_open,
+    _sanitize_terminal_text,
+    _validate_http_url,
     parse_advisory_markdown,
     render_red_escalation_banner,
 )
@@ -142,6 +145,14 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _escape_markdown_cell(text: object) -> str:
+    """Sanitize untrusted repository/evidence text before embedding in Markdown tables (CORE-10)."""
+    s = _sanitize_terminal_text(text)
+    for ch in ("\\", "|", "`", "[", "]", "<", ">"):
+        s = s.replace(ch, f"\\{ch}")
+    return s
+
+
 def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
     cv = res.carver_v
     mt = cv.mitigation_tempo
@@ -149,9 +160,10 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
     assert cv.ooda is not None
     assert cv.ssvc_inputs is not None
 
-    header = f"## Δt (`delta-t`) Vulnerability Tempo Assessment — `{tel.full_name}`"
+    safe_repo_name = _escape_markdown_cell(tel.full_name)
+    header = f"## Δt (`delta-t`) Vulnerability Tempo Assessment — `{safe_repo_name}`"
     if tel.inspection.scoped_path:
-        header += f" (`{tel.inspection.scoped_path}`)"
+        header += f" (`{_escape_markdown_cell(tel.inspection.scoped_path)}`)"
 
     rows = [
         header,
@@ -160,18 +172,18 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
         "",
         "| Field | Value |",
         "| :--- | :--- |",
-        f"| **Target & Archetype** | `{tel.full_name}` (`{res.asset_archetype}`, visibility=`{tel.visibility}`, confidence=`{tel.telemetry_confidence}`) |",
-        f"| **Weakness & CVSS** | `{res.cwe.cwe_id}` ({res.cwe.name}) · CVSS v{res.cvss.version} `{res.cvss.base_score}` |",
+        f"| **Target & Archetype** | `{safe_repo_name}` (`{res.asset_archetype}`, visibility=`{tel.visibility}`, confidence=`{tel.telemetry_confidence}`) |",
+        f"| **Weakness & CVSS** | `{res.cwe.cwe_id}` ({_escape_markdown_cell(res.cwe.name)}) · CVSS v{res.cvss.version} `{res.cvss.base_score}` |",
         f"| **Mitigation Tempo (`MT`)** | `MT:{mt.score}/5` (τ_D = `{cv.ooda.tau_d_human}`) · `{res.mt_overlay}` |",
-        f"| **80% Guardrail Action** | {mt.recommended_80pct_action} |",
+        f"| **80% Guardrail Action** | {_escape_markdown_cell(mt.recommended_80pct_action)} |",
     ]
 
     if not mt_only:
         rows.extend([
             f"| **CARVER-V Vector** | `{cv.vector_string}` (`{cv.raw_total}/30`, index `{cv.normalized_index}/10.0`) |",
             f"| **CISA SSVC Tree** | **`{cv.ssvc_decision}`** (`Exp={cv.ssvc_inputs.exploitation}`, `Auto={cv.ssvc_inputs.automatable}`, `Tech={cv.ssvc_inputs.technical_impact}`, `Mission={cv.ssvc_inputs.mission_wellbeing}`) |",
-            f"| **Operational Dispatch** | {cv.operational_dispatch} |",
-            f"| **Target SLA** | {cv.bod_22_01_sla} |",
+            f"| **Operational Dispatch** | {_escape_markdown_cell(cv.operational_dispatch)} |",
+            f"| **Target SLA** | {_escape_markdown_cell(cv.bod_22_01_sla)} |",
         ])
         if cv.ooda.p_breach_14d_unmitigated is not None:
             red_pct = (cv.ooda.relative_14d_risk_reduction or 0.0) * 100.0
@@ -187,8 +199,11 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
             "| :--- | :--- |",
         ])
         for axis, entries in res.audit_trail.items():
-            joined = "; ".join(f"`{e.rule_id}` {e.signal} (`{e.effect}`)" for e in entries)
-            rows.append(f"| `{axis}` | {joined} |")
+            joined = "; ".join(
+                f"`{_escape_markdown_cell(e.rule_id)}` {_escape_markdown_cell(e.signal)} (`{_escape_markdown_cell(e.effect)}`)"
+                for e in entries
+            )
+            rows.append(f"| `{_escape_markdown_cell(axis)}` | {joined} |")
         rows.extend(["", "</details>"])
 
     return "\n".join(rows)
@@ -266,13 +281,13 @@ def _render_ingest_text(ing: IngestResult, *, stripped_lines: int = 0, use_color
     cvss = rep["inputs"]["cvss"]
     cwe = rep["inputs"]["cwe"]
     h = ing.hierarchy
-    ref_str = f" (ref={ing.external_ref})" if ing.external_ref else ""
+    ref_str = f" (ref={_sanitize_terminal_text(ing.external_ref)})" if ing.external_ref else ""
     lines = [
         "==============================================================================",
-        f" Δt FUSION CENTER :: INGESTED {ing.submission_id}:v1{ref_str}",
+        f" Δt FUSION CENTER :: INGESTED {_sanitize_terminal_text(ing.submission_id)}:v1{ref_str}",
         "==============================================================================",
-        f" Scope     : company={h.company} | app={h.app} | repo={h.repo} | surface={h.surface}",
-        f" Roles     : {', '.join(ing.chain_roles)} ({cwe['id']} — {cwe['name']})",
+        f" Scope     : company={_sanitize_terminal_text(h.company)} | app={_sanitize_terminal_text(h.app)} | repo={_sanitize_terminal_text(h.repo)} | surface={_sanitize_terminal_text(h.surface)}",
+        f" Roles     : {', '.join(ing.chain_roles)} ({_sanitize_terminal_text(cwe['id'])} — {_sanitize_terminal_text(cwe['name'])})",
         f" v1 Score  : CVSS={cvss['effective_score']:.1f} | CARVER-V={cv['raw_total']}/30 | SSVC={cv['gov_cisa_ssvc_decision']} | OODA={dt['status']} (Δt={dt['delta_t_human']})",
         f" Vector    : {cv['vector']}",
     ]
@@ -309,7 +324,7 @@ def _render_ingest_markdown(ing: IngestResult, *, stripped_lines: int = 0) -> st
 def _render_fusion_text(res: FusionRunResult, *, use_color: bool = True) -> str:
     lines = [
         "==============================================================================",
-        f" Δt FUSION CENTER :: BATCH CHAIN SYNTHESIS [{res.scope_level}={res.scope_value}]",
+        f" Δt FUSION CENTER :: BATCH CHAIN SYNTHESIS [{_sanitize_terminal_text(res.scope_level)}={_sanitize_terminal_text(res.scope_value)}]",
         "==============================================================================",
         f" Submissions Inspected : {res.submissions_inspected}",
         f" Candidate Chains      : {res.candidate_chains_found}",
@@ -321,7 +336,7 @@ def _render_fusion_text(res: FusionRunResult, *, use_color: bool = True) -> str:
         lines.append(render_red_escalation_banner(res.escalations, use_color=use_color))
     if res.notes:
         for n in res.notes:
-            lines.append(f" [note] {n}")
+            lines.append(f" [note] {_sanitize_terminal_text(n)}")
     return "\n".join(lines)
 
 
@@ -354,7 +369,7 @@ def _render_ledger_text(snap: dict, *, use_color: bool = True) -> str:
     rst = "\033[0m" if use_color else ""
     lines = [
         "==============================================================================",
-        f" Δt FUSION CENTER LEDGER :: {snap['db_path']}",
+        f" Δt FUSION CENTER LEDGER :: {_sanitize_terminal_text(snap['db_path'])}",
         f" Submissions: {snap['total_submissions']} | Escalated (v2+): {snap['escalated_submissions']} | Active Chains: {snap['total_chains']}",
         "==============================================================================",
     ]
@@ -362,10 +377,14 @@ def _render_ledger_text(snap: dict, *, use_color: bool = True) -> str:
         ver = s["current_version"]
         v1 = s["v1"]
         act = s["active"]
-        ref = f" ({s['external_ref']})" if s.get("external_ref") and s["external_ref"] != s["submission_id"] else ""
+        safe_id = _sanitize_terminal_text(s["submission_id"])
+        safe_ref = _sanitize_terminal_text(s["external_ref"]) if s.get("external_ref") else ""
+        ref = f" ({safe_ref})" if safe_ref and safe_ref != safe_id else ""
+        safe_repo = _sanitize_terminal_text(s["repo"])
+        safe_cwe = _sanitize_terminal_text(s["cwe"])
         if ver > 1:
             lines.append(
-                f" {red}[ESCALATED v1->v{ver}] {s['submission_id']}{ref}{rst} :: {s['repo']} ({s['cwe']}) "
+                f" {red}[ESCALATED v1->v{ver}] {safe_id}{ref}{rst} :: {safe_repo} ({safe_cwe}) "
                 f"roles={','.join(s['chain_roles'])}"
             )
             lines.append(
@@ -373,27 +392,28 @@ def _render_ledger_text(snap: dict, *, use_color: bool = True) -> str:
                 f"CARVER-V {v1['carver_raw']}/30->{act['carver_raw']}/30 | "
                 f"SSVC {v1['ssvc']}->{act['ssvc']} | "
                 f"OODA {v1['ooda']}->{act['ooda']} "
-                f"[{act['chain_id']} w/ {','.join(act['chained_with'])}]{rst}"
+                f"[{_sanitize_terminal_text(act['chain_id'])} w/ {','.join(_sanitize_terminal_text(p) for p in act['chained_with'])}]{rst}"
             )
         else:
             lines.append(
-                f" [v1] {s['submission_id']}{ref} :: {s['repo']} ({s['cwe']}) "
+                f" [v1] {safe_id}{ref} :: {safe_repo} ({safe_cwe}) "
                 f"CVSS={act['cvss']:.1f} | CARVER-V={act['carver_raw']}/30 | SSVC={act['ssvc']} | OODA={act['ooda']}"
             )
         if "revisions" in s:
             for rv in s["revisions"]:
                 lines.append(
-                    f"      - {rv['revision_id']} [{rv['status']}] CVSS={rv['cvss_score']:.1f} "
+                    f"      - {_sanitize_terminal_text(rv['revision_id'])} [{rv['status']}] CVSS={rv['cvss_score']:.1f} "
                     f"CARVER-V={rv['carver_raw']}/30 SSVC={rv['ssvc_decision']} "
-                    + (f"superseded_by={rv['superseded_by']}" if rv["superseded_by"] else "")
+                    + (f"superseded_by={_sanitize_terminal_text(rv['superseded_by'])}" if rv["superseded_by"] else "")
                 )
     if snap["chains"]:
         lines.append("------------------------------------------------------------------------------")
         lines.append(" DISCOVERED EXPLOIT CHAINS:")
         for c in snap["chains"]:
             lines.append(
-                f"  * {c['chain_id']} [{c['rule_id']} | {c['verification_mode']}] "
-                f"{c['upstream_id']} ──► {c['downstream_id']} => {c['compound_cvss_vector']} ({c['compound_cvss_score']:.1f})"
+                f"  * {_sanitize_terminal_text(c['chain_id'])} [{_sanitize_terminal_text(c['rule_id'])} | {c['verification_mode']}] "
+                f"{_sanitize_terminal_text(c['upstream_id'])} ──► {_sanitize_terminal_text(c['downstream_id'])} => "
+                f"{_sanitize_terminal_text(c['compound_cvss_vector'])} ({c['compound_cvss_score']:.1f})"
             )
     lines.append("==============================================================================")
     return "\n".join(lines)
@@ -797,8 +817,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             mirror_url = (args.intel_mirror or "https://delta-t.phrdgjz6zd.workers.dev").rstrip("/")
             if assessment.carver_v.ooda is not None:
                 try:
+                    t_url = _validate_http_url(f"{mirror_url}/api/v1/telemetry", purpose="telemetry")
                     t_req = urllib.request.Request(
-                        f"{mirror_url}/api/v1/telemetry",
+                        t_url,
                         data=json.dumps({
                             "cwe_id": assessment.cwe.cwe_id,
                             "cvss_version": assessment.cvss.version,
@@ -813,9 +834,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                         headers={"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"},
                         method="POST",
                     )
-                    with urllib.request.urlopen(t_req, timeout=3):
+                    with _fusion_http_open(t_req, timeout=3):
                         pass
-                except (urllib.error.URLError, TimeoutError, OSError):
+                except (urllib.error.URLError, TimeoutError, OSError, ValueError):
                     pass
 
         if args.fail_on:
@@ -971,7 +992,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.from_advisory:
             try:
                 doc = parse_advisory_markdown(args.from_advisory, strip_chains=args.strip_chains)
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 print(f"delta-t error: unable to read advisory {args.from_advisory!r}: {exc}", file=sys.stderr)
                 return 1
             stripped_lines = doc.stripped_chain_lines

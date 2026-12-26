@@ -20,11 +20,30 @@ SRC_DIR = REPO_ROOT / "docs" / "wiki"
 DEFAULT_WIKI_REMOTE = "https://github.com/ThatRetiredDude/delta-t.wiki.git"
 
 
+def _validate_wiki_remote(remote: str) -> str:
+    clean = (remote or "").strip()
+    if not clean or clean.startswith("-") or any(ch in clean for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"Invalid GitHub wiki remote URL: {remote!r}")
+    if not (
+        re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?", clean)
+        or re.fullmatch(r"git@github\.com:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?", clean)
+    ):
+        raise ValueError(
+            f"Refusing untrusted wiki remote {remote!r}; expected https://github.com/<owner>/<repo>.wiki.git or git@github.com:<owner>/<repo>.wiki.git"
+        )
+    return clean
+
+
 def main() -> int:
-    remote = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_WIKI_REMOTE
+    raw_remote = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_WIKI_REMOTE
+    try:
+        remote = _validate_wiki_remote(raw_remote)
+    except ValueError as exc:
+        sys.stderr.write(f"sync_github_wiki error: {exc}\n")
+        return 1
     with tempfile.TemporaryDirectory() as tmp:
         wiki_dir = Path(tmp) / "wiki"
-        clone = subprocess.run(["git", "clone", remote, str(wiki_dir)], capture_output=True, text=True)
+        clone = subprocess.run(["git", "clone", "--", remote, str(wiki_dir)], capture_output=True, text=True)
         if clone.returncode != 0:
             sys.stderr.write(
                 "GitHub has not provisioned delta-t.wiki.git yet.\n"

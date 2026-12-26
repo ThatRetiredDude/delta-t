@@ -233,9 +233,45 @@ runs:
 
         runner_temp = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()).resolve()
         runner_temp.mkdir(parents=True, exist_ok=True)
-        md_path = (runner_temp / "delta-t-summary.md").resolve()
+
+        def _safe_write_temp(path: Path, text: str) -> Path:
+            if path.is_symlink():
+                path.unlink()
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(str(path), flags, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            return path
+
+        def _resolve_safe_sarif_path(raw_target: str) -> Path:
+            raw_p = Path(raw_target)
+            if raw_p.is_symlink():
+                print(f"::error::Refusing to write SARIF output through symlink: {raw_target!r}")
+                sys.exit(1)
+            ws_env = os.environ.get("GITHUB_WORKSPACE", "").strip()
+            if ws_env:
+                ws_root = Path(ws_env).resolve()
+                candidate = (ws_root / raw_p) if not raw_p.is_absolute() else raw_p
+                resolved = candidate.resolve()
+                try:
+                    resolved.relative_to(ws_root)
+                except ValueError:
+                    print(f"::error::sarif-file {raw_target!r} escapes GITHUB_WORKSPACE ({ws_root})")
+                    sys.exit(1)
+                if candidate.is_symlink() or resolved.is_symlink():
+                    print(f"::error::Refusing to write SARIF output through symlink: {raw_target!r}")
+                    sys.exit(1)
+                return resolved
+            resolved = raw_p.resolve()
+            if resolved.is_symlink():
+                print(f"::error::Refusing to write SARIF output through symlink: {raw_target!r}")
+                sys.exit(1)
+            return resolved
+
+        md_path = runner_temp / "delta-t-summary.md"
         try:
-            md_path.unlink(missing_ok=True)
+            if md_path.is_symlink() or md_path.exists():
+                md_path.unlink()
         except OSError:
             pass
 
@@ -287,20 +323,22 @@ runs:
                 print(f"::error::delta-t batch error: {exc}")
                 sys.exit(1)
 
-            json_path = (runner_temp / "delta-t-report.json").resolve()
-            json_path.write_text(json.dumps(batch_res.to_dict(), indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            json_path = _safe_write_temp(
+                runner_temp / "delta-t-report.json",
+                json.dumps(batch_res.to_dict(), indent=2, allow_nan=False) + "\n",
+            )
             sarif_target = opt("INPUT_SARIF_FILE")
             sarif_resolved = ""
             if sarif_target:
-                sarif_path = Path(sarif_target).resolve()
+                sarif_path = _resolve_safe_sarif_path(sarif_target)
                 sarif_path.parent.mkdir(parents=True, exist_ok=True)
-                sarif_path.write_text(
+                _safe_write_temp(
+                    sarif_path,
                     json.dumps(assessments_to_sarif(batch_res.assessments), indent=2, allow_nan=False) + "\n",
-                    encoding="utf-8",
                 )
                 sarif_resolved = str(sarif_path)
             md = _render_batch_markdown(batch_res)
-            md_path.write_text(md + "\n", encoding="utf-8")
+            _safe_write_temp(md_path, md + "\n")
             step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
             if step_summary:
                 with open(step_summary, "a", encoding="utf-8") as fh:
@@ -378,22 +416,24 @@ runs:
                 "delta_t": payload["delta_t"],
                 "standalone_mitigation_tempo": payload["standalone_mitigation_tempo"],
             }
-        json_path = (runner_temp / "delta-t-report.json").resolve()
-        json_path.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        json_path = _safe_write_temp(
+            runner_temp / "delta-t-report.json",
+            json.dumps(payload, indent=2, allow_nan=False) + "\n",
+        )
 
         sarif_target = opt("INPUT_SARIF_FILE")
         sarif_resolved = ""
         if sarif_target:
-            sarif_path = Path(sarif_target).resolve()
+            sarif_path = _resolve_safe_sarif_path(sarif_target)
             sarif_path.parent.mkdir(parents=True, exist_ok=True)
-            sarif_path.write_text(
+            _safe_write_temp(
+                sarif_path,
                 json.dumps(assessment_to_sarif(res), indent=2, allow_nan=False) + "\n",
-                encoding="utf-8",
             )
             sarif_resolved = str(sarif_path)
 
         md = _render_markdown(res, mt_only=mt_only)
-        md_path.write_text(md + "\n", encoding="utf-8")
+        _safe_write_temp(md_path, md + "\n")
 
         step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if step_summary:

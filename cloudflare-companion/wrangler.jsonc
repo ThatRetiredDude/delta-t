@@ -4,6 +4,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "delta-t",
   "main": "src/worker.mjs",
+  "preview_urls": false,
   "compatibility_date": "2026-12-25",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {

@@ -74,6 +74,154 @@ function resolveVrtEdge(raw) {
   return VRT_CATALOG[canonical] || null;
 }
 
+const CVE_STRICT_RE = /^CVE-\d{4}-\d{4,7}$/;
+const GHSA_STRICT_RE = /^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i;
+const GH_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const GH_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
+const CWE_STRICT_RE = /^CWE-\d{1,5}$/i;
+const CVSS_TOKEN_RE = /^(?:\d{1,2}(?:\.\d+)?|CBS:\d{1,2}(?:\.\d+)?|CVSS:(?:3\.0|3\.1|4\.0)\/[A-Za-z0-9:./_-]+)$/i;
+const VAULT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const TELEMETRY_MAX_BODY_BYTES = 4096;
+const VAULT_SAFE_CONTENT_TYPES = new Set([
+  "application/json",
+  "application/sarif+json",
+  "text/plain",
+  "application/gzip",
+  "application/octet-stream",
+]);
+const ALLOWED_OODA_STATUSES = new Set(["INSIDE", "CONTESTED", "BEHIND"]);
+const ALLOWED_SSVC_DECISIONS = new Set(["ACT", "ATTEND", "TRACK*", "TRACK"]);
+const ALLOWED_CVSS_VERSIONS = new Set(["3.0", "3.1", "4.0", "numeric"]);
+
+function escapeXml(raw) {
+  return String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function escapeLike(raw) {
+  return String(raw ?? "").replace(/[\\%_]/g, ch => `\\${ch}`);
+}
+
+function parseGithubSlug(repoRaw) {
+  const clean = String(repoRaw || "").trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "");
+  const parts = clean.split("/");
+  if (parts.length !== 2) return null;
+  const [owner, repo] = parts;
+  if (!GH_OWNER_RE.test(owner) || !GH_REPO_RE.test(repo)) return null;
+  if (owner === "." || owner === ".." || repo === "." || repo === ".." || repo.includes("..")) return null;
+  return { owner, repo, slug: `${owner}/${repo}` };
+}
+
+function sanitizeRepoDisplay(repoRaw) {
+  const parsed = parseGithubSlug(repoRaw);
+  if (parsed) return parsed.slug;
+  const cleaned = String(repoRaw || "local/target")
+    .trim()
+    .replace(/[^A-Za-z0-9._/-]/g, "")
+    .replace(/\.{2,}/g, "")
+    .replace(/^\/+|\/+$/g, "")
+    .slice(0, 120);
+  return cleaned || "local/target";
+}
+
+function normalizeCveOrGhsa(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  const up = s.toUpperCase();
+  if (CVE_STRICT_RE.test(up)) return { kind: "cve", id: up };
+  if (GHSA_STRICT_RE.test(s)) return { kind: "ghsa", id: s.toLowerCase(), upper: up };
+  return null;
+}
+
+function validateVaultKeyPath(rawSuffix) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rawSuffix);
+  } catch (_) {
+    return null;
+  }
+  if (!decoded || decoded.length > 512) return null;
+  if (decoded.startsWith("/") || decoded.endsWith("/") || decoded.includes("\\") || decoded.includes("%")) return null;
+  if (/[\x00-\x1f\x7f]/.test(decoded)) return null;
+  const segments = decoded.split("/");
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === ".." || seg.includes("..")) return null;
+  }
+  return decoded;
+}
+
+function sanitizeDownloadFilename(objKey) {
+  const base = objKey.split("/").pop() || "object.bin";
+  const safe = base.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_").slice(0, 120);
+  return safe || "object.bin";
+}
+
+function normalizeSafeVaultContentType(rawCt) {
+  const mediaType = String(rawCt || "").split(";")[0].trim().toLowerCase();
+  if (VAULT_SAFE_CONTENT_TYPES.has(mediaType)) return mediaType;
+  return "application/octet-stream";
+}
+
+function safeDecodeParam(raw) {
+  try {
+    return { ok: true, value: decodeURIComponent(raw) };
+  } catch (_) {
+    return { ok: false, value: "" };
+  }
+}
+
+async function readJsonObject(request, maxBytes = 65536) {
+  const cl = request.headers.get("Content-Length");
+  if (cl !== null) {
+    const n = Number(cl);
+    if (!Number.isFinite(n) || n < 0 || n > maxBytes) {
+      return { ok: false, status: 413, error: `Request body exceeds maximum size (${maxBytes} bytes)` };
+    }
+  }
+  let text;
+  try {
+    text = await request.text();
+  } catch (_) {
+    return { ok: false, status: 400, error: "Invalid request body" };
+  }
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    return { ok: false, status: 413, error: `Request body exceeds maximum size (${maxBytes} bytes)` };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (_) {
+    return { ok: false, status: 400, error: "Invalid JSON payload" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, status: 400, error: "Expected a JSON object payload" };
+  }
+  return { ok: true, data: parsed };
+}
+
+class PayloadTooLargeError extends Error {}
+
+function createBoundedStream(body, maxBytes) {
+  if (!body) return null;
+  let total = 0;
+  return body.pipeThrough(
+    new TransformStream({
+      transform(chunk, controller) {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          controller.error(new PayloadTooLargeError(`Upload exceeds maximum allowed size of ${maxBytes} bytes`));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    })
+  );
+}
+
 // Constant-time secret verification using Web Crypto SHA-256 + timingSafeEqual (no length timing leak)
 async function verifyVaultKey(request, env) {
   const expected = env.VAULT_ACCESS_KEY;
@@ -115,9 +263,13 @@ function roundup31(val) {
 
 function parseCvssEdge(rawInput) {
   const raw = String(rawInput || "").trim().replace(/\/MT:[1-5]$/i, "");
-  if (/^\d+(\.\d+)?$/.test(raw)) {
-    const sc = Math.max(0, Math.min(10, parseFloat(raw)));
-    return { raw, version: "numeric", base_score: sc, metrics_known: false, metrics: {} };
+  const cleanRaw = raw.replace(/^CBS:/i, "");
+  if (/^\d{1,2}(\.\d+)?$/.test(cleanRaw)) {
+    const sc = Math.max(0, Math.min(10, parseFloat(cleanRaw)));
+    return { raw: String(sc), version: "numeric", base_score: sc, metrics_known: false, metrics: {} };
+  }
+  if (!/^CVSS:(?:3\.0|3\.1|4\.0)\/[A-Za-z0-9:./_-]+$/i.test(raw) && !/^[A-Za-z]{1,3}:[A-Za-z0-9]+(?:\/[A-Za-z]{1,3}:[A-Za-z0-9]+)*$/.test(raw)) {
+    throw new Error("Invalid CVSS vector or numeric score");
   }
   const parts = raw.split("/");
   const head = parts[0] || "";
@@ -367,10 +519,11 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
 }
 
 async function lookupIntelD1(idRaw, env) {
-  const id = String(idRaw || "").trim().toUpperCase();
-  if (!id) return null;
+  const parsed = normalizeCveOrGhsa(idRaw);
+  if (!parsed) return null;
+  const id = parsed.kind === "cve" ? parsed.id : parsed.upper;
   let kev = null, epss = null, adv = null;
-  if (id.startsWith("CVE-")) {
+  if (parsed.kind === "cve") {
     const [kRow, eRow, aRow] = await Promise.all([
       env.DB.prepare("SELECT * FROM kev_catalog WHERE cve_id = ?1").bind(id).first(),
       env.DB.prepare("SELECT * FROM epss_scores WHERE cve_id = ?1").bind(id).first(),
@@ -380,7 +533,7 @@ async function lookupIntelD1(idRaw, env) {
     epss = eRow;
     adv = aRow;
   } else {
-    adv = await env.DB.prepare("SELECT * FROM advisories WHERE id = ?1 OR ghsa_id = ?2").bind(id, idRaw.trim()).first();
+    adv = await env.DB.prepare("SELECT * FROM advisories WHERE id = ?1 OR ghsa_id = ?2").bind(id, parsed.id).first();
     if (adv?.cve_id) {
       const [kRow, eRow] = await Promise.all([
         env.DB.prepare("SELECT * FROM kev_catalog WHERE cve_id = ?1").bind(adv.cve_id).first(),
@@ -391,14 +544,15 @@ async function lookupIntelD1(idRaw, env) {
     }
   }
 
-  // Live fallback + write-through D1 cache on miss
-  if (!adv && id.startsWith("CVE-")) {
+  // Live fallback + write-through D1 cache on miss (strictly validated CVE IDs only)
+  if (!adv && parsed.kind === "cve") {
     try {
       const ghResp = await fetch(`https://api.github.com/advisories?cve_id=${encodeURIComponent(id)}`, {
         headers: {
           "User-Agent": "delta-t-edge/0.3.0",
           ...(env.GITHUB_TOKEN ? { Authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}),
         },
+        signal: AbortSignal.timeout(8000),
       });
       if (ghResp.ok) {
         const arr = await ghResp.json();
@@ -429,10 +583,11 @@ async function lookupIntelD1(idRaw, env) {
     } catch (_) {}
   }
   // NVD v2.0 write-through fallback for non-OSS OS/appliance CVEs (Fortinet, Ivanti, Cisco, Exchange, Kernel)
-  if (!adv && id.startsWith("CVE-")) {
+  if (!adv && parsed.kind === "cve") {
     try {
       const nvdResp = await fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(id)}`, {
         headers: { "User-Agent": "delta-t-edge/0.3.0" },
+        signal: AbortSignal.timeout(8000),
       });
       if (nvdResp.ok) {
         const nd = await nvdResp.json();
@@ -471,10 +626,11 @@ async function lookupIntelD1(idRaw, env) {
       }
     } catch (_) {}
   }
-  if (!epss && id.startsWith("CVE-")) {
+  if (!epss && parsed.kind === "cve") {
     try {
       const er = await fetch(`https://api.first.org/data/v1/epss?cve=${encodeURIComponent(id)}`, {
         headers: { "User-Agent": "delta-t-edge/0.3.0" },
+        signal: AbortSignal.timeout(8000),
       });
       if (er.ok) {
         const ed = await er.json();
@@ -492,28 +648,32 @@ async function lookupIntelD1(idRaw, env) {
 }
 
 async function inspectGithubRepoLight(repoRaw, env) {
-  const clean = String(repoRaw || "local/target").replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "");
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(clean)) {
-    return { full_name: clean || "local/target", visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
+  const parsed = parseGithubSlug(repoRaw);
+  if (!parsed) {
+    return { full_name: sanitizeRepoDisplay(repoRaw), visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
   }
+  const encOwner = encodeURIComponent(parsed.owner);
+  const encRepo = encodeURIComponent(parsed.repo);
   const headers = {
     "User-Agent": "delta-t-edge/0.3.0",
     ...(env.GITHUB_TOKEN ? { Authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}),
   };
   try {
-    const r = await fetch(`https://api.github.com/repos/${clean}`, {
+    const r = await fetch(`https://api.github.com/repos/${encOwner}/${encRepo}`, {
       headers,
       cf: { cacheTtl: 900, cacheEverything: true },
+      signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) {
-      return { full_name: clean, visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
+      return { full_name: parsed.slug, visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
     }
     const meta = await r.json();
     const branch = meta.default_branch || "main";
     let has_ci = false, has_tests = false, has_guard = false;
-    const tr = await fetch(`https://api.github.com/repos/${clean}/git/trees/${encodeURIComponent(branch)}?recursive=1`, {
+    const tr = await fetch(`https://api.github.com/repos/${encOwner}/${encRepo}/git/trees/${encodeURIComponent(branch)}?recursive=1`, {
       headers,
       cf: { cacheTtl: 900, cacheEverything: true },
+      signal: AbortSignal.timeout(8000),
     });
     if (tr.ok) {
       const td = await tr.json();
@@ -525,7 +685,7 @@ async function inspectGithubRepoLight(repoRaw, env) {
       }
     }
     return {
-      full_name: meta.full_name || clean,
+      full_name: sanitizeRepoDisplay(meta.full_name || parsed.slug),
       visibility: meta.private ? "private" : "public",
       confidence: "high",
       stars: meta.stargazers_count ?? 0,
@@ -535,24 +695,34 @@ async function inspectGithubRepoLight(repoRaw, env) {
       has_guard,
     };
   } catch (_) {
-    return { full_name: clean, visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
+    return { full_name: parsed.slug, visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
   }
 }
 
 async function runEdgeAssessment(params, env) {
   const repoTarget = params.repo || "vercel/next.js";
-  const exposure = params.exposure || "internet";
-  const missionTier = params.mission_tier || "prod";
-  const dataSens = params.data || "standard";
+  const exposure = ["internet", "auth-internet", "internal", "airgapped"].includes(params.exposure) ? params.exposure : "internet";
+  const missionTier = ["hvasset", "prod", "internal", "sandbox"].includes(params.mission_tier) ? params.mission_tier : "prod";
+  const dataSens = ["secrets-pii", "regulated", "standard", "public"].includes(params.data) ? params.data : "standard";
   const vrtPreset = resolveVrtEdge(params.vrt);
 
+  const parsedCve = params.cve ? normalizeCveOrGhsa(params.cve) : null;
+  if (params.cve && !parsedCve) {
+    throw new Error("Invalid CVE/GHSA identifier format");
+  }
+
   const [intel, repo] = await Promise.all([
-    params.cve ? lookupIntelD1(params.cve, env) : Promise.resolve(null),
+    parsedCve ? lookupIntelD1(parsedCve.id, env) : Promise.resolve(null),
     inspectGithubRepoLight(repoTarget, env),
   ]);
 
-  const cweId = String(params.cwe || intel?.advisory?.cwe || vrtPreset?.cwe || "CWE-863").toUpperCase();
-  const cweProf = CWE_PROFILES[cweId] || {
+  const rawCwe = params.cwe ? String(params.cwe).trim().toUpperCase() : null;
+  if (rawCwe && !CWE_STRICT_RE.test(rawCwe)) {
+    throw new Error("Invalid CWE format (expected CWE-<digits>)");
+  }
+  const cweId = String(rawCwe || intel?.advisory?.cwe || vrtPreset?.cwe || "CWE-863").toUpperCase();
+  const cweNumKey = cweId.replace(/^CWE-/i, "");
+  const cweProf = CWE_PROFILES[cweNumKey] || CWE_PROFILES[cweId] || {
     name: `${cweId} (Standard Heuristic Profile)`,
     family: "generic",
     r: 3,
@@ -562,6 +732,13 @@ async function runEdgeAssessment(params, env) {
     rebuild: false,
     hint: "Gate vulnerable code path via input validation clamp, IAM restriction, or feature toggle",
   };
+
+  if (params.cvss !== undefined && params.cvss !== null && String(params.cvss).trim() !== "") {
+    const cvssTrim = String(params.cvss).trim().replace(/\/MT:[1-5]$/i, "");
+    if (!CVSS_TOKEN_RE.test(cvssTrim) && !/^[A-Za-z]{1,3}:[A-Za-z0-9]+(?:\/[A-Za-z]{1,3}:[A-Za-z0-9]+)*$/.test(cvssTrim)) {
+      throw new Error("Invalid CVSS vector or numeric score");
+    }
+  }
 
   const cvssInput = params.cvss || intel?.advisory?.cvss_vector || vrtPreset?.cvss || "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N";
   const cvss = parseCvssEdge(cvssInput);
@@ -646,7 +823,7 @@ async function runEdgeAssessment(params, env) {
     if (repo.has_ci) mt += 1;
     if (repo.has_tests) mt += 1;
     if ((repo.has_guard || params.waf) && !cweProf.rebuild) mt += 1;
-    if (cweProf.rebuild && !params.waf) mt = Math.min(mt, 3);
+    if (cweProf.rebuild && (cweProf.family !== "memory-safety" || !params.waf)) mt = Math.min(mt, 3);
     mt = clamp(mt);
   }
 
@@ -750,11 +927,15 @@ async function syncThreatFeedsToD1AndVault(env) {
   const now = new Date().toISOString();
   const kevResp = await fetch("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", {
     headers: { "User-Agent": "delta-t-edge-cron/0.3.0" },
+    signal: AbortSignal.timeout(15000),
   });
   if (!kevResp.ok) throw new Error(`CISA KEV fetch failed: HTTP ${kevResp.status}`);
   const kevJson = await kevResp.text();
   const kevData = JSON.parse(kevJson);
-  const vulns = kevData.vulnerabilities || [];
+  const vulns = kevData?.vulnerabilities;
+  if (!Array.isArray(vulns) || vulns.length === 0) {
+    throw new Error("CISA KEV feed returned empty or malformed vulnerabilities list");
+  }
 
   // Archive raw KEV snapshot directly into private R2 vault
   await env.VAULT_BUCKET.put("intel/latest/cisa-kev.json", kevJson, {
@@ -789,13 +970,20 @@ async function syncThreatFeedsToD1AndVault(env) {
     .sort((a, b) => String(b.dateAdded || "").localeCompare(String(a.dateAdded || "")))
     .slice(0, 1000)
     .map(v => String(v.cveID || "").toUpperCase())
-    .filter(Boolean);
+    .filter(id => CVE_STRICT_RE.test(id));
+  let epssFailedBatches = 0;
   for (let b = 0; b < recentIds.length; b += 100) {
     const slice = recentIds.slice(b, b + 100);
-    const er = await fetch(`https://api.first.org/data/v1/epss?cve=${slice.join(",")}`, {
-      headers: { "User-Agent": "delta-t-edge-cron/0.3.0" },
-    });
-    if (er.ok) {
+    try {
+      const er = await fetch(`https://api.first.org/data/v1/epss?cve=${slice.join(",")}`, {
+        headers: { "User-Agent": "delta-t-edge-cron/0.3.0" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!er.ok) {
+        epssFailedBatches += 1;
+        console.error(JSON.stringify({ message: "EPSS batch fetch failed", batch_index: b / 100, status: er.status }));
+        continue;
+      }
       const ed = await er.json();
       const estmt = env.DB.prepare(
         "INSERT OR REPLACE INTO epss_scores (cve_id, epss, percentile, score_date, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)"
@@ -806,21 +994,25 @@ async function syncThreatFeedsToD1AndVault(env) {
       for (let i = 0; i < rows.length; i += 80) {
         await env.DB.batch(rows.slice(i, i + 80));
       }
+    } catch (err) {
+      epssFailedBatches += 1;
+      console.error(JSON.stringify({ message: "EPSS batch fetch error", batch_index: b / 100, error: String(err) }));
     }
   }
-  console.log(JSON.stringify({ message: "threat feed sync completed", kev_upserted: vulns.length, synced_at: now }));
-  return { kev_upserted: vulns.length, synced_at: now };
+  console.log(JSON.stringify({ message: "threat feed sync completed", kev_upserted: vulns.length, epss_failed_batches: epssFailedBatches, synced_at: now }));
+  return { kev_upserted: vulns.length, epss_failed_batches: epssFailedBatches, synced_at: now };
 }
 
 function renderSvgBadge(res) {
   const ssvc = res.carver_v.gov_cisa_ssvc_decision;
   const st = res.delta_t.status;
   const rightText = `${res.delta_t.delta_t_human} ${st} · SSVC ${ssvc} · MT:${res.mitigation_tempo.score}`;
+  const rightEsc = escapeXml(rightText);
   const color = ssvc === "ACT" || st === "BEHIND" ? "#e05d44" : (ssvc === "ATTEND" || st === "CONTESTED" ? "#dfb317" : "#2ea043");
   const wLeft = 42;
   const wRight = Math.max(185, rightText.length * 6.8 + 18);
   const total = Math.round(wLeft + wRight);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="20" role="img" aria-label="Δt: ${rightText}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="20" role="img" aria-label="Δt: ${rightEsc}">
   <linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>
   <clipPath id="r"><rect width="${total}" height="20" rx="3" fill="#fff"/></clipPath>
   <g clip-path="url(#r)">
@@ -830,12 +1022,13 @@ function renderSvgBadge(res) {
   </g>
   <g fill="#fff" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="700">
     <text x="${wLeft / 2}" y="14">Δt</text>
-    <text x="${wLeft + wRight / 2}" y="14">${rightText.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>
+    <text x="${wLeft + wRight / 2}" y="14">${rightEsc}</text>
   </g>
 </svg>`;
 }
 
 function renderObservatoryHtml(origin) {
+  const safeOrigin = escapeXml(origin);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -948,7 +1141,7 @@ function renderObservatoryHtml(origin) {
       <button class="primary" onclick="runAssess()">Compute Δt &amp; CISA SSVC</button>
       <div style="margin-top:12px;font-size:11px;color:var(--muted);font-family:'SF Mono',Menlo,monospace;">
         CLI Fast D1 Mirror:<br>
-        <code style="color:#a5d6ff;">delta-t assess --repo . --cve CVE-2024-3094 --intel-mirror ${origin}</code>
+        <code style="color:#a5d6ff;">delta-t assess --repo . --cve CVE-2024-3094 --intel-mirror ${safeOrigin}</code>
       </div>
     </div>
 
@@ -1035,6 +1228,9 @@ function renderObservatoryHtml(origin) {
   </div>
 </div>
 <script>
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
 function setPreset(repo, cve, vrt, exp, tier) {
   document.getElementById('f-repo').value = repo;
   document.getElementById('f-cve').value = cve;
@@ -1064,20 +1260,23 @@ async function runAssess() {
   const surv = dt.survival
     ? \`\${(dt.survival.p_breach_14d_unmitigated*100).toFixed(1)}% → \${(dt.survival.p_breach_14d_guarded*100).toFixed(1)}% (-\${(dt.survival.relative_14d_risk_reduction*100).toFixed(1)}% risk)\`
     : 'N/A (no EPSS)';
-  const badgeUrl = cve ? \`\${location.origin}/badge/\${d.target_repo}/\${cve}.svg\` : '';
+  const safeRepoParts = String(d.target_repo || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  const safeCveSeg = encodeURIComponent(cve);
+  const badgeUrl = (cve && safeRepoParts.includes('/')) ? \`\${location.origin}/badge/\${safeRepoParts}/\${safeCveSeg}.svg\` : '';
+  const safeBadgeUrl = escHtml(badgeUrl);
   el.innerHTML = \`
     <div class="kpis">
-      <div class="kpi"><div class="kpi-lbl">Clock Margin (Δt)</div><div class="kpi-val \${dt.status}">\${dt.delta_t_human}</div><div style="font-size:10.5px;color:var(--muted);">\${dt.delta_t_ci_human}</div></div>
-      <div class="kpi"><div class="kpi-lbl">OODA Ratio (ρ)</div><div class="kpi-val \${dt.status}">\${dt.rho.toFixed(2)}x \${dt.status}</div><div style="font-size:10.5px;color:var(--muted);">τ_A=\${dt.tau_a_human} vs τ_D=\${dt.tau_d_human}</div></div>
-      <div class="kpi"><div class="kpi-lbl">CISA SSVC</div><div class="kpi-val \${cv.gov_cisa_ssvc_decision}">\${cv.gov_cisa_ssvc_decision}\${cv.pre_exploit_tempo_deficit ? ' ⚠️' : ''}</div><div style="font-size:10.5px;color:var(--muted);">CARVER-V \${cv.raw_total}/30</div></div>
-      <div class="kpi"><div class="kpi-lbl">Mitigation Tempo</div><div class="kpi-val" style="color:#79c0ff;">MT:\${d.mitigation_tempo.score}/5</div><div style="font-size:10.5px;color:var(--muted);">CVSS \${d.cvss.base_score}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Clock Margin (Δt)</div><div class="kpi-val \${escHtml(dt.status)}">\${escHtml(dt.delta_t_human)}</div><div style="font-size:10.5px;color:var(--muted);">\${escHtml(dt.delta_t_ci_human)}</div></div>
+      <div class="kpi"><div class="kpi-lbl">OODA Ratio (ρ)</div><div class="kpi-val \${escHtml(dt.status)}">\${Number(dt.rho).toFixed(2)}x \${escHtml(dt.status)}</div><div style="font-size:10.5px;color:var(--muted);">τ_A=\${escHtml(dt.tau_a_human)} vs τ_D=\${escHtml(dt.tau_d_human)}</div></div>
+      <div class="kpi"><div class="kpi-lbl">CISA SSVC</div><div class="kpi-val \${escHtml(cv.gov_cisa_ssvc_decision)}">\${escHtml(cv.gov_cisa_ssvc_decision)}\${cv.pre_exploit_tempo_deficit ? ' ⚠️' : ''}</div><div style="font-size:10.5px;color:var(--muted);">CARVER-V \${Number(cv.raw_total)}/30</div></div>
+      <div class="kpi"><div class="kpi-lbl">Mitigation Tempo</div><div class="kpi-val" style="color:#79c0ff;">MT:\${Number(d.mitigation_tempo.score)}/5</div><div style="font-size:10.5px;color:var(--muted);">CVSS \${Number(d.cvss.base_score)}</div></div>
     </div>
     <div class="vec-box">
-      <div><strong>CARVER-V:</strong> \${cv.vector}</div>
-      <div><strong>MT Overlay:</strong> \${d.mt_overlay}</div>
-      <div><strong>14d Survival (η=80%):</strong> \${surv}</div>
-      <div><strong>80% Action Now:</strong> <span style="color:#e6edf3;">\${d.cwe.id} — \${d.mitigation_tempo.action}</span></div>
-      \${badgeUrl ? \`<div style="margin-top:8px;"><img src="\${badgeUrl}" alt="badge"> <code style="color:#8b9bb4;font-size:11px;">![](\${badgeUrl})</code></div>\` : ''}
+      <div><strong>CARVER-V:</strong> \${escHtml(cv.vector)}</div>
+      <div><strong>MT Overlay:</strong> \${escHtml(d.mt_overlay)}</div>
+      <div><strong>14d Survival (η=80%):</strong> \${escHtml(surv)}</div>
+      <div><strong>80% Action Now:</strong> <span style="color:#e6edf3;">\${escHtml(d.cwe.id)} — \${escHtml(d.mitigation_tempo.action)}</span></div>
+      \${badgeUrl ? \`<div style="margin-top:8px;"><img src="\${safeBadgeUrl}" alt="badge"> <code style="color:#8b9bb4;font-size:11px;">![](\${safeBadgeUrl})</code></div>\` : ''}
     </div>
   \`;
 }
@@ -1088,35 +1287,42 @@ async function loadDashboard() {
     fetch('/api/v1/kev/recent').then(r => r.json()),
   ]);
   document.getElementById('health-pills').innerHTML = \`
-    <span class="pill">All-Time Ledger (1999–2026): \${(h.d1.ledger_count || 428094).toLocaleString()} scored</span>
-    <span class="pill">D1 KEVs: \${h.d1.kev_count.toLocaleString()}</span>
-    <span class="pill">D1 Advisories: \${h.d1.advisories_count.toLocaleString()}</span>
-    <span class="pill">Private R2 Vault: \${h.r2.vault_bucket} (\${h.r2.public_access ? 'PUBLIC' : 'LOCKED / KEY-GATED'})</span>
+    <span class="pill">All-Time Ledger (1999–2026): \${escHtml((h.d1.ledger_count || 428094).toLocaleString())} scored</span>
+    <span class="pill">D1 KEVs: \${escHtml(h.d1.kev_count.toLocaleString())}</span>
+    <span class="pill">D1 Advisories: \${escHtml(h.d1.advisories_count.toLocaleString())}</span>
+    <span class="pill">Private R2 Vault: \${escHtml(h.r2.vault_bucket)} (\${h.r2.public_access ? 'PUBLIC' : 'LOCKED / KEY-GATED'})</span>
   \`;
   if (b.runs?.length) {
     document.querySelector('#bench-tbl tbody').innerHTML = b.runs.map(r => \`
       <tr>
-        <td><strong>\${r.split_name}</strong></td>
-        <td>\${r.total_cases.toLocaleString()}</td>
-        <td class="INSIDE">\${r.kev_recall_pct}%</td>
-        <td class="BEHIND">\${r.cvss9_recall_pct ?? '37.1'}%</td>
-        <td class="INSIDE">\${r.noise_compression_pct}%</td>
-        <td>\${r.v31_v40_parity_pct}%</td>
-        <td>\${Number(r.vrt_spearman).toFixed(4)}</td>
+        <td><strong>\${escHtml(r.split_name)}</strong></td>
+        <td>\${escHtml(Number(r.total_cases).toLocaleString())}</td>
+        <td class="INSIDE">\${escHtml(r.kev_recall_pct)}%</td>
+        <td class="BEHIND">\${escHtml(r.cvss9_recall_pct ?? '37.1')}%</td>
+        <td class="INSIDE">\${escHtml(r.noise_compression_pct)}%</td>
+        <td>\${escHtml(r.v31_v40_parity_pct)}%</td>
+        <td>\${escHtml(Number(r.vrt_spearman).toFixed(4))}</td>
       </tr>\`).join('');
   }
   if (k.items?.length) {
-    document.querySelector('#kev-tbl tbody').innerHTML = k.items.map(x => \`
+    const kevTbody = document.querySelector('#kev-tbl tbody');
+    kevTbody.innerHTML = k.items.map(x => \`
       <tr>
-        <td><strong>\${x.cve_id}</strong></td>
-        <td>\${x.vendor} · \${x.product}</td>
-        <td>\${x.date_added}</td>
-        <td class="\${x.ransomware_use === 'Known' ? 'ACT' : ''}">\${x.ransomware_use}</td>
-        <td>\${x.epss !== null && x.epss !== undefined ? (x.epss*100).toFixed(1)+'%' : '—'}</td>
-        <td><button class="preset-btn" onclick="setPreset('vercel/next.js','\${x.cve_id}','','internet','prod')">Score</button></td>
+        <td><strong>\${escHtml(x.cve_id)}</strong></td>
+        <td>\${escHtml(x.vendor)} · \${escHtml(x.product)}</td>
+        <td>\${escHtml(x.date_added)}</td>
+        <td class="\${x.ransomware_use === 'Known' ? 'ACT' : ''}">\${escHtml(x.ransomware_use)}</td>
+        <td>\${x.epss !== null && x.epss !== undefined ? escHtml((Number(x.epss)*100).toFixed(1)+'%') : '—'}</td>
+        <td><button class="preset-btn kev-score-btn" data-cve="\${escHtml(x.cve_id)}">Score</button></td>
       </tr>\`).join('');
   }
 }
+document.addEventListener('click', (ev) => {
+  const btn = ev.target && ev.target.closest ? ev.target.closest('.kev-score-btn') : null;
+  if (btn && btn.dataset.cve) {
+    setPreset('vercel/next.js', btn.dataset.cve, '', 'internet', 'prod');
+  }
+});
 loadDashboard();
 runAssess();
 
@@ -1124,10 +1330,6 @@ let ledgerTag = 'infamy';
 let ledgerOffset = 0;
 const ledgerLimit = 25;
 let ledgerTimer = null;
-
-function escHtml(s) {
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
 function setLedgerTab(tag, btn) {
   ledgerTag = tag;
   ledgerOffset = 0;
@@ -1229,21 +1431,42 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
-    const cors = {
+    const isPrivilegedRoute = path === "/api/v1/vault" || path.startsWith("/api/v1/vault/") || path.startsWith("/api/v1/admin/");
+    const baseSecHeaders = {
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    };
+    const publicCors = {
+      ...baseSecHeaders,
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Delta-T-Key",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+    };
+    const privateHeaders = {
+      ...baseSecHeaders,
+      "Cache-Control": "no-store",
     };
 
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: cors });
+      if (isPrivilegedRoute) {
+        return new Response(null, { status: 204, headers: privateHeaders });
+      }
+      return new Response(null, { status: 204, headers: publicCors });
     }
 
     try {
       // 1. Observatory Web UI
       if (path === "/" && request.method === "GET") {
         return new Response(renderObservatoryHtml(url.origin), {
-          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=60" },
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "public, max-age=60",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
+            "Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          },
         });
       }
 
@@ -1272,57 +1495,110 @@ export default {
             public_access: false,
             auth_scheme: "Bearer VAULT_ACCESS_KEY (SHA-256 timingSafeEqual)",
           },
-        }, { headers: cors });
+        }, { headers: publicCors });
       }
 
       // 3. Fast Edge Assessment API (GET or POST)
       if (path === "/api/v1/assess" && (request.method === "GET" || request.method === "POST")) {
-        const params = request.method === "POST"
-          ? await request.json()
-          : Object.fromEntries(url.searchParams.entries());
-        const res = await runEdgeAssessment(params, env);
+        let params;
+        if (request.method === "POST") {
+          const parsedBody = await readJsonObject(request, 65536);
+          if (!parsedBody.ok) {
+            return Response.json({ error: parsedBody.error }, { status: parsedBody.status, headers: publicCors });
+          }
+          params = parsedBody.data;
+        } else {
+          params = Object.fromEntries(url.searchParams.entries());
+        }
+        let res;
+        try {
+          res = await runEdgeAssessment(params, env);
+        } catch (valErr) {
+          return Response.json({ error: valErr instanceof Error ? valErr.message : "Invalid assessment input" }, { status: 400, headers: publicCors });
+        }
         recordTelemetry(ctx, env, "edge_assess", res);
-        return Response.json(res, { headers: cors });
+        return Response.json(res, { headers: publicCors });
       }
 
       // 4. Dynamic SVG Shield Badge (/badge/:owner/:repo/:cve.svg)
       const badgeMatch = path.match(/^\/badge\/([^/]+)\/([^/]+)\/([^/]+)\.svg$/);
       if (badgeMatch && request.method === "GET") {
-        const [, owner, repo, cve] = badgeMatch;
+        const decOwner = safeDecodeParam(badgeMatch[1]);
+        const decRepo = safeDecodeParam(badgeMatch[2]);
+        const decCve = safeDecodeParam(badgeMatch[3]);
+        if (!decOwner.ok || !decRepo.ok || !decCve.ok) {
+          return Response.json({ error: "Malformed URL encoding in badge path" }, { status: 400, headers: publicCors });
+        }
+        const slug = parseGithubSlug(`${decOwner.value}/${decRepo.value}`);
+        const parsedId = normalizeCveOrGhsa(decCve.value);
+        if (!slug || !parsedId) {
+          return Response.json({ error: "Invalid repository slug or CVE/GHSA identifier" }, { status: 400, headers: publicCors });
+        }
         const res = await runEdgeAssessment({
-          repo: `${owner}/${repo}`,
-          cve,
+          repo: slug.slug,
+          cve: parsedId.id,
           exposure: url.searchParams.get("exposure") || "internet",
           mission_tier: url.searchParams.get("mission_tier") || "prod",
         }, env);
         return new Response(renderSvgBadge(res), {
-          headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=300", ...cors },
+          headers: {
+            "Content-Type": "image/svg+xml; charset=utf-8",
+            "Cache-Control": "public, max-age=300",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            ...publicCors,
+          },
         });
       }
 
       // 5. D1 Threat-Intel Mirror API for `--intel-mirror` CLI acceleration
       if (path === "/api/v1/intel/batch" && request.method === "POST") {
-        const body = await request.json();
-        const ids = Array.isArray(body?.cves) ? body.cves.slice(0, 200).map(x => String(x).toUpperCase()) : [];
-        if (!ids.length) return Response.json({ items: {} }, { headers: cors });
-        const placeholders = ids.map((_, i) => `?${i + 1}`).join(",");
-        const [kevRows, epssRows, advRows] = await Promise.all([
-          env.DB.prepare(`SELECT * FROM kev_catalog WHERE cve_id IN (${placeholders})`).bind(...ids).all(),
-          env.DB.prepare(`SELECT * FROM epss_scores WHERE cve_id IN (${placeholders})`).bind(...ids).all(),
-          env.DB.prepare(`SELECT * FROM advisories WHERE cve_id IN (${placeholders})`).bind(...ids).all(),
-        ]);
+        const parsedBody = await readJsonObject(request, 65536);
+        if (!parsedBody.ok) {
+          return Response.json({ error: parsedBody.error }, { status: parsedBody.status, headers: publicCors });
+        }
+        const body = parsedBody.data;
+        const rawList = Array.isArray(body.cves) ? body.cves : [];
+        const seen = new Set();
+        const ids = [];
+        for (const item of rawList) {
+          const norm = normalizeCveOrGhsa(item);
+          if (norm && norm.kind === "cve" && !seen.has(norm.id)) {
+            seen.add(norm.id);
+            ids.push(norm.id);
+            if (ids.length >= 200) break;
+          }
+        }
+        if (!ids.length) return Response.json({ source: "delta-t-d1-mirror", count: 0, items: {} }, { headers: publicCors });
         const items = {};
         for (const id of ids) items[id] = { kev: null, epss: null, advisory: null };
-        for (const r of kevRows.results || []) items[r.cve_id].kev = r;
-        for (const r of epssRows.results || []) items[r.cve_id].epss = r;
-        for (const r of advRows.results || []) if (r.cve_id && items[r.cve_id]) items[r.cve_id].advisory = r;
-        return Response.json({ source: "delta-t-d1-mirror", count: ids.length, items }, { headers: cors });
+        // Chunk into <=80 bind params per query to stay strictly under D1's 100-bind limit
+        for (let i = 0; i < ids.length; i += 80) {
+          const chunk = ids.slice(i, i + 80);
+          const placeholders = chunk.map((_, idx) => `?${idx + 1}`).join(",");
+          const [kevRows, epssRows, advRows] = await Promise.all([
+            env.DB.prepare(`SELECT * FROM kev_catalog WHERE cve_id IN (${placeholders})`).bind(...chunk).all(),
+            env.DB.prepare(`SELECT * FROM epss_scores WHERE cve_id IN (${placeholders})`).bind(...chunk).all(),
+            env.DB.prepare(`SELECT * FROM advisories WHERE cve_id IN (${placeholders})`).bind(...chunk).all(),
+          ]);
+          for (const r of kevRows.results || []) if (items[r.cve_id]) items[r.cve_id].kev = r;
+          for (const r of epssRows.results || []) if (items[r.cve_id]) items[r.cve_id].epss = r;
+          for (const r of advRows.results || []) if (r.cve_id && items[r.cve_id]) items[r.cve_id].advisory = r;
+        }
+        return Response.json({ source: "delta-t-d1-mirror", count: ids.length, items }, { headers: publicCors });
       }
 
       const intelMatch = path.match(/^\/api\/v1\/intel\/([^/]+)$/);
       if (intelMatch && request.method === "GET") {
-        const data = await lookupIntelD1(decodeURIComponent(intelMatch[1]), env);
-        return Response.json({ source: "delta-t-d1-mirror", ...data }, { headers: cors });
+        const dec = safeDecodeParam(intelMatch[1]);
+        if (!dec.ok) {
+          return Response.json({ error: "Malformed URL encoding in identifier" }, { status: 400, headers: publicCors });
+        }
+        const parsedId = normalizeCveOrGhsa(dec.value);
+        if (!parsedId) {
+          return Response.json({ error: "Invalid CVE or GHSA identifier format" }, { status: 400, headers: publicCors });
+        }
+        const data = await lookupIntelD1(parsedId.id, env);
+        return Response.json({ source: "delta-t-d1-mirror", ...data }, { headers: publicCors });
       }
 
       // 6. Recent KEVs & Verified 4,400-Case Benchmark Feeds
@@ -1330,7 +1606,7 @@ export default {
         const rows = await env.DB.prepare(
           "SELECT k.cve_id, k.vendor, k.product, k.vulnerability_name, k.date_added, k.due_date, k.ransomware_use, e.epss, e.percentile FROM kev_catalog k LEFT JOIN epss_scores e ON k.cve_id = e.cve_id ORDER BY k.date_added DESC LIMIT 12"
         ).all();
-        return Response.json({ items: rows.results || [] }, { headers: cors });
+        return Response.json({ items: rows.results || [] }, { headers: publicCors });
       }
 
       if (path === "/api/v1/benchmarks" && request.method === "GET") {
@@ -1342,18 +1618,18 @@ export default {
           try { cvss9 = JSON.parse(r.summary_json)?.kev_evaluation?.raw_cvss_ge_9_recall ?? null; } catch (_) {}
           return { ...r, cvss9_recall_pct: cvss9, summary_json: undefined };
         });
-        return Response.json({ runs }, { headers: cors });
+        return Response.json({ runs }, { headers: publicCors });
       }
 
       // 6b. All-Time Historical Findings Search API (1999–2026, 428,094 CVEs & VRTs via B-Tree + FTS5)
       if (path === "/api/v1/ledger/search" && request.method === "GET") {
-        const qRaw = (url.searchParams.get("q") || "").trim();
+        const qRaw = (url.searchParams.get("q") || "").trim().slice(0, 128);
         const tag = (url.searchParams.get("tag") || "").trim();
         const family = (url.searchParams.get("family") || "").trim();
         const ssvc = (url.searchParams.get("ssvc") || "").trim();
         const yearRaw = (url.searchParams.get("year") || "").trim();
         const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "25", 10) || 25));
-        const offset = Math.max(0, parseInt(url.searchParams.get("offset") || "0", 10) || 0);
+        const offset = Math.max(0, Math.min(10000, parseInt(url.searchParams.get("offset") || "0", 10) || 0));
 
         const where = [];
         const binds = [];
@@ -1366,8 +1642,8 @@ export default {
               binds.push(up);
               where.push(`l.entry_id = ?${binds.length}`);
             } else {
-              binds.push(`${up}%`);
-              where.push(`l.entry_id LIKE ?${binds.length}`);
+              binds.push(`${escapeLike(up)}%`);
+              where.push(`l.entry_id LIKE ?${binds.length} ESCAPE '\\'`);
             }
           } else if (/^CWE-\d+$/i.test(qRaw)) {
             binds.push(qRaw.toUpperCase());
@@ -1430,48 +1706,99 @@ export default {
           offset,
           sql_ms: Math.round((listRes.meta?.duration ?? 0) * 10) / 10,
           items: listRes.results || [],
-        }, { headers: cors });
+        }, { headers: publicCors });
       }
 
       const ledgerItemMatch = path.match(/^\/api\/v1\/ledger\/([^/]+)$/);
       if (ledgerItemMatch && request.method === "GET") {
-        const rawId = decodeURIComponent(ledgerItemMatch[1]);
+        const dec = safeDecodeParam(ledgerItemMatch[1]);
+        if (!dec.ok) {
+          return Response.json({ error: "Malformed URL encoding in ledger entry ID" }, { status: 400, headers: publicCors });
+        }
+        const rawId = dec.value;
         const key = rawId.startsWith("VRT:") ? rawId : rawId.toUpperCase();
         const row = await env.DB.prepare("SELECT * FROM historical_ledger WHERE entry_id = ?1").bind(key).first();
-        if (!row) return Response.json({ error: `Not found in historical ledger: ${rawId}` }, { status: 404, headers: cors });
-        return Response.json(row, { headers: cors });
+        if (!row) return Response.json({ error: "Not found in historical ledger" }, { status: 404, headers: publicCors });
+        return Response.json(row, { headers: publicCors });
       }
 
       // 7. Opt-In Anonymous CLI Telemetry Endpoint
       if (path === "/api/v1/telemetry" && request.method === "POST") {
-        const ev = await request.json();
+        const parsedBody = await readJsonObject(request, TELEMETRY_MAX_BODY_BYTES);
+        if (!parsedBody.ok) {
+          return Response.json({ error: parsedBody.error }, { status: parsedBody.status, headers: publicCors });
+        }
+        const ev = parsedBody.data;
+        const cweRaw = ev.cwe_id === undefined || ev.cwe_id === null ? "CWE-UNKNOWN" : String(ev.cwe_id).trim().toUpperCase();
+        if (cweRaw !== "CWE-UNKNOWN" && !CWE_STRICT_RE.test(cweRaw)) {
+          return Response.json({ error: "Invalid cwe_id" }, { status: 400, headers: publicCors });
+        }
+        const cvssVer = ev.cvss_version === undefined || ev.cvss_version === null ? "3.1" : String(ev.cvss_version).trim();
+        if (!ALLOWED_CVSS_VERSIONS.has(cvssVer)) {
+          return Response.json({ error: "Invalid cvss_version" }, { status: 400, headers: publicCors });
+        }
+        const oodaStatus = ev.ooda_status === undefined || ev.ooda_status === null ? "CONTESTED" : String(ev.ooda_status).trim().toUpperCase();
+        if (!ALLOWED_OODA_STATUSES.has(oodaStatus)) {
+          return Response.json({ error: "Invalid ooda_status" }, { status: 400, headers: publicCors });
+        }
+        const ssvcDecision = ev.ssvc_decision === undefined || ev.ssvc_decision === null ? "TRACK" : String(ev.ssvc_decision).trim().toUpperCase();
+        if (!ALLOWED_SSVC_DECISIONS.has(ssvcDecision)) {
+          return Response.json({ error: "Invalid ssvc_decision" }, { status: 400, headers: publicCors });
+        }
+        const mtNum = ev.mt_score === undefined || ev.mt_score === null ? 3 : Number(ev.mt_score);
+        if (!Number.isInteger(mtNum) || mtNum < 1 || mtNum > 5) {
+          return Response.json({ error: "Invalid mt_score (expected integer 1..5)" }, { status: 400, headers: publicCors });
+        }
+        const cvssBase = ev.cvss_base === undefined || ev.cvss_base === null ? 0 : Number(ev.cvss_base);
+        const dtMin = ev.delta_t_minutes === undefined || ev.delta_t_minutes === null ? 0 : Number(ev.delta_t_minutes);
+        const rhoVal = ev.rho === undefined || ev.rho === null ? 1 : Number(ev.rho);
+        const carverRaw = ev.carver_raw === undefined || ev.carver_raw === null ? 18 : Number(ev.carver_raw);
+        if (
+          !Number.isFinite(cvssBase) || cvssBase < 0 || cvssBase > 10 ||
+          !Number.isFinite(dtMin) || Math.abs(dtMin) > 1e7 ||
+          !Number.isFinite(rhoVal) || rhoVal < 0 || rhoVal > 1e6 ||
+          !Number.isFinite(carverRaw) || carverRaw < 6 || carverRaw > 30
+        ) {
+          return Response.json({ error: "Invalid numeric telemetry field" }, { status: 400, headers: publicCors });
+        }
         recordTelemetry(ctx, env, "cli_opt_in", {
-          cwe: { id: String(ev.cwe_id || "CWE-UNKNOWN").slice(0, 20) },
-          cvss: { version: String(ev.cvss_version || "3.1").slice(0, 10), base_score: Number(ev.cvss_base || 0) },
-          mitigation_tempo: { score: clamp(Number(ev.mt_score || 3)) },
-          delta_t: { status: String(ev.ooda_status || "CONTESTED").slice(0, 12), delta_t_minutes: Number(ev.delta_t_minutes || 0), rho: Number(ev.rho || 1) },
-          carver_v: { raw_total: Number(ev.carver_raw || 18), gov_cisa_ssvc_decision: String(ev.ssvc_decision || "TRACK").slice(0, 10) },
+          cwe: { id: cweRaw },
+          cvss: { version: cvssVer, base_score: cvssBase },
+          mitigation_tempo: { score: mtNum },
+          delta_t: { status: oodaStatus, delta_t_minutes: dtMin, rho: rhoVal },
+          carver_v: { raw_total: carverRaw, gov_cisa_ssvc_decision: ssvcDecision },
         });
-        return Response.json({ accepted: true }, { status: 202, headers: cors });
+        return Response.json({ accepted: true }, { status: 202, headers: publicCors });
       }
 
-      // 8. Admin Threat-Feed Sync Trigger (Protected by VAULT_ACCESS_KEY)
+      // 8. Admin Threat-Feed Sync Trigger (Protected by VAULT_ACCESS_KEY; no wildcard CORS)
       if (path === "/api/v1/admin/sync" && request.method === "POST") {
         if (!(await verifyVaultKey(request, env))) {
-          return Response.json({ error: "Unauthorized: valid Bearer VAULT_ACCESS_KEY required" }, { status: 401, headers: cors });
+          return Response.json({ error: "Unauthorized: valid Bearer VAULT_ACCESS_KEY required" }, { status: 401, headers: privateHeaders });
         }
         const syncRes = await syncThreatFeedsToD1AndVault(env);
-        return Response.json({ ok: true, ...syncRes }, { headers: cors });
+        return Response.json({ ok: true, ...syncRes }, { headers: privateHeaders });
       }
 
       // 9. Private R2 Vault Gateway (/api/v1/vault and /api/v1/vault/:key+) — Strictly Key-Gated & Streamed
       if (path === "/api/v1/vault" || path.startsWith("/api/v1/vault/")) {
         if (!(await verifyVaultKey(request, env))) {
-          return Response.json({ error: "Unauthorized: valid Bearer VAULT_ACCESS_KEY required for delta-t-vault" }, { status: 401, headers: cors });
+          return Response.json({ error: "Unauthorized: valid Bearer VAULT_ACCESS_KEY required for delta-t-vault" }, { status: 401, headers: privateHeaders });
         }
-        const objKey = path.slice("/api/v1/vault".length).replace(/^\/+/, "");
-        if (!objKey && request.method === "GET") {
-          const prefix = url.searchParams.get("prefix") || undefined;
+        if (!["GET", "PUT", "DELETE"].includes(request.method)) {
+          return Response.json({ error: "Method not allowed" }, { status: 405, headers: { ...privateHeaders, Allow: "GET, PUT, DELETE" } });
+        }
+        const rawSuffix = path.slice("/api/v1/vault".length);
+        if ((rawSuffix === "" || rawSuffix === "/") && request.method === "GET") {
+          const prefixRaw = url.searchParams.get("prefix");
+          let prefix = undefined;
+          if (prefixRaw) {
+            const validPrefix = validateVaultKeyPath(encodeURIComponent(prefixRaw).replace(/%2F/g, "/"));
+            if (!validPrefix) {
+              return Response.json({ error: "Invalid vault prefix" }, { status: 400, headers: privateHeaders });
+            }
+            prefix = validPrefix;
+          }
           const listed = await env.VAULT_BUCKET.list({ prefix, limit: 200 });
           return Response.json({
             bucket: "delta-t-vault",
@@ -1483,40 +1810,64 @@ export default {
               uploaded: o.uploaded,
               customMetadata: o.customMetadata || {},
             })),
-          }, { headers: cors });
+          }, { headers: privateHeaders });
         }
+        if (!rawSuffix || rawSuffix === "/") {
+          return Response.json({ error: "Object key required for PUT/DELETE" }, { status: 400, headers: privateHeaders });
+        }
+        const objKey = validateVaultKeyPath(rawSuffix.slice(1));
         if (!objKey) {
-          return Response.json({ error: "Object key required for PUT/DELETE" }, { status: 400, headers: cors });
+          return Response.json({ error: "Invalid vault object key" }, { status: 400, headers: privateHeaders });
         }
         if (request.method === "GET") {
           const obj = await env.VAULT_BUCKET.get(objKey);
-          if (!obj) return Response.json({ error: `Key not found: ${objKey}` }, { status: 404, headers: cors });
-          const headers = new Headers(cors);
-          obj.writeHttpMetadata(headers);
+          if (!obj) return Response.json({ error: "Vault object not found" }, { status: 404, headers: privateHeaders });
+          const headers = new Headers(privateHeaders);
+          const metaHeaders = new Headers();
+          obj.writeHttpMetadata(metaHeaders);
+          headers.set("Content-Type", normalizeSafeVaultContentType(metaHeaders.get("Content-Type")));
+          headers.set("Content-Disposition", `attachment; filename="${sanitizeDownloadFilename(objKey)}"`);
+          headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
           headers.set("ETag", obj.httpEtag);
           return new Response(obj.body, { headers });
         }
         if (request.method === "PUT") {
-          const ct = request.headers.get("Content-Type") || "application/octet-stream";
-          const putRes = await env.VAULT_BUCKET.put(objKey, request.body, {
-            httpMetadata: { contentType: ct },
-            customMetadata: { uploaded_at: new Date().toISOString() },
-          });
+          const cl = request.headers.get("Content-Length");
+          if (cl !== null) {
+            const n = Number(cl);
+            if (!Number.isFinite(n) || n < 0 || n > VAULT_MAX_UPLOAD_BYTES) {
+              return Response.json({ error: `Payload exceeds maximum vault object size (${VAULT_MAX_UPLOAD_BYTES} bytes)` }, { status: 413, headers: privateHeaders });
+            }
+          }
+          const safeCt = normalizeSafeVaultContentType(request.headers.get("Content-Type"));
+          const boundedBody = createBoundedStream(request.body, VAULT_MAX_UPLOAD_BYTES);
+          let putRes;
+          try {
+            putRes = await env.VAULT_BUCKET.put(objKey, boundedBody, {
+              httpMetadata: { contentType: safeCt },
+              customMetadata: { uploaded_at: new Date().toISOString() },
+            });
+          } catch (putErr) {
+            if (putErr instanceof PayloadTooLargeError || String(putErr).includes("maximum allowed size")) {
+              return Response.json({ error: `Payload exceeds maximum vault object size (${VAULT_MAX_UPLOAD_BYTES} bytes)` }, { status: 413, headers: privateHeaders });
+            }
+            throw putErr;
+          }
           console.log(JSON.stringify({ message: "vault object stored", key: objKey, size: putRes.size }));
-          return Response.json({ ok: true, key: putRes.key, size: putRes.size, etag: putRes.etag }, { status: 201, headers: cors });
+          return Response.json({ ok: true, key: putRes.key, size: putRes.size, etag: putRes.etag }, { status: 201, headers: privateHeaders });
         }
         if (request.method === "DELETE") {
           await env.VAULT_BUCKET.delete(objKey);
           console.log(JSON.stringify({ message: "vault object deleted", key: objKey }));
-          return Response.json({ ok: true, deleted: objKey }, { headers: cors });
+          return Response.json({ ok: true, deleted: objKey }, { headers: privateHeaders });
         }
       }
 
-      return Response.json({ error: "Not found", path }, { status: 404, headers: cors });
+      return Response.json({ error: "Not found", path }, { status: 404, headers: isPrivilegedRoute ? privateHeaders : publicCors });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(JSON.stringify({ message: "unhandled worker error", path, error: msg }));
-      return Response.json({ error: "Internal server error", detail: msg }, { status: 500, headers: cors });
+      return Response.json({ error: "Internal server error" }, { status: 500, headers: isPrivilegedRoute ? privateHeaders : publicCors });
     }
   },
 

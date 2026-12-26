@@ -1,0 +1,457 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Security regression tests for the Cloudflare Edge Companion (EDGE-01 through EDGE-10)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WORKER_PATH = REPO_ROOT / "cloudflare-companion" / "src" / "worker.mjs"
+WRANGLER_PATH = REPO_ROOT / "cloudflare-companion" / "wrangler.jsonc"
+SCHEMA_PATH = REPO_ROOT / "cloudflare-companion" / "schema.sql"
+
+
+def _run_node_harness(js_body: str) -> dict:
+    """Execute a self-contained ESM Node script importing worker.mjs with mocked Cloudflare bindings."""
+    script = f"""
+import crypto from "node:crypto";
+globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+import worker from {json.dumps(str(WORKER_PATH))};
+
+{js_body}
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    return json.loads(lines[-1])
+
+
+class TestEdgeCompanionSecurity(unittest.TestCase):
+    def setUp(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+
+    def test_edge01_github_ssrf_traversal_blocked(self) -> None:
+        res = _run_node_harness("""
+const fetchCalls = [];
+globalThis.fetch = async (url, init) => {
+  fetchCalls.push({ url: String(url), auth: Boolean(init?.headers?.Authorization) });
+  return new Response("{}", { status: 404 });
+};
+const env = {
+  APP_VERSION: "0.3.0",
+  GITHUB_TOKEN: "ghp_secret",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+
+for (const bad of ["../user", "..%2Fuser", "owner/..", "./repo", "owner/a..b", "-bad/repo"]) {
+  await worker.fetch(new Request(`https://edge.example/api/v1/assess?repo=${encodeURIComponent(bad)}&cvss=8.8`), env, ctx);
+}
+const badgeTrav = await worker.fetch(new Request("https://edge.example/badge/..%2Fuser/repo/CVE-2024-1234.svg"), env, ctx);
+const badgeDotDot = await worker.fetch(new Request("https://edge.example/badge/owner/../CVE-2024-1234.svg"), env, ctx);
+const validResp = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=vercel/next.js&cvss=8.8"), env, ctx);
+console.log(JSON.stringify({
+  fetchCalls,
+  badgeTravStatus: badgeTrav.status,
+  badgeDotDotStatus: badgeDotDot.status,
+  validStatus: validResp.status,
+}));
+""")
+        # Only the legitimate vercel/next.js request should hit api.github.com
+        self.assertEqual(len(res["fetchCalls"]), 1)
+        self.assertEqual(res["fetchCalls"][0]["url"], "https://api.github.com/repos/vercel/next.js")
+        self.assertEqual(res["badgeTravStatus"], 400)
+        self.assertEqual(res["badgeDotDotStatus"], 404)  # URL normalized away before /badge/:o/:r/:c
+        self.assertEqual(res["validStatus"], 200)
+
+    def test_edge02_dom_xss_escaping_and_assess_input_validation(self) -> None:
+        res = _run_node_harness("""
+globalThis.fetch = async () => new Response("{}", { status: 404 });
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+
+const badCvss = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=a/b&cvss=8.8%3Cimg%20src=x%20onerror=alert(1)%3E"), env, ctx);
+const badCwe = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=a/b&cwe=CWE-89%3Csvg/onload=alert(1)%3E&cvss=8.8"), env, ctx);
+const badCve = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=a/b&cve=CVE-2024-1234%22%3E%3Cscript%3E"), env, ctx);
+const badRepo = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=a%22%3E%3Cimg%20src=x%3E&cvss=8.8"), env, ctx);
+const badRepoJson = await badRepo.json();
+const uiResp = await worker.fetch(new Request("https://edge.example/"), env, ctx);
+const uiHtml = await uiResp.text();
+console.log(JSON.stringify({
+  badCvssStatus: badCvss.status,
+  badCweStatus: badCwe.status,
+  badCveStatus: badCve.status,
+  badRepoTarget: badRepoJson.target_repo,
+  hasInlineKevOnclick: uiHtml.includes("onclick=\\"setPreset('vercel/next.js','${x.cve_id}'"),
+  hasDelegatedKevBtn: uiHtml.includes("kev-score-btn") && uiHtml.includes("data-cve=\\"${escHtml(x.cve_id)}\\""),
+  escapesMtOverlay: uiHtml.includes("${escHtml(d.mt_overlay)}"),
+  escapesCweAction: uiHtml.includes("${escHtml(d.cwe.id)} — ${escHtml(d.mitigation_tempo.action)}"),
+  escapesBenchSplit: uiHtml.includes("${escHtml(r.split_name)}"),
+  escapesKevVendor: uiHtml.includes("${escHtml(x.vendor)} · ${escHtml(x.product)}"),
+}));
+""")
+        self.assertEqual(res["badCvssStatus"], 400)
+        self.assertEqual(res["badCweStatus"], 400)
+        self.assertEqual(res["badCveStatus"], 400)
+        self.assertNotIn("<", res["badRepoTarget"])
+        self.assertNotIn('"', res["badRepoTarget"])
+        self.assertFalse(res["hasInlineKevOnclick"])
+        self.assertTrue(res["hasDelegatedKevBtn"])
+        self.assertTrue(res["escapesMtOverlay"])
+        self.assertTrue(res["escapesCweAction"])
+        self.assertTrue(res["escapesBenchSplit"])
+        self.assertTrue(res["escapesKevVendor"])
+
+    def test_edge03_r2_vault_security_headers_traversal_size_and_cors(self) -> None:
+        res = _run_node_harness("""
+const r2Store = new Map();
+const env = {
+  APP_VERSION: "0.3.0",
+  VAULT_ACCESS_KEY: "test-vault-secret",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+  VAULT_BUCKET: {
+    async list() { return { truncated: false, objects: [] }; },
+    async get(key) {
+      const v = r2Store.get(key);
+      if (!v) return null;
+      return {
+        body: v.body,
+        httpEtag: '"etag-1"',
+        writeHttpMetadata(h) { if (v.ct) h.set("Content-Type", v.ct); },
+      };
+    },
+    async put(key, body, opts) {
+      const text = body ? await new Response(body).text() : "";
+      r2Store.set(key, { body: text, ct: opts?.httpMetadata?.contentType });
+      return { key, size: text.length, etag: "etag-1" };
+    },
+    async delete(key) { r2Store.delete(key); },
+  },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const auth = { Authorization: "Bearer test-vault-secret" };
+
+// Traversal keys rejected
+const trav1 = await worker.fetch(new Request("https://edge.example/api/v1/vault/foo%2F..%2Fevil.html", { method: "PUT", headers: auth, body: "x" }), env, ctx);
+const trav2 = await worker.fetch(new Request("https://edge.example/api/v1/vault/foo%5Cbar", { method: "PUT", headers: auth, body: "x" }), env, ctx);
+const trav3 = await worker.fetch(new Request("https://edge.example/api/v1/vault/.%2Fsecret", { method: "PUT", headers: auth, body: "x" }), env, ctx);
+const overLong = await worker.fetch(new Request(`https://edge.example/api/v1/vault/${"a".repeat(520)}`, { method: "PUT", headers: auth, body: "x" }), env, ctx);
+
+// Stored XSS HTML forced to safe octet-stream + attachment + sandbox CSP + nosniff + no wildcard CORS
+const putHtml = await worker.fetch(new Request("https://edge.example/api/v1/vault/reports/evil.html", {
+  method: "PUT",
+  headers: { ...auth, "Content-Type": "text/html; charset=utf-8" },
+  body: "<script>alert(1)</script>",
+}), env, ctx);
+const getHtml = await worker.fetch(new Request("https://edge.example/api/v1/vault/reports/evil.html", { headers: auth }), env, ctx);
+
+// Oversized Content-Length rejected with 413
+const bigPut = await worker.fetch(new Request("https://edge.example/api/v1/vault/reports/big.bin", {
+  method: "PUT",
+  headers: { ...auth, "Content-Length": String(30 * 1024 * 1024) },
+  body: "tiny",
+}), env, ctx);
+
+// Unsupported method returns 405
+const postVault = await worker.fetch(new Request("https://edge.example/api/v1/vault/reports/evil.html", { method: "POST", headers: auth }), env, ctx);
+
+// Admin route omits wildcard CORS
+const adminUnauth = await worker.fetch(new Request("https://edge.example/api/v1/admin/sync", { method: "POST" }), env, ctx);
+
+console.log(JSON.stringify({
+  trav1: trav1.status,
+  trav2: trav2.status,
+  trav3: trav3.status,
+  overLong: overLong.status,
+  putHtml: putHtml.status,
+  getHtmlStatus: getHtml.status,
+  getHtmlCt: getHtml.headers.get("Content-Type"),
+  getHtmlCd: getHtml.headers.get("Content-Disposition"),
+  getHtmlXcto: getHtml.headers.get("X-Content-Type-Options"),
+  getHtmlCsp: getHtml.headers.get("Content-Security-Policy"),
+  getHtmlCc: getHtml.headers.get("Cache-Control"),
+  getHtmlAcao: getHtml.headers.get("Access-Control-Allow-Origin"),
+  bigPut: bigPut.status,
+  postVault: postVault.status,
+  adminAcao: adminUnauth.headers.get("Access-Control-Allow-Origin"),
+  adminCc: adminUnauth.headers.get("Cache-Control"),
+}));
+""")
+        self.assertEqual(res["trav1"], 400)
+        self.assertEqual(res["trav2"], 400)
+        self.assertEqual(res["trav3"], 400)
+        self.assertEqual(res["overLong"], 400)
+        self.assertEqual(res["putHtml"], 201)
+        self.assertEqual(res["getHtmlStatus"], 200)
+        self.assertEqual(res["getHtmlCt"], "application/octet-stream")
+        self.assertIn("attachment", res["getHtmlCd"])
+        self.assertIn('filename="evil.html"', res["getHtmlCd"])
+        self.assertEqual(res["getHtmlXcto"], "nosniff")
+        self.assertIn("sandbox", res["getHtmlCsp"])
+        self.assertEqual(res["getHtmlCc"], "no-store")
+        self.assertIsNone(res["getHtmlAcao"])
+        self.assertEqual(res["bigPut"], 413)
+        self.assertEqual(res["postVault"], 405)
+        self.assertIsNone(res["adminAcao"])
+        self.assertEqual(res["adminCc"], "no-store")
+
+    def test_edge04_upstream_validation_and_telemetry_bounds(self) -> None:
+        res = _run_node_harness("""
+const fetchCalls = [];
+globalThis.fetch = async (url) => { fetchCalls.push(String(url)); return new Response("{}", { status: 404 }); };
+const env = {
+  APP_VERSION: "0.3.0",
+  GITHUB_TOKEN: "ghp_secret",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+
+const badIntel = await worker.fetch(new Request("https://edge.example/api/v1/intel/CVE-FAKE-999999"), env, ctx);
+const badTelSize = await worker.fetch(new Request("https://edge.example/api/v1/telemetry", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ cwe_id: "CWE-89", pad: "x".repeat(5000) }),
+}), env, ctx);
+const badTelEnum = await worker.fetch(new Request("https://edge.example/api/v1/telemetry", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ cwe_id: "CWE-89", ssvc_decision: "HACKED" }),
+}), env, ctx);
+const badTelMt = await worker.fetch(new Request("https://edge.example/api/v1/telemetry", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ cwe_id: "CWE-89", mt_score: 99 }),
+}), env, ctx);
+const okTel = await worker.fetch(new Request("https://edge.example/api/v1/telemetry", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ cwe_id: "CWE-89", cvss_version: "3.1", mt_score: 4, ooda_status: "BEHIND", ssvc_decision: "ACT", cvss_base: 9.8, carver_raw: 28 }),
+}), env, ctx);
+
+console.log(JSON.stringify({
+  fetchCalls,
+  badIntel: badIntel.status,
+  badTelSize: badTelSize.status,
+  badTelEnum: badTelEnum.status,
+  badTelMt: badTelMt.status,
+  okTel: okTel.status,
+}));
+""")
+        self.assertEqual(res["badIntel"], 400)
+        self.assertEqual(res["fetchCalls"], [])
+        self.assertEqual(res["badTelSize"], 413)
+        self.assertEqual(res["badTelEnum"], 400)
+        self.assertEqual(res["badTelMt"], 400)
+        self.assertEqual(res["okTel"], 202)
+
+    def test_edge05_intel_batch_chunks_under_d1_100_bind_limit(self) -> None:
+        res = _run_node_harness("""
+const bindCounts = [];
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: {
+    prepare(sql) {
+      return {
+        bind(...args) { bindCounts.push(args.length); return this; },
+        async all() { return { results: [] }; },
+      };
+    },
+  },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+// 190 valid unique CVEs + duplicates + invalid IDs
+const cves = [];
+for (let i = 0; i < 190; i++) cves.push(`CVE-2024-${1000 + i}`);
+cves.push("CVE-2024-1000", "CVE-FAKE-999", "not-a-cve");
+const r = await worker.fetch(new Request("https://edge.example/api/v1/intel/batch", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ cves }),
+}), env, ctx);
+const body = await r.json();
+console.log(JSON.stringify({ status: r.status, count: body.count, maxBinds: Math.max(...bindCounts), queryCount: bindCounts.length }));
+""")
+        self.assertEqual(res["status"], 200)
+        self.assertEqual(res["count"], 190)
+        self.assertLessEqual(res["maxBinds"], 80)
+        # 190 -> 3 chunks (80, 80, 30) x 3 tables = 9 queries
+        self.assertEqual(res["queryCount"], 9)
+
+    def test_edge06_security_headers_on_ui_and_svg_badges(self) -> None:
+        res = _run_node_harness("""
+globalThis.fetch = async () => new Response("{}", { status: 404 });
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const ui = await worker.fetch(new Request("https://edge.example/"), env, ctx);
+const badge = await worker.fetch(new Request("https://edge.example/badge/vercel/next.js/CVE-2025-29927.svg"), env, ctx);
+console.log(JSON.stringify({
+  uiHeaders: Object.fromEntries(ui.headers.entries()),
+  badgeHeaders: Object.fromEntries(badge.headers.entries()),
+}));
+""")
+        ui_h = res["uiHeaders"]
+        self.assertEqual(ui_h.get("x-content-type-options"), "nosniff")
+        self.assertEqual(ui_h.get("x-frame-options"), "DENY")
+        self.assertEqual(ui_h.get("referrer-policy"), "no-referrer")
+        self.assertIn("frame-ancestors 'none'", ui_h.get("content-security-policy", ""))
+        self.assertIn("geolocation=()", ui_h.get("permissions-policy", ""))
+        b_h = res["badgeHeaders"]
+        self.assertEqual(b_h.get("x-content-type-options"), "nosniff")
+        self.assertIn("sandbox", b_h.get("content-security-policy", ""))
+
+    def test_edge07_cwe_profiles_lookup_and_rebuild_cap(self) -> None:
+        res = _run_node_harness("""
+globalThis.fetch = async () => new Response("{}", { status: 404 });
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const r89 = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=a/b&cwe=CWE-89&cvss=9.8"), env, ctx);
+const r506 = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=a/b&cwe=CWE-506&cvss=10.0"), env, ctx);
+console.log(JSON.stringify({ c89: await r89.json(), c506: await r506.json() }));
+""")
+        self.assertEqual(res["c89"]["cwe"]["name"], "SQL Injection")
+        self.assertEqual(res["c89"]["cwe"]["family"], "data-exfil")
+        self.assertEqual(res["c506"]["cwe"]["name"], "Embedded Malicious Code")
+        self.assertEqual(res["c506"]["cwe"]["family"], "supply-chain")
+        # CWE-506 has rebuild: true -> MT must be capped <= 3 without explicit --waf
+        self.assertLessEqual(res["c506"]["mitigation_tempo"]["score"], 3)
+
+    def test_edge08_malformed_inputs_400_and_no_500_detail_leak(self) -> None:
+        res = _run_node_harness("""
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: {
+    prepare() {
+      return {
+        bind() { return this; },
+        async first() { throw new Error("D1_INTERNAL_SECRET_SCHEMA_DETAIL"); },
+        async all() { throw new Error("D1_INTERNAL_SECRET_SCHEMA_DETAIL"); },
+        async run() { return {}; },
+      };
+    },
+  },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const badEnc1 = await worker.fetch(new Request("https://edge.example/api/v1/intel/%E0%A4%A"), env, ctx);
+const badEnc2 = await worker.fetch(new Request("https://edge.example/api/v1/ledger/%E0%A4%A"), env, ctx);
+const badJson = await worker.fetch(new Request("https://edge.example/api/v1/assess", { method: "POST", body: "{broken" }), env, ctx);
+const nullJson = await worker.fetch(new Request("https://edge.example/api/v1/assess", { method: "POST", body: "null" }), env, ctx);
+const dbErr = await worker.fetch(new Request("https://edge.example/api/v1/kev/recent"), env, ctx);
+console.log(JSON.stringify({
+  badEnc1: badEnc1.status,
+  badEnc2: badEnc2.status,
+  badJson: badJson.status,
+  nullJson: nullJson.status,
+  dbErrStatus: dbErr.status,
+  dbErrBody: await dbErr.json(),
+}));
+""")
+        self.assertEqual(res["badEnc1"], 400)
+        self.assertEqual(res["badEnc2"], 400)
+        self.assertEqual(res["badJson"], 400)
+        self.assertEqual(res["nullJson"], 400)
+        self.assertEqual(res["dbErrStatus"], 500)
+        self.assertNotIn("detail", res["dbErrBody"])
+        self.assertNotIn("D1_INTERNAL", json.dumps(res["dbErrBody"]))
+
+    def test_edge09_ledger_offset_cap_like_escape_and_schema_indexes(self) -> None:
+        res = _run_node_harness("""
+const queries = [];
+const env = {
+  APP_VERSION: "0.3.0",
+  DB: {
+    prepare(sql) {
+      return {
+        bind(...args) { queries.push({ sql, args }); return this; },
+        async first() { return { total: 0 }; },
+        async all() { return { results: [], meta: { duration: 1 } }; },
+      };
+    },
+  },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const r = await worker.fetch(new Request("https://edge.example/api/v1/ledger/search?q=VRT:broken_access&offset=9999999"), env, ctx);
+console.log(JSON.stringify({ status: r.status, body: await r.json(), queries }));
+""")
+        self.assertEqual(res["status"], 200)
+        self.assertEqual(res["body"]["offset"], 10000)
+        like_queries = [q for q in res["queries"] if "LIKE" in q["sql"]]
+        self.assertTrue(like_queries)
+        self.assertIn("ESCAPE '\\'", like_queries[0]["sql"])
+        self.assertEqual(like_queries[0]["args"][0], "VRT:broken\\_access%")
+
+        schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+        self.assertIn("idx_ledger_in_kev", schema_sql)
+        self.assertIn("idx_ledger_ransomware", schema_sql)
+
+    def test_edge10_wrangler_preview_urls_and_cron_empty_guard(self) -> None:
+        wrangler_text = WRANGLER_PATH.read_text(encoding="utf-8")
+        self.assertIn('"preview_urls": false', wrangler_text)
+
+        res = _run_node_harness("""
+let putCalled = false;
+globalThis.fetch = async () => new Response(JSON.stringify({ vulnerabilities: [] }), { status: 200 });
+const env = {
+  APP_VERSION: "0.3.0",
+  VAULT_ACCESS_KEY: "k",
+  VAULT_BUCKET: { async put() { putCalled = true; } },
+  DB: { prepare: () => ({ bind() { return this; } }), async batch() {} },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const r = await worker.fetch(new Request("https://edge.example/api/v1/admin/sync", {
+  method: "POST",
+  headers: { Authorization: "Bearer k" },
+}), env, ctx);
+console.log(JSON.stringify({ status: r.status, putCalled }));
+""")
+        # Empty KEV feed must fail before overwriting R2 vault
+        self.assertEqual(res["status"], 500)
+        self.assertFalse(res["putCalled"])
+
+    def test_rv03_and_rv04_double_encoded_vault_key_and_cwe506_waf_cap(self) -> None:
+        res = _run_node_harness("""
+globalThis.fetch = async (url) => {
+  if (String(url).includes("/repos/psf/requests")) {
+    return new Response(JSON.stringify({ full_name: "psf/requests", private: false, stargazers_count: 50000, forks_count: 9000 }), { status: 200 });
+  }
+  return new Response("{}", { status: 404 });
+};
+const env = {
+  APP_VERSION: "0.3.0",
+  VAULT_ACCESS_KEY: "k",
+  VAULT_BUCKET: { async put() { throw new Error("should not put"); } },
+  DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
+};
+const ctx = { waitUntil(p) { p.catch(() => {}); } };
+const dblEnc = await worker.fetch(new Request("https://edge.example/api/v1/vault/%252e%252e/secret", {
+  method: "PUT",
+  headers: { Authorization: "Bearer k" },
+  body: "x",
+}), env, ctx);
+const cwe506 = await worker.fetch(new Request("https://edge.example/api/v1/assess?repo=psf/requests&cwe=CWE-506&cvss=CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H&waf=true"), env, ctx);
+console.log(JSON.stringify({ dblStatus: dblEnc.status, cwe506: await cwe506.json() }));
+""")
+        self.assertEqual(res["dblStatus"], 400)
+        self.assertLessEqual(res["cwe506"]["mitigation_tempo"]["score"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

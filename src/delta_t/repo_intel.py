@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 from typing import Dict, List, Optional, Set, Tuple
+import urllib.parse
 
 from .code_inspector import (
     CodeInspection,
@@ -182,8 +183,9 @@ def _inspect_remote_workflows(
         key=lambda p: (0 if _WF_PRIORITY_RE.search(Path(p).name) else 1, p.lower()),
     )
     for p in prioritized[:15]:
+        enc_p = "/".join(urllib.parse.quote(seg, safe="") for seg in p.split("/"))
         blob = _gh_api_get(
-            f"repos/{slug}/contents/{p}",
+            f"repos/{slug}/contents/{enc_p}",
             token=token,
             cache_key=f"gh_file_{slug}_{p}",
             ttl_seconds=3600,
@@ -232,8 +234,9 @@ def _inspect_remote_manifests(
             candidates.append(fname)
 
     for p in candidates[:2]:
+        enc_p = "/".join(urllib.parse.quote(seg, safe="") for seg in p.split("/"))
         blob = _gh_api_get(
-            f"repos/{slug}/contents/{p}",
+            f"repos/{slug}/contents/{enc_p}",
             token=token,
             cache_key=f"gh_manifest_{slug}_{p}",
             ttl_seconds=3600,

@@ -12,11 +12,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
+import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
 import urllib.error
@@ -30,6 +33,144 @@ _NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 _EPSS_URL = "https://api.first.org/data/v1/epss"
 _KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 _GH_API_URL = "https://api.github.com"
+
+_MAX_HTTP_JSON_BYTES = 10 * 1024 * 1024
+_MAX_HTTP_CATALOG_BYTES = 25 * 1024 * 1024
+_MAX_LOCAL_KEV_BYTES = 50 * 1024 * 1024
+
+_METADATA_HOSTNAMES = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata",
+    "instance-data",
+})
+_SENSITIVE_REDIRECT_HEADERS = frozenset({
+    "authorization",
+    "apikey",
+    "cookie",
+    "x-delta-t-key",
+    "x-api-key",
+    "proxy-authorization",
+})
+
+
+def _validate_http_url(url: str) -> str:
+    """Validate that url uses http/https and does not target cloud metadata or link-local IPs."""
+    raw = (url or "").strip()
+    if not raw or any(ch in raw for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"Invalid URL: {url!r}")
+    parsed = urllib.parse.urlsplit(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("https", "http"):
+        raise ValueError(f"Blocked non-HTTP(S) URL scheme {scheme!r}: {url!r}")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise ValueError(f"URL missing hostname: {url!r}")
+    if host in _METADATA_HOSTNAMES:
+        raise ValueError(f"Blocked cloud metadata hostname {host!r}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+        try:
+            ip = ipaddress.IPv4Address(socket.inet_aton(host))
+        except OSError:
+            ip = None
+    if ip is not None:
+        candidates = [ip]
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            candidates.append(ip.ipv4_mapped)
+        for cand_ip in candidates:
+            if cand_ip.is_link_local or str(cand_ip) in ("169.254.169.254", "169.254.170.2", "fd00:ec2::254"):
+                raise ValueError(f"Blocked link-local / cloud metadata IP {host!r}")
+    return raw
+
+
+def _origin_key(url: str) -> Tuple[str, str, int]:
+    p = urllib.parse.urlsplit(url)
+    scheme = (p.scheme or "").lower()
+    host = (p.hostname or "").lower()
+    port = p.port or (443 if scheme == "https" else 80)
+    return scheme, host, port
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Redirect handler that validates target URLs and strips credentials on cross-origin redirects."""
+
+    def __init__(self, *, allow_redirects: bool = True) -> None:
+        self._allow_redirects = allow_redirects
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self._allow_redirects:
+            raise urllib.error.HTTPError(req.full_url, code, f"Redirect blocked ({code})", headers, fp)
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_http_url(resolved)
+        new_req = super().redirect_request(req, fp, code, msg, headers, resolved)
+        if new_req is None:
+            return None
+        if _origin_key(req.full_url) != _origin_key(resolved):
+            for hdr_name in list(new_req.headers.keys()):
+                if hdr_name.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                    del new_req.headers[hdr_name]
+            for hdr_name in list(new_req.unredirected_hdrs.keys()):
+                if hdr_name.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                    del new_req.unredirected_hdrs[hdr_name]
+        return new_req
+
+
+def _safe_urlopen(
+    req: urllib.request.Request,
+    *,
+    timeout: int = 8,
+    max_bytes: int = _MAX_HTTP_JSON_BYTES,
+    allow_redirects: Optional[bool] = None,
+) -> bytes:
+    """Safely fetch an HTTP(S) URL with scheme/metadata validation, safe redirects, and bounded reads."""
+    _validate_http_url(req.full_url)
+    method = (req.get_method() or "GET").upper()
+    if allow_redirects is None:
+        allow_redirects = method in ("GET", "HEAD")
+
+    # Build opener with ONLY HTTP/HTTPS + safe redirect handler (no FileHandler / FTPHandler).
+    # Note: if callers/tests monkeypatch `urllib.request.urlopen`, delegate cleanly after validation.
+    if urllib.request.urlopen is not _ORIG_URLOPEN:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            try:
+                raw = resp.read(max_bytes + 1)
+            except TypeError:
+                raw = resp.read()
+    else:
+        opener = urllib.request.OpenerDirector()
+        opener.add_handler(urllib.request.ProxyHandler())
+        opener.add_handler(urllib.request.HTTPHandler())
+        opener.add_handler(urllib.request.HTTPSHandler())
+        opener.add_handler(_SafeRedirectHandler(allow_redirects=allow_redirects))
+        opener.add_handler(urllib.request.HTTPErrorProcessor())
+        opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(max_bytes + 1)
+
+    if len(raw) > max_bytes:
+        raise ValueError(f"HTTP response exceeded maximum size limit ({max_bytes} bytes)")
+    return raw
+
+
+_ORIG_URLOPEN = urllib.request.urlopen
+
+
+def _read_bounded_local_file(path: Path, max_bytes: int = _MAX_LOCAL_KEV_BYTES) -> Optional[str]:
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        if path.stat().st_size > max_bytes:
+            return None
+        with path.open("rb") as fh:
+            raw = fh.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            return None
+        return raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 _POC_URL_EXCLUDE_RE = re.compile(
     r"(known[-_]?exploited[-_]?vulnerabilities|not[-_]?exploit(?:able)?|unexploit(?:able|ed)?|\bepoch\b)",
@@ -99,24 +240,48 @@ def _cache_path(key: str) -> Path:
 
 def _read_cache(key: str, ttl_seconds: int, allow_stale: bool = False) -> Optional[Any]:
     path = _cache_path(key)
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return None
     try:
         age = time.time() - path.stat().st_mtime
         if not allow_stale and age > ttl_seconds:
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        raw = _read_bounded_local_file(path, max_bytes=_MAX_HTTP_CATALOG_BYTES)
+        if raw is None:
+            return None
+        return json.loads(raw)
     except (OSError, json.JSONDecodeError):
         return None
 
 
 def _write_cache(key: str, payload: Any) -> None:
     path = _cache_path(key)
+    tmp_path: Optional[Path] = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload), encoding="utf-8")
+        cdir = path.parent
+        cdir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(cdir, 0o700)
+        except OSError:
+            pass
+        if path.is_symlink():
+            return
+        fd, tmp_name = tempfile.mkstemp(prefix=".delta_t_cache_", suffix=".tmp", dir=str(cdir))
+        tmp_path = Path(tmp_name)
+        try:
+            os.chmod(tmp_name, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.replace(tmp_name, str(path))
+        tmp_path = None
     except OSError:
-        pass
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _http_get_json(
@@ -128,6 +293,7 @@ def _http_get_json(
     offline: bool = False,
     use_cache: bool = True,
     timeout: int = 8,
+    max_bytes: int = _MAX_HTTP_JSON_BYTES,
 ) -> Optional[Any]:
     if cache_key and use_cache:
         cached = _read_cache(cache_key, ttl_seconds, allow_stale=offline)
@@ -137,18 +303,23 @@ def _http_get_json(
     if offline:
         return None
 
+    try:
+        safe_url = _validate_http_url(url)
+    except ValueError:
+        return None
+
     req_headers = {"User-Agent": f"delta-t/{__version__} (+https://github.com/ThatRetiredDude/delta-t)"}
     if headers:
         req_headers.update(headers)
 
-    req = urllib.request.Request(url, headers=req_headers)
+    req = urllib.request.Request(safe_url, headers=req_headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            if cache_key and use_cache:
-                _write_cache(cache_key, data)
-            return data
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        raw = _safe_urlopen(req, timeout=timeout, max_bytes=max_bytes)
+        data = json.loads(raw.decode("utf-8"))
+        if cache_key and use_cache:
+            _write_cache(cache_key, data)
+        return data
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
         return None
 
 
@@ -168,7 +339,10 @@ def _gh_api_get(
     if offline:
         return None
 
-    url = f"{_GH_API_URL}/{endpoint.lstrip('/')}"
+    clean_ep = endpoint.lstrip("/")
+    if not clean_ep or clean_ep.startswith("-") or any(ch in clean_ep for ch in ("\r", "\n", "\x00")):
+        return None
+    url = f"{_GH_API_URL}/{clean_ep}"
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -179,22 +353,22 @@ def _gh_api_get(
 
     req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            if cache_key and use_cache:
-                _write_cache(cache_key, data)
-            return data
+        raw = _safe_urlopen(req, timeout=8, max_bytes=_MAX_HTTP_JSON_BYTES)
+        data = json.loads(raw.decode("utf-8"))
+        if cache_key and use_cache:
+            _write_cache(cache_key, data)
+        return data
     except urllib.error.HTTPError as err:
         if err.code in (401, 403, 404):
             try:
                 proc = subprocess.run(
-                    ["gh", "api", endpoint.lstrip("/")],
+                    ["gh", "api", "--", clean_ep],
                     capture_output=True,
                     text=True,
                     timeout=6,
                     check=False,
                 )
-                if proc.returncode == 0 and proc.stdout.strip():
+                if proc.returncode == 0 and proc.stdout.strip() and len(proc.stdout.encode("utf-8")) <= _MAX_HTTP_JSON_BYTES:
                     data = json.loads(proc.stdout)
                     if cache_key and use_cache:
                         _write_cache(cache_key, data)
@@ -202,7 +376,7 @@ def _gh_api_get(
             except (FileNotFoundError, subprocess.TimeoutExpired, json.JSONDecodeError):
                 pass
         return None
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
         return None
 
 
@@ -441,10 +615,11 @@ def load_kev_index(
     catalog: Optional[Dict[str, Any]] = None
     if kev_file:
         path = Path(kev_file).expanduser()
-        if path.is_file():
+        raw_kev = _read_bounded_local_file(path, max_bytes=_MAX_LOCAL_KEV_BYTES)
+        if raw_kev is not None:
             try:
-                catalog = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                catalog = json.loads(raw_kev)
+            except json.JSONDecodeError:
                 catalog = None
     else:
         catalog = _http_get_json(
@@ -454,6 +629,7 @@ def load_kev_index(
             offline=offline,
             use_cache=use_cache,
             timeout=10,
+            max_bytes=_MAX_HTTP_CATALOG_BYTES,
         )
     if not isinstance(catalog, dict):
         return {}
@@ -483,10 +659,11 @@ def check_cisa_kev(
 
     if kev_file:
         path = Path(kev_file).expanduser()
-        if path.is_file():
+        raw_kev = _read_bounded_local_file(path, max_bytes=_MAX_LOCAL_KEV_BYTES)
+        if raw_kev is not None:
             try:
-                catalog = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                catalog = json.loads(raw_kev)
+            except json.JSONDecodeError:
                 catalog = None
     else:
         catalog = _http_get_json(
@@ -496,6 +673,7 @@ def check_cisa_kev(
             offline=offline,
             use_cache=use_cache,
             timeout=10,
+            max_bytes=_MAX_HTTP_CATALOG_BYTES,
         )
 
     if not isinstance(catalog, dict):
@@ -525,7 +703,11 @@ def fetch_registry_downloads(
         return None
 
     if eco == "pypi":
-        encoded = urllib.parse.quote(pkg.lower())
+        if "/" in pkg or "\\" in pkg or ".." in pkg or any(ch in pkg for ch in ("?", "#", "\r", "\n", "\x00")):
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", pkg):
+            return None
+        encoded = urllib.parse.quote(pkg.lower(), safe="")
         data = _http_get_json(
             f"https://pypistats.org/api/packages/{encoded}/recent",
             cache_key=f"pypi_{pkg.lower()}",
@@ -540,7 +722,19 @@ def fetch_registry_downloads(
         return None
 
     if eco == "npm":
-        encoded = urllib.parse.quote(pkg, safe="@/")
+        if "\\" in pkg or ".." in pkg or any(ch in pkg for ch in ("?", "#", "\r", "\n", "\x00")):
+            return None
+        if pkg.startswith("@"):
+            parts = pkg.split("/")
+            if len(parts) != 2 or not all(re.fullmatch(r"@?[A-Za-z0-9._-]{1,200}", seg) for seg in parts):
+                return None
+            if parts[0] in ("@", "@.", "@..") or parts[1] in (".", ".."):
+                return None
+            encoded = f"{urllib.parse.quote(parts[0], safe='')}/{urllib.parse.quote(parts[1], safe='')}"
+        else:
+            if "/" in pkg or pkg in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", pkg):
+                return None
+            encoded = urllib.parse.quote(pkg, safe="")
         data = _http_get_json(
             f"https://api.npmjs.org/downloads/point/last-month/{encoded}",
             cache_key=f"npm_{pkg}",
@@ -553,7 +747,11 @@ def fetch_registry_downloads(
         return None
 
     if eco == "cargo":
-        encoded = urllib.parse.quote(pkg)
+        if "/" in pkg or "\\" in pkg or ".." in pkg or any(ch in pkg for ch in ("?", "#", "\r", "\n", "\x00")):
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", pkg):
+            return None
+        encoded = urllib.parse.quote(pkg, safe="")
         data = _http_get_json(
             f"https://crates.io/api/v1/crates/{encoded}",
             cache_key=f"cargo_{pkg}",

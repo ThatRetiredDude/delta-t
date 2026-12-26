@@ -28,8 +28,17 @@ import urllib.request
 from ._version import __version__
 from .calculator import AutoAssessment, assess_vulnerability
 from .cvss import parse_cvss
-from .intel import AdvisoryIntel, fetch_epss_batch, load_kev_index
+from .intel import (
+    AdvisoryIntel,
+    _MAX_HTTP_JSON_BYTES,
+    _safe_urlopen,
+    _validate_http_url,
+    fetch_epss_batch,
+    load_kev_index,
+)
 from .repo_intel import collect_repo_telemetry
+
+_MAX_REPORT_BYTES = 50 * 1024 * 1024
 
 _CVE_RE = re.compile(r"\b(CVE-\d{4}-\d{4,})\b", re.I)
 _GHSA_RE = re.compile(r"\b(GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4})\b", re.I)
@@ -193,7 +202,10 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
             if not isinstance(res_blk, dict):
                 continue
             rtype = res_blk.get("Type") or res_blk.get("Class")
-            for v in res_blk.get("Vulnerabilities") or []:
+            vulns = res_blk.get("Vulnerabilities")
+            if not isinstance(vulns, list):
+                continue
+            for v in vulns:
                 if not isinstance(v, dict):
                     continue
                 vid = str(v.get("VulnerabilityID") or "").strip()
@@ -201,7 +213,12 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
                     continue
                 m_cve = _CVE_RE.search(vid)
                 m_ghsa = _GHSA_RE.search(vid)
-                cwes = [f"CWE-{m.group(1)}" for c in (v.get("CweIDs") or []) for m in [_CWE_RE.search(str(c))] if m]
+                raw_cwes = v.get("CweIDs")
+                cwes = (
+                    [f"CWE-{m.group(1)}" for c in raw_cwes for m in [_CWE_RE.search(str(c))] if m]
+                    if isinstance(raw_cwes, list)
+                    else []
+                )
                 cvss_cands: List[Any] = []
                 cvss_map = v.get("CVSS")
                 if isinstance(cvss_map, dict):
@@ -232,24 +249,33 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
         for m in data["matches"]:
             if not isinstance(m, dict):
                 continue
-            vuln = m.get("vulnerability") or {}
-            art = m.get("artifact") or {}
+            vuln = m.get("vulnerability")
+            if not isinstance(vuln, dict):
+                continue
+            art = m.get("artifact")
+            art_dict = art if isinstance(art, dict) else {}
             vid = str(vuln.get("id") or "").strip()
             if not vid:
                 continue
             cve_id = vid.upper() if vid.upper().startswith("CVE-") else None
             ghsa_id = vid if vid.upper().startswith("GHSA-") else None
-            for rel in m.get("relatedVulnerabilities") or []:
-                rid = str((rel or {}).get("id") or "")
+            rel_list = m.get("relatedVulnerabilities")
+            rel_dicts = [r for r in rel_list if isinstance(r, dict)] if isinstance(rel_list, list) else []
+            for rel in rel_dicts:
+                rid = str(rel.get("id") or "")
                 if not cve_id and rid.upper().startswith("CVE-"):
                     cve_id = rid.upper()
             cvss_cands = []
-            for c_entry in list(vuln.get("cvss") or []) + [
-                ce for rel in (m.get("relatedVulnerabilities") or []) for ce in ((rel or {}).get("cvss") or [])
-            ]:
+            vuln_cvss = vuln.get("cvss")
+            cvss_entries: List[Any] = list(vuln_cvss) if isinstance(vuln_cvss, list) else []
+            for rel in rel_dicts:
+                rc = rel.get("cvss")
+                if isinstance(rc, list):
+                    cvss_entries.extend(rc)
+            for c_entry in cvss_entries:
                 if isinstance(c_entry, dict):
                     cvss_cands.append(c_entry.get("vector"))
-                    metrics = c_entry.get("metrics") or {}
+                    metrics = c_entry.get("metrics")
                     if isinstance(metrics, dict):
                         cvss_cands.append(metrics.get("baseScore"))
             sev = str(vuln.get("severity") or "").lower()
@@ -261,7 +287,7 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
                     cve_id=cve_id,
                     ghsa_id=ghsa_id,
                     cvss_input=_pick_valid_cvss(cvss_cands),
-                    package=_norm_pkg(art.get("type"), art.get("name")),
+                    package=_norm_pkg(art_dict.get("type"), art_dict.get("name")),
                     title=str(vuln.get("description") or "")[:160] or None,
                     source_format="grype",
                 )
@@ -273,22 +299,41 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
         for rblk in data["results"]:
             if not isinstance(rblk, dict):
                 continue
-            for pblk in rblk.get("packages") or []:
+            pkgs = rblk.get("packages")
+            if not isinstance(pkgs, list):
+                continue
+            for pblk in pkgs:
                 if not isinstance(pblk, dict):
                     continue
-                pkg_info = pblk.get("package") or {}
-                pkg_str = _norm_pkg(pkg_info.get("ecosystem"), pkg_info.get("name"))
-                for v in pblk.get("vulnerabilities") or []:
+                pkg_info = pblk.get("package")
+                pkg_dict = pkg_info if isinstance(pkg_info, dict) else {}
+                pkg_str = _norm_pkg(pkg_dict.get("ecosystem"), pkg_dict.get("name"))
+                p_vulns = pblk.get("vulnerabilities")
+                if not isinstance(p_vulns, list):
+                    continue
+                for v in p_vulns:
                     if not isinstance(v, dict):
                         continue
                     vid = str(v.get("id") or "").strip()
-                    aliases = [str(a) for a in (v.get("aliases") or [])]
+                    raw_aliases = v.get("aliases")
+                    aliases = [str(a) for a in raw_aliases] if isinstance(raw_aliases, list) else []
                     all_ids = [vid] + aliases
                     cve_id = next((x.upper() for x in all_ids if x.upper().startswith("CVE-")), None)
                     ghsa_id = next((x for x in all_ids if x.upper().startswith("GHSA-")), None)
-                    db_spec = v.get("database_specific") or {}
-                    cwes = [f"CWE-{mc.group(1)}" for c in (db_spec.get("cwe_ids") or []) for mc in [_CWE_RE.search(str(c))] if mc]
-                    cvss_cands = [s.get("score") for s in (v.get("severity") or []) if isinstance(s, dict)]
+                    db_raw = v.get("database_specific")
+                    db_spec = db_raw if isinstance(db_raw, dict) else {}
+                    raw_cwes = db_spec.get("cwe_ids")
+                    cwes = (
+                        [f"CWE-{mc.group(1)}" for c in raw_cwes for mc in [_CWE_RE.search(str(c))] if mc]
+                        if isinstance(raw_cwes, list)
+                        else []
+                    )
+                    raw_sev_list = v.get("severity")
+                    cvss_cands = (
+                        [s.get("score") for s in raw_sev_list if isinstance(s, dict)]
+                        if isinstance(raw_sev_list, list)
+                        else []
+                    )
                     sev = str(db_spec.get("severity") or "").lower()
                     if sev in _SEVERITY_FALLBACK_SCORE:
                         cvss_cands.append(_SEVERITY_FALLBACK_SCORE[sev])
@@ -312,18 +357,27 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
             if not isinstance(run, dict):
                 continue
             rules_by_id: Dict[str, Dict[str, Any]] = {}
-            for rule in ((run.get("tool") or {}).get("driver") or {}).get("rules") or []:
-                if isinstance(rule, dict) and rule.get("id"):
-                    rules_by_id[str(rule["id"])] = rule
-            for res_item in run.get("results") or []:
+            tool_obj = run.get("tool")
+            driver_obj = tool_obj.get("driver") if isinstance(tool_obj, dict) else None
+            raw_rules = driver_obj.get("rules") if isinstance(driver_obj, dict) else None
+            if isinstance(raw_rules, list):
+                for rule in raw_rules:
+                    if isinstance(rule, dict) and rule.get("id"):
+                        rules_by_id[str(rule["id"])] = rule
+            raw_results = run.get("results")
+            if not isinstance(raw_results, list):
+                continue
+            for res_item in raw_results:
                 if not isinstance(res_item, dict):
                     continue
                 rid = str(res_item.get("ruleId") or "").strip()
                 rule = rules_by_id.get(rid, {})
-                rprops = rule.get("properties") or {}
-                iprops = res_item.get("properties") or {}
-                tags = [str(t) for t in (rprops.get("tags") or [])]
-                msg = str((res_item.get("message") or {}).get("text") or "")
+                rprops = rule.get("properties") if isinstance(rule.get("properties"), dict) else {}
+                iprops = res_item.get("properties") if isinstance(res_item.get("properties"), dict) else {}
+                raw_tags = rprops.get("tags")
+                tags = [str(t) for t in raw_tags] if isinstance(raw_tags, list) else []
+                msg_obj = res_item.get("message")
+                msg = str(msg_obj.get("text") or "") if isinstance(msg_obj, dict) else ""
                 hay = f"{rid} {msg} {' '.join(tags)}"
                 m_cve = _CVE_RE.search(hay)
                 m_ghsa = _GHSA_RE.search(hay)
@@ -363,11 +417,15 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
             if not isinstance(dep, dict):
                 continue
             pkg_str = _norm_pkg("pypi", dep.get("name"))
-            for v in dep.get("vulns") or []:
+            raw_vulns = dep.get("vulns")
+            if not isinstance(raw_vulns, list):
+                continue
+            for v in raw_vulns:
                 if not isinstance(v, dict):
                     continue
                 vid = str(v.get("id") or "").strip()
-                aliases = [str(a) for a in (v.get("aliases") or [])]
+                raw_aliases = v.get("aliases")
+                aliases = [str(a) for a in raw_aliases] if isinstance(raw_aliases, list) else []
                 all_ids = [vid] + aliases
                 cve_id = next((x.upper() for x in all_ids if x.upper().startswith("CVE-")), None)
                 ghsa_id = next((x for x in all_ids if x.upper().startswith("GHSA-")), None)
@@ -389,16 +447,32 @@ def parse_scanner_report(raw_text: str) -> Tuple[str, List[RawFinding]]:
             for alert in data:
                 if not isinstance(alert, dict):
                     continue
-                adv = alert.get("security_advisory") or {}
-                sv = alert.get("security_vulnerability") or {}
-                pkg_blk = sv.get("package") or {}
+                adv_raw = alert.get("security_advisory")
+                if not isinstance(adv_raw, dict):
+                    continue
+                adv = adv_raw
+                sv_raw = alert.get("security_vulnerability")
+                sv = sv_raw if isinstance(sv_raw, dict) else {}
+                pkg_raw = sv.get("package")
+                pkg_blk = pkg_raw if isinstance(pkg_raw, dict) else {}
                 cve_id = str(adv.get("cve_id") or "").upper() or None
                 ghsa_id = str(adv.get("ghsa_id") or "") or None
-                cwes = [f"CWE-{mc.group(1)}" for c in (adv.get("cwes") or []) for mc in [_CWE_RE.search(str((c or {}).get("cwe_id") or c))] if mc]
-                cvss_v4 = ((adv.get("cvss_severities") or {}).get("cvss_v4") or {}).get("vector_string")
-                cvss_v3 = ((adv.get("cvss_severities") or {}).get("cvss_v3") or {}).get("vector_string")
-                cvss_leg = (adv.get("cvss") or {}).get("vector_string")
-                cvss_sc = (adv.get("cvss") or {}).get("score")
+                raw_cwes = adv.get("cwes")
+                cwes = []
+                if isinstance(raw_cwes, list):
+                    for c in raw_cwes:
+                        c_val = c.get("cwe_id") if isinstance(c, dict) else c
+                        mc = _CWE_RE.search(str(c_val or ""))
+                        if mc:
+                            cwes.append(f"CWE-{mc.group(1)}")
+                cvss_sevs = adv.get("cvss_severities") if isinstance(adv.get("cvss_severities"), dict) else {}
+                v4_blk = cvss_sevs.get("cvss_v4") if isinstance(cvss_sevs.get("cvss_v4"), dict) else {}
+                v3_blk = cvss_sevs.get("cvss_v3") if isinstance(cvss_sevs.get("cvss_v3"), dict) else {}
+                leg_blk = adv.get("cvss") if isinstance(adv.get("cvss"), dict) else {}
+                cvss_v4 = v4_blk.get("vector_string")
+                cvss_v3 = v3_blk.get("vector_string")
+                cvss_leg = leg_blk.get("vector_string")
+                cvss_sc = leg_blk.get("score")
                 sev = str(adv.get("severity") or "").lower()
                 cands = [cvss_v4, cvss_v3, cvss_leg, cvss_sc, _SEVERITY_FALLBACK_SCORE.get(sev)]
                 findings.append(
@@ -517,8 +591,13 @@ def assess_batch_report(
     rpath = Path(report_path).expanduser()
     if not rpath.is_file():
         raise ValueError(f"Scanner report file not found: {report_path!r}")
-
-    raw_text = rpath.read_text(encoding="utf-8", errors="replace")
+    if rpath.stat().st_size > _MAX_REPORT_BYTES:
+        raise ValueError(f"Scanner report exceeds maximum allowed size ({_MAX_REPORT_BYTES} bytes): {report_path!r}")
+    with rpath.open("rb") as fh:
+        raw_bytes = fh.read(_MAX_REPORT_BYTES + 1)
+    if len(raw_bytes) > _MAX_REPORT_BYTES:
+        raise ValueError(f"Scanner report exceeds maximum allowed size ({_MAX_REPORT_BYTES} bytes): {report_path!r}")
+    raw_text = raw_bytes.decode("utf-8", errors="replace")
     source_fmt, raw_findings = parse_scanner_report(raw_text)
 
     # 1. Inspect target repository ONCE
@@ -552,39 +631,49 @@ def assess_batch_report(
     mirror_adv: Dict[str, Dict[str, Any]] = {}
     mirror_base = (intel_mirror or "").strip().rstrip("/")
     if mirror_base and not offline and all_cves:
-        for i in range(0, len(all_cves), 200):
-            chunk = all_cves[i : i + 200]
-            try:
-                req = urllib.request.Request(
-                    f"{mirror_base}/api/v1/intel/batch",
-                    data=json.dumps({"cves": chunk}).encode("utf-8"),
-                    headers={"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    mresp = json.loads(resp.read().decode("utf-8"))
-                for cid, blk in (mresp.get("items") or {}).items():
-                    if not isinstance(blk, dict):
+        try:
+            safe_mirror = _validate_http_url(f"{mirror_base}/api/v1/intel/batch")
+        except ValueError:
+            safe_mirror = None
+        if safe_mirror:
+            for i in range(0, len(all_cves), 200):
+                chunk = all_cves[i : i + 200]
+                try:
+                    req = urllib.request.Request(
+                        safe_mirror,
+                        data=json.dumps({"cves": chunk}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"},
+                        method="POST",
+                    )
+                    raw_resp = _safe_urlopen(req, timeout=8, max_bytes=_MAX_HTTP_JSON_BYTES, allow_redirects=False)
+                    mresp = json.loads(raw_resp.decode("utf-8"))
+                    if not isinstance(mresp, dict):
                         continue
-                    if isinstance(blk.get("epss"), dict) and blk["epss"].get("epss") is not None:
-                        e_obj = blk["epss"]
-                        epss_map[cid] = (
-                            float(e_obj["epss"]),
-                            float(e_obj["percentile"]) if e_obj.get("percentile") is not None else None,
-                            str(e_obj.get("score_date") or "") or None,
-                        )
-                    if isinstance(blk.get("kev"), dict) and blk["kev"].get("cve_id"):
-                        k_obj = blk["kev"]
-                        kev_index[cid] = {
-                            "cveID": cid,
-                            "dateAdded": str(k_obj.get("date_added") or ""),
-                            "dueDate": str(k_obj.get("due_date") or ""),
-                            "knownRansomwareCampaignUse": str(k_obj.get("ransomware_use") or "Unknown"),
-                        }
-                    if isinstance(blk.get("advisory"), dict) and blk["advisory"].get("cvss_vector"):
-                        mirror_adv[cid] = blk["advisory"]
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
-                pass
+                    items_map = mresp.get("items")
+                    if not isinstance(items_map, dict):
+                        continue
+                    for cid, blk in items_map.items():
+                        if not isinstance(blk, dict):
+                            continue
+                        if isinstance(blk.get("epss"), dict) and blk["epss"].get("epss") is not None:
+                            e_obj = blk["epss"]
+                            epss_map[cid] = (
+                                float(e_obj["epss"]),
+                                float(e_obj["percentile"]) if e_obj.get("percentile") is not None else None,
+                                str(e_obj.get("score_date") or "") or None,
+                            )
+                        if isinstance(blk.get("kev"), dict) and blk["kev"].get("cve_id"):
+                            k_obj = blk["kev"]
+                            kev_index[cid] = {
+                                "cveID": cid,
+                                "dateAdded": str(k_obj.get("date_added") or ""),
+                                "dueDate": str(k_obj.get("due_date") or ""),
+                                "knownRansomwareCampaignUse": str(k_obj.get("ransomware_use") or "Unknown"),
+                            }
+                        if isinstance(blk.get("advisory"), dict) and blk["advisory"].get("cvss_vector"):
+                            mirror_adv[cid] = blk["advisory"]
+                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
+                    pass
 
     remaining_cves = [c for c in all_cves if c not in epss_map]
     if remaining_cves:

@@ -94,6 +94,8 @@ CREATE INDEX IF NOT EXISTS idx_ledger_family ON historical_ledger(family, carver
 CREATE INDEX IF NOT EXISTS idx_ledger_ssvc ON historical_ledger(ssvc_prod, carver_prod DESC);
 CREATE INDEX IF NOT EXISTS idx_ledger_cwe ON historical_ledger(cwe, carver_prod DESC);
 CREATE INDEX IF NOT EXISTS idx_ledger_cvss ON historical_ledger(cvss_base DESC);
+CREATE INDEX IF NOT EXISTS idx_ledger_in_kev ON historical_ledger(in_kev, carver_prod DESC);
+CREATE INDEX IF NOT EXISTS idx_ledger_ransomware ON historical_ledger(ransomware, carver_prod DESC);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS historical_fts USING fts5(
   entry_id,

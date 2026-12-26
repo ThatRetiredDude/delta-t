@@ -103,8 +103,8 @@ _CI_TEST_CMD = re.compile(
     r"vitest|jest|mocha|"
     r"go\s+test|"
     r"cargo\s+(?:\+\S+\s+)?test|"
-    r"(?:\./)?(?:mvn|mvnw)\s+(?:[^\s;&|]*\s+)*(?:test|verify|check)|"
-    r"(?:\./)?(?:gradle|gradlew)\s+(?:[^\s;&|]*\s+)*(?:test|check)|"
+    r"(?:\./)?(?:mvn|mvnw)\s+(?:[^\s;&|]+\s+)*(?:test|verify|check)|"
+    r"(?:\./)?(?:gradle|gradlew)\s+(?:[^\s;&|]+\s+)*(?:test|check)|"
     r"(?:bundle\s+exec\s+)?rspec|"
     r"dotnet\s+test|phpunit|ctest|"
     r"make\s+(?:-[A-Za-z0-9=]+\s+)*(?:test|check|ci)|"
@@ -554,7 +554,7 @@ def _normalize_shell_command(subcmd: str) -> str:
 
     if idx >= n:
         return ""
-    return " ".join(tokens[idx:])
+    return " ".join(tokens[idx:])[:2048]
 
 
 def inspect_workflow_content(content: str, filename: str = "") -> Tuple[Optional[str], Optional[str]]:
@@ -699,14 +699,16 @@ def inspect_workflow_content(content: str, filename: str = "") -> Tuple[Optional
     return test_hit, deploy_hit
 
 
-def _eval_const_expr(node: ast.expr) -> Tuple[bool, object]:
+def _eval_const_expr(node: ast.expr, _depth: int = 0) -> Tuple[bool, object]:
     """Safely fold pure constant Python expressions (used to detect dead `if 1 == 2:` branches)."""
+    if _depth > 32:
+        return False, None
     if isinstance(node, ast.Constant):
         return True, node.value
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         vals = []
         for elt in node.elts:
-            ok, v = _eval_const_expr(elt)
+            ok, v = _eval_const_expr(elt, _depth + 1)
             if not ok:
                 return False, None
             vals.append(v)
@@ -719,7 +721,7 @@ def _eval_const_expr(node: ast.expr) -> Tuple[bool, object]:
         except TypeError:
             return False, None
     if isinstance(node, ast.UnaryOp):
-        ok, v = _eval_const_expr(node.operand)
+        ok, v = _eval_const_expr(node.operand, _depth + 1)
         if not ok:
             return False, None
         try:
@@ -735,7 +737,7 @@ def _eval_const_expr(node: ast.expr) -> Tuple[bool, object]:
     if isinstance(node, ast.BoolOp):
         vals = []
         for vnode in node.values:
-            ok, v = _eval_const_expr(vnode)
+            ok, v = _eval_const_expr(vnode, _depth + 1)
             if not ok:
                 return False, None
             vals.append(v)
@@ -745,12 +747,12 @@ def _eval_const_expr(node: ast.expr) -> Tuple[bool, object]:
             return True, any(bool(x) for x in vals)
         return False, None
     if isinstance(node, ast.Compare):
-        ok_l, left = _eval_const_expr(node.left)
+        ok_l, left = _eval_const_expr(node.left, _depth + 1)
         if not ok_l:
             return False, None
         cur = left
         for op, comp in zip(node.ops, node.comparators):
-            ok_r, right = _eval_const_expr(comp)
+            ok_r, right = _eval_const_expr(comp, _depth + 1)
             if not ok_r:
                 return False, None
             try:
@@ -804,19 +806,20 @@ def _is_statically_true(test: ast.expr) -> bool:
 
 
 def _walk_live_ast(node: ast.AST) -> Iterator[ast.AST]:
-    """Yield AST nodes while skipping statically dead branches (`if False:`, `if 1 == 2:`, `if TYPE_CHECKING:`)."""
-    yield node
-    if isinstance(node, ast.If):
-        if _is_statically_false(node.test):
-            for child in node.orelse:
-                yield from _walk_live_ast(child)
-            return
-        if _is_statically_true(node.test):
-            for child in node.body:
-                yield from _walk_live_ast(child)
-            return
-    for child in ast.iter_child_nodes(node):
-        yield from _walk_live_ast(child)
+    """Iteratively yield AST nodes while skipping statically dead branches (`if False:`, `if 1 == 2:`, `if TYPE_CHECKING:`)."""
+    stack: List[ast.AST] = [node]
+    while stack:
+        cur = stack.pop()
+        yield cur
+        if isinstance(cur, ast.If):
+            if _is_statically_false(cur.test):
+                stack.extend(reversed(cur.orelse))
+                continue
+            if _is_statically_true(cur.test):
+                stack.extend(reversed(cur.body))
+                continue
+        children = list(ast.iter_child_nodes(cur))
+        stack.extend(reversed(children))
 
 
 def _is_substantive_stmt(stmt: ast.stmt) -> bool:
@@ -840,7 +843,7 @@ def _is_substantive_stmt(stmt: ast.stmt) -> bool:
 def _python_file_has_tests(content: str) -> bool:
     try:
         tree = ast.parse(content)
-    except SyntaxError:
+    except (SyntaxError, RecursionError, ValueError):
         return False
     for node in _walk_live_ast(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
@@ -1219,7 +1222,7 @@ def _inspect_python_ast(content: str, rel_path: str, res: CodeInspection) -> boo
     """
     try:
         tree = ast.parse(content)
-    except SyntaxError:
+    except (SyntaxError, RecursionError, ValueError):
         return False
 
     # Collect local bindings -> imported module tokens, and all live Name references

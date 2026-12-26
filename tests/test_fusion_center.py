@@ -136,15 +136,20 @@ class TestFusionCenter(unittest.TestCase):
                     cwe="CWE-522",
                     cvss="CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:H/VI:N/VA:N/SC:L/SI:N/SA:N",
                     offline=True,
-                    fuse_every=2,
+                    fuse_every=0,
                     env_file=empty_env,
                     interactive=False,
                 )
-                assert r2.auto_fusion is not None
-                self.assertGreaterEqual(r2.auto_fusion.candidate_chains_found, 1)
-                self.assertEqual(r2.auto_fusion.verified_chains_committed, 0)
-                self.assertEqual(len(r2.auto_fusion.escalations), 0)
-                self.assertTrue(any("Blocked unverified v2 rewrite" in n for n in r2.auto_fusion.notes))
+                f_res = ledger.run_fusion(
+                    scope_level="repo",
+                    scope_value=r2.hierarchy.repo,
+                    env_file=empty_env,
+                    interactive=False,
+                )
+                self.assertGreaterEqual(f_res.candidate_chains_found, 1)
+                self.assertEqual(f_res.verified_chains_committed, 0)
+                self.assertEqual(len(f_res.escalations), 0)
+                self.assertTrue(any("Blocked unverified v2 rewrite" in n for n in f_res.notes))
 
     def test_dotenv_loading_and_every_n_llm_verified_v2_escalation(self) -> None:
         """Loading BYO-API credentials from `.env` verifies chains via LLM and rewrites v1->v2 with Bold Red Alert."""
@@ -207,7 +212,7 @@ class TestFusionCenter(unittest.TestCase):
                     title="Privileged Export Hook Unsanitized Shell Execution",
                     cwe="CWE-78",
                     cvss="CVSS:4.0/AV:L/AC:L/AT:P/PR:H/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
-                    offline=True,
+                    offline=False,
                     fuse_every=3,
                     env_file=env_file,
                     report_dir=rep_dir,
@@ -374,7 +379,7 @@ class TestFusionCenter(unittest.TestCase):
                 rc2 = cli_main([
                     "ingest", "--db", str(db_path), "--from-advisory", str(adv2),
                     "--repo", str(repo_dir), "--id", "M2", "--strip-chains",
-                    "--offline", "--fuse-every", "2", "--fail-on-escalation",
+                    "--fuse-every", "2", "--fail-on-escalation",
                     "--non-interactive", "--color", "always", "--no-banner",
                 ])
             self.assertEqual(rc2, 3)
