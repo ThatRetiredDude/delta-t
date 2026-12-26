@@ -6,7 +6,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Status: Alpha 0.3.0](https://img.shields.io/badge/Status-Pre--Beta%200.3.0-orange.svg)](SPEC.md)
-[![Wiki & Operator Manual](https://img.shields.io/badge/Docs-Comprehensive_Wiki-10b981.svg)](docs/wiki/Home.md)
+[![Wiki & Operator Manual](https://img.shields.io/badge/Docs-Comprehensive_Wiki-10b981.svg)](https://github.com/ThatRetiredDude/delta-t/wiki)
 [![Live Ledger: 428k CVEs & VRTs](https://img.shields.io/badge/Historical_Ledger-428%2C094_Scored-0ea5e9.svg)](https://delta-t.phrdgjz6zd.workers.dev)
 
 <p align="center">
@@ -267,7 +267,7 @@ delta-t ledger --repo owner/payments-api --escalated-only
 
 ## Documentation & Standards
 
-- **Comprehensive Wiki & Operator Manual (TOC + Quickstart + In-Depth Guides + A–Z Rule Index):** [`docs/wiki/Home.md`](docs/wiki/Home.md)
+- **Comprehensive Wiki & Operator Manual (Live GitHub Wiki + Offline Mirror):** https://github.com/ThatRetiredDude/delta-t/wiki · [`docs/wiki/Home.md`](docs/wiki/Home.md)
   - [`01 — Quickstart Guide`](docs/wiki/01-Quickstart-Guide.md) · [`02 — Math & CARVER-V Engine`](docs/wiki/02-Math-and-CARVER-V-Engine.md) · [`03 — Fusion Center & BYO-LLM`](docs/wiki/03-Fusion-Center-and-BYO-LLM.md) · [`04 — CI/CD, Batch & Cloudflare`](docs/wiki/04-CI-CD-Batch-and-Cloudflare-Companion.md) · [`05 — Complete A–Z & 96-Rule Index`](docs/wiki/05-CLI-Env-and-Rule-Index.md)
 - **Formal Draft Standard:** [`SPEC.md`](SPEC.md)
 - **JSON Schema (Draft 2020-12):** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
