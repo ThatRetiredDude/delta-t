@@ -7,7 +7,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Status: Alpha 0.3.0](https://img.shields.io/badge/Status-Pre--Beta%200.3.0-orange.svg)](SPEC.md)
 [![Wiki & Operator Manual](https://img.shields.io/badge/Docs-Comprehensive_Wiki-10b981.svg)](https://github.com/ThatRetiredDude/delta-t/wiki)
-[![Live Ledger: 428k CVEs & VRTs](https://img.shields.io/badge/Historical_Ledger-428%2C094_Scored-0ea5e9.svg)](https://delta-t.phrdgjz6zd.workers.dev)
+[![Live Ledger: 428k CVEs & VRTs](https://img.shields.io/badge/deltat.dev-428%2C094_Scored-0ea5e9.svg)](https://deltat.dev)
 
 <p align="center">
   <img src="assets/delta-t-social-preview.png" alt="Δt — Defender Tempo vs. Adversary Exploit Velocity" width="840">
@@ -18,7 +18,7 @@
 - [Two Ways to Adopt (`/MT` Overlay vs. `CARVER-V`)](#two-ways-to-adopt-trojan-horse-modularity)
 - [Key Capabilities in `0.3.0`](#key-capabilities-in-030)
 - [CLI Subcommands & Exit Codes](#cli-subcommands--exit-codes)
-- [Quickstart & Operating Modes (`1–7`)](#quickstart-zero-external-dependencies--pure-python-39)
+- [Quickstart & Operating Modes (`1–7`)](#quickstart-zero-external-dependencies--pure-python-310)
   - [6. Local-First Δt Fusion Center (`.env`, BYO-API Styles, DeepSeek & Effort Levels)](#6-local-first-δt-fusion-center-exploit-chain-discovery-byo-api-verifier--v2-escalation-alerts)
   - [7. Optional Cloudflare Edge Companion & `428,094`-Entry Historical Explorer](#7-optional-cloudflare-edge-companion-d1--private-r2-vault--dynamic-badges)
 - [Documentation & Standards](#documentation--standards)
@@ -106,7 +106,7 @@ CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m
 
 ---
 
-## Quickstart (Zero External Dependencies — Pure Python 3.9+)
+## Quickstart (Zero External Dependencies — Pure Python 3.10+)
 
 ```bash
 git clone https://github.com/ThatRetiredDude/delta-t.git
@@ -252,14 +252,14 @@ delta-t ledger --repo owner/payments-api --escalated-only
 ### 7. Optional Cloudflare Edge Companion (`D1` + Private `R2` Vault + Dynamic Badges)
 `delta-t` ships as a **100% standalone zero-dependency CLI & GitHub Action** with **zero default phone-home**. For teams wanting sub-10ms edge threat-intel lookups, browser-based OODA triage, dynamic README badges, and encrypted private artifact archiving, see [`cloudflare-companion/`](cloudflare-companion/README.md):
 
-- **Live Observatory & All-Time Historical Ledger (`1999–2026`, `428,094` CVEs & VRTs Scored):** `https://delta-t.phrdgjz6zd.workers.dev` — sub-5ms `FTS5` full-text search comparing Legacy CVSS against `Δt` (`Prod MT:4` vs `Federal HVA / Legacy MT:2`) across 28 years of vulnerability history (**Hall of Infamy**, **`551` Silent Killers** where `CVSS < 7.0` was actively exploited, **`8,146` Paper Tigers** where `CVSS 9.0–10.0` compressed to `TRACK`, and all **`254` Bugcrowd VRT** classes).
-- **Dynamic SVG Tempo Badges:** `https://delta-t.phrdgjz6zd.workers.dev/badge/<owner>/<repo>/<CVE>.svg`
+- **Live Observatory & All-Time Historical Ledger (`1999–2026`, `428,094` CVEs & VRTs Scored):** https://deltat.dev — sub-5ms `FTS5` full-text search comparing Legacy CVSS against `Δt` (`Prod MT:4` vs `Federal HVA / Legacy MT:2`) across 28 years of vulnerability history (**Hall of Infamy**, **`551` Silent Killers** where `CVSS < 7.0` was actively exploited, **`8,146` Paper Tigers** where `CVSS 9.0–10.0` compressed to `TRACK`, and all **`254` Bugcrowd VRT** classes).
+- **Dynamic SVG Tempo Badges:** `https://deltat.dev/badge/<owner>/<repo>/<CVE>.svg`
 - **Opt-In Edge D1 Mirror (KEV + EPSS + Advisories in 1 Round-Trip):**
   ```bash
   delta-t assess \
     --repo vercel/next.js \
     --cve CVE-2025-29927 \
-    --intel-mirror https://delta-t.phrdgjz6zd.workers.dev
+    --intel-mirror https://deltat.dev
   ```
 - **Private R2 Vault (`/api/v1/vault/*`):** Public `r2.dev` access disabled; gated by constant-time SHA-256 `timingSafeEqual` Bearer key verification for signed SARIF/calibration bundles.
 

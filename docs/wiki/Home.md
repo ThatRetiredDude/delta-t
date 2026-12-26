@@ -1,7 +1,7 @@
 # Δt (`delta-t`) Comprehensive Wiki & Operator Manual
 
 > **Defender Tempo ($\tau_D$) vs. Adversary Exploit Velocity ($\tau_A$)**
-> Bridging legacy compliance vulnerability triage (`CVSS`, `VRT`, `EPSS`, `KEV`) and warfighter OODA-loop containment (`CARVER-V`, `/MT:1–5`, `CISA SSVC`, and LLM-verified multi-finding exploit-chain fusion) — **100% zero-dependency Python `>=3.9` stdlib** under the **Apache-2.0 License** by `@ThatRetiredDude`.
+> Bridging legacy compliance vulnerability triage (`CVSS`, `VRT`, `EPSS`, `KEV`) and warfighter OODA-loop containment (`CARVER-V`, `/MT:1–5`, `CISA SSVC`, and LLM-verified multi-finding exploit-chain fusion) — **100% zero-dependency Python `>=3.10` stdlib** under the **Apache-2.0 License** by `@ThatRetiredDude` · **Live Observatory: https://deltat.dev**
 
 ---
 
@@ -61,7 +61,7 @@ flowchart LR
         A4["Target Repo / Monorepo Subpath (AST + CI/CD + Guardrails)"]
     end
 
-    subgraph Engine["Zero-Dependency Δt Core (Python >=3.9 stdlib)"]
+    subgraph Engine["Zero-Dependency Δt Core (Python >=3.10 stdlib)"]
         B1["CARVER-V (C, A, R, V, E, Rz) + MT:1-5"]
         B2["Clock & Survival Math (τ_D, τ_A, Δt, ρ, λ_day)"]
         B3["Official 36-Row CISA SSVC Tree"]
@@ -100,4 +100,4 @@ flowchart LR
 - **`99.26%` network CISA KEV recall** (vs. `38.95%` for legacy `CVSS >= 9.0` thresholds).
 - **`99.97%` non-safety high-CVSS / low-EPSS noise compression** across `117,460` unexploited `CVSS >= 7.0` findings.
 - **`99.28%` metric-aligned `CVSS v3.1 ↔ v4.0` SSVC parity** across `31,167` dual-scored pairs.
-- Explore the live searchable historical ledger: https://delta-t.phrdgjz6zd.workers.dev
+- Explore the live searchable historical ledger: https://deltat.dev

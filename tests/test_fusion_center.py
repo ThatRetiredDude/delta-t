@@ -253,8 +253,9 @@ class TestFusionCenter(unittest.TestCase):
             saved_txt = env_file.read_text(encoding="utf-8")
             self.assertIn("DELTA_T_LLM_URL=https://openrouter.ai/api/v1/chat/completions", saved_txt)
             self.assertIn("DELTA_T_LLM_API_KEY=sk-or-terminal-entered-key", saved_txt)
-            mode = stat.S_IMODE(env_file.stat().st_mode)
-            self.assertEqual(mode, 0o600)
+            if os.name == "posix":
+                mode = stat.S_IMODE(env_file.stat().st_mode)
+                self.assertEqual(mode, 0o600)
 
     def test_anti_gaming_hitchhikers_readonly_traversal_and_llm_rejection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(

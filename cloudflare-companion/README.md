@@ -17,13 +17,13 @@ Edge companion for [`ThatRetiredDude/delta-t`](../README.md), keeping the core P
 delta-t assess \
   --repo vercel/next.js \
   --cve CVE-2025-29927 \
-  --intel-mirror https://delta-t.phrdgjz6zd.workers.dev
+  --intel-mirror https://deltat.dev
 
 # Batch scanner triage accelerated via D1 batch mirror:
 delta-t batch \
   --repo . \
   --from trivy.json \
-  --intel-mirror https://delta-t.phrdgjz6zd.workers.dev
+  --intel-mirror https://deltat.dev
 ```
 
 ## Accessing the Private R2 Vault (`delta-t-vault`)
@@ -31,16 +31,16 @@ delta-t batch \
 ```bash
 # List vault objects
 curl -H "Authorization: Bearer $DELTA_T_VAULT_KEY" \
-  https://delta-t.phrdgjz6zd.workers.dev/api/v1/vault
+  https://deltat.dev/api/v1/vault
 
 # Upload an air-gap bundle or SARIF report into private R2 storage
 curl -X PUT \
   -H "Authorization: Bearer $DELTA_T_VAULT_KEY" \
   -H "Content-Type: application/sarif+json" \
   --data-binary @delta-t.sarif \
-  https://delta-t.phrdgjz6zd.workers.dev/api/v1/vault/reports/delta-t.sarif
+  https://deltat.dev/api/v1/vault/reports/delta-t.sarif
 
 # Download an object from private R2 storage
 curl -H "Authorization: Bearer $DELTA_T_VAULT_KEY" \
-  https://delta-t.phrdgjz6zd.workers.dev/api/v1/vault/intel/latest/cisa-kev.json -o cisa-kev.json
+  https://deltat.dev/api/v1/vault/intel/latest/cisa-kev.json -o cisa-kev.json
 ```

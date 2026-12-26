@@ -4,7 +4,7 @@
 """Δt (delta-t) Fusion Center — Local-First Submission Ledger, Two-Pass Exploit Chain Engine,
 BYO-API LLM Chain Verifier, Automatic v2 Report Rewriter, and Bold Red Escalation Alerting.
 
-100% Python >=3.9 standard library (`sqlite3`, `urllib.request`, `json`, `hashlib`, `re`).
+100% Python >=3.10 standard library (`sqlite3`, `urllib.request`, `json`, `hashlib`, `re`).
 Zero mandatory external dependencies; zero outbound network or LLM API calls unless opted in.
 """
 
@@ -1050,7 +1050,7 @@ def _resolve_dotenv_candidates(env_file: Optional[Union[str, Path]] = None) -> L
 
 
 def _is_safe_implicit_dotenv(path: Path) -> bool:
-    """On POSIX, refuse implicit auto-loading of group/world-readable or foreign-owned `.env` files (FUS-02)."""
+    """Refuse implicit auto-loading of untrusted `.env` files across POSIX & Windows (FUS-02)."""
     try:
         st = path.lstat()
     except OSError:
@@ -1062,7 +1062,14 @@ def _is_safe_implicit_dotenv(path: Path) -> bool:
             return False
         if (stat.S_IMODE(st.st_mode) & 0o077) != 0:
             return False
-    return True
+        return True
+    # Windows / non-POSIX lacks 0600 mode bits: only auto-load user's ~/.config/delta-t/.env,
+    # never an implicit .env inside an arbitrary working directory (e.g. a cloned untrusted repo).
+    try:
+        cfg_env = (Path.home() / ".config" / "delta-t" / ".env").resolve()
+        return path.resolve() == cfg_env
+    except OSError:
+        return False
 
 
 def load_dotenv(env_file: Optional[Union[str, Path]] = None) -> Optional[Path]:

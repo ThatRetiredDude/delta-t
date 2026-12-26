@@ -5,6 +5,10 @@
   "name": "delta-t",
   "main": "src/worker.mjs",
   "preview_urls": false,
+  "routes": [
+    { "pattern": "deltat.dev", "custom_domain": true },
+    { "pattern": "www.deltat.dev", "custom_domain": true }
+  ],
   "compatibility_date": "2026-12-25",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {

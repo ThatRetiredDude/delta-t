@@ -52,10 +52,10 @@ We eat our own OODA-loop dogfood:
 - GitHub Action (`action.yml`) shell/script injection or token exposure
 - Bypass of `--offline` air-gapped zero-network guarantees or unprompted outbound telemetry
 - Bypass of anti-gaming invariants that allows untrusted target repositories or prompt-injected advisories to spoof arbitrary `v2` chain escalations or leak local `.env` secrets
-- Authentication bypass, SQL injection, or unauthorized R2 bucket access on the live Cloudflare Companion (`delta-t.phrdgjz6zd.workers.dev`)
+- Authentication bypass, SQL injection, or unauthorized R2 bucket access on the live Cloudflare Companion (`deltat.dev`)
 
 ### Out of Scope
-- Denial-of-service / volumetric rate-limit flooding against the public Cloudflare Observatory (`delta-t.phrdgjz6zd.workers.dev`)
+- Denial-of-service / volumetric rate-limit flooding against the public Cloudflare Observatory (`deltat.dev`)
 - Disagreements over heuristic CWE/CVSS prior calibration that do not violate a documented mathematical or anti-gaming invariant in [`SPEC.md`](SPEC.md) (open a standard GitHub Issue for calibration proposals)
 
 ### Safe Harbor
