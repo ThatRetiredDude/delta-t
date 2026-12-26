@@ -2,8 +2,10 @@ name: Δt (delta-t) CI, Adversarial Tests & Action Self-Audit
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
+    branches: [main, dev]
+  workflow_call:
   workflow_dispatch:
     inputs:
       cve:

@@ -84,9 +84,9 @@ CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m
 
 ## Key Capabilities in `0.3.0`
 
-- **Local-First Δt Fusion Center (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`):** Organizes incoming bug-bounty or AppSec submissions in local SQLite by **`company → app → repo → surface`**, auto-triggers **LLM-Gated Exploit-Chain Fusion** every `N` submissions (`Step 1`: `$0` anti-gaming CWE/CVSS math prefilter; `Step 2`: **mandatory** BYO-API LLM handoff proof loaded from `.env` or prompted interactively in the terminal; `Step 3`: deterministic CVSS v4.0 + `CARVER-V` math re-scoring), rewrites affected reports from **`v1 → v2`** with immutable audit-trail diffs, and triggers a **bold red escalation alert** only on LLM-verified escalations.
-- **Native Multi-Scanner Batch Triage (`delta-t batch --from ...`):** Auto-detects **Trivy, Grype, OSV-Scanner, GitHub Dependabot, `pip-audit`, SARIF v2.1.0, and JSONL/CVE lists** — scans the repo once, batch-queries FIRST.org EPSS (100 CVEs/call) + CISA KEV, collapses high-CVSS noise, and ranks findings warfighter-first.
-- **Dependency Reachability & `devDependency` Pruning:** Cross-checks manifests (`package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml`, `go.mod`) and live AST imports so `devDependencies` / test-only / unimported packages get deterministically pruned (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`).
+- **Local-First Δt Fusion Center (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`):** Organizes incoming bug-bounty, AppSec, or full scanner reports (`--from-scanner`) in local SQLite by **`company → app → repo → surface`**, auto-triggers **LLM-Gated Exploit-Chain Fusion** every `N` submissions (`Step 1`: `$0` anti-gaming CWE/CVSS math prefilter; `Step 2`: **mandatory** BYO-API LLM handoff proof loaded from `.env` or prompted interactively in the terminal; `Step 3`: deterministic CVSS v4.0 + `CARVER-V` math re-scoring), rewrites affected reports from **`v1 → v2`** with immutable audit-trail diffs, exports self-contained dark-mode **Executive HTML Dossiers (`--export-html`)** with inline SVG `Δt` scatter plots, and triggers a **bold red escalation alert** only on LLM-verified escalations.
+- **Native Multi-Scanner, SBOM & OpenVEX Triage (`delta-t batch --from ...`):** Auto-detects **Trivy, Grype, OSV-Scanner, GitHub Dependabot, `pip-audit`, SARIF v2.1.0, CycloneDX & SPDX SBOMs, and JSONL/CVE lists** — scans the repo once (including monorepo workspaces: `pnpm-workspace.yaml`, `package.json`, `Cargo.toml`, `go.work`), batch-queries FIRST.org EPSS + CISA KEV, collapses high-CVSS noise, exports **OpenVEX v0.2.0 (`--vex-out`)** (`not_affected` for pruned deps) + **HTML reports (`--html-out`)**, and ranks findings warfighter-first.
+- **Official CISA SSVC *Coordinator* & *Deployer* Trees (`--ssvc-role coordinator|deployer`) + Dependency Reachability Pruning:** Cross-checks manifests and live AST imports so `devDependencies` / test-only / unimported packages get deterministically pruned (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`), dampens sample/cookbook repos (`C-SAMPLE-REPO-DAMPEN`), and lets AppSec teams switch between CISA's Coordinator and Deployer decision trees.
 - **2D Policy Gates (`--fail-on` + `--fail-on-tempo`) & Pre-Exploit Tempo Deficit Alerts:** Exposes `[Δt_p10 .. Δt_p90]` confidence intervals, CISA KEV ransomware 15m velocity floors, and flags reachable `MT:1–2` repos that are `SSVC: TRACK` today but structurally `BEHIND` (`ρ <= 0.25x`) once a PoC drops.
 - **207-CWE Catalog + Native Bugcrowd VRT (`--vrt P1..P5 | idor | sqli | ...`) & All-Time Historical Ledger (`1999–2026`):** Empirically calibrated across **`428,094` historical CVEs & Bugcrowd VRT leaves (`856,188` dual-posture assessments from `1999–2026`, including `61,228` CVSS v4.0, `251,550` CVSS v3.1, `43,084` CVSS v3.0, `71,978` CVSS v2.0 `CBS` findings, and `254` VRT classes)** — achieving **`99.26%` network KEV recall** (vs `38.95%` for `CVSS >= 9.0`), **`99.97%` non-safety high-CVSS/low-EPSS noise compression** (`117,460` cases), **`99.28%` metric-aligned `v3.1↔v4.0` SSVC parity**, **`96.78%` explicit CWE catalog coverage**, and **`0` crashes** at `62,359` assessments/sec (see [`benchmarks/README.md`](benchmarks/README.md)).
 - **Exact FIRST.org CVSS v4.0 MacroVector Engine (`EQ1–EQ6`)** + exact CVSS v3.0/v3.1 scoring, **SARIF v2.1.0** (`--format sarif` / `--sarif-out`), and reusable **GitHub Action (`action.yml`)** — 100% zero external dependencies.
@@ -97,24 +97,45 @@ CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m
 
 | Command | Purpose | Policy Exit Codes |
 | :--- | :--- | :--- |
-| `delta-t assess` | Assess a single CVE, GHSA, CWE+CVSS, or Bugcrowd VRT against a repo/subpath (`text`, `json`, `sarif`, `markdown`, `--mt-only`) | `0` ok · `1` input error · `2` `--fail-on` / `--fail-on-tempo` breached |
-| `delta-t batch` | Ingest Trivy, Grype, OSV-Scanner, Dependabot, `pip-audit`, SARIF, or CVE lists in one repo scan & prune unreachable `devDependencies` | `0` ok · `1` input error · `2` `--fail-on` / `--fail-on-tempo` breached |
+| `delta-t assess` | Assess a single CVE, GHSA, CWE+CVSS, or Bugcrowd VRT against a repo/subpath (`text`, `json`, `sarif`, `markdown`, `--mt-only`, `--ssvc-role`, `--vex-out`) | `0` ok · `1` input error · `2` `--fail-on` / `--fail-on-tempo` breached |
+| `delta-t batch` | Ingest Trivy, Grype, OSV-Scanner, Dependabot, `pip-audit`, SARIF, CycloneDX/SPDX SBOMs, or CVE lists; emit SARIF, OpenVEX (`--vex-out`), or HTML (`--html-out`) | `0` ok · `1` input error · `2` `--fail-on` / `--fail-on-tempo` breached |
 | `delta-t manual` | Directly evaluate an explicit 7-axis `CARVER-V` + `MT` vector (`1–5` per axis) | `0` ok · `1` input error |
-| `delta-t ingest` | Persist a finding (`v1`) into the local Fusion Center SQLite ledger (`company → app → repo → surface`), auto-fusing every `N` submissions | `0` ok · `1` input error · `3` `--fail-on-escalation` (`v1 → v2` risk worsened) |
+| `delta-t ingest` | Persist single findings, Markdown advisories (`--from-advisory`), or full scanner reports (`--from-scanner`) into local SQLite, auto-fusing every `N` submissions | `0` ok · `1` input error · `3` `--fail-on-escalation` (`v1 → v2` risk worsened) |
 | `delta-t fuse` | Run LLM-gated Exploit-Chain Fusion across a scope or full DB, rewrite affected reports to `v2+`, and fire Bold Red Escalation Alerts | `0` ok · `1` input error · `3` `--fail-on-escalation` (`v1 → v2` risk worsened) |
-| `delta-t ledger` | Query stored submissions, immutable `v1 → v2+` revision audit trails, and verified exploit chains | `0` ok · `1` input error |
+| `delta-t ledger` | Query stored submissions, immutable `v1 → v2+` audit trails, verified chains, and export single-file Executive HTML Dossiers (`--export-html`) | `0` ok · `1` input error |
 
 ---
 
 ## Quickstart (Zero External Dependencies — Pure Python 3.10+)
 
+`delta-t` ships as a pure-Python universal wheel (`py3-none-any.whl`) with **zero external runtime dependencies** and runs identically on **macOS, Linux, and Windows** (verified on every commit across Ubuntu, macOS, and Windows in CI).
+
+### macOS & Linux — Homebrew (Recommended)
+```bash
+brew install ThatRetiredDude/tap/delta-t
+delta-t --version
+```
+
+### macOS, Linux & Windows — `uv` / `pipx` / `pip` (No `git` Required)
+```bash
+# Isolated install with uv (creates native `delta-t` / `delta-t.exe` shim):
+uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+
+# Or with pipx:
+pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+
+# Or directly with pip (PowerShell / CMD / Bash — Python 3.10+):
+python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.0/delta_t-0.3.0-py3-none-any.whl
+```
+
+### From Source (Contributors / `dev` Branch)
 ```bash
 git clone https://github.com/ThatRetiredDude/delta-t.git
 cd delta-t
-pip install -e .
+python -m pip install -e .
 ```
 
-*(Both `delta-t` and legacy `carver-v` CLI commands are installed.)*
+*(Both `delta-t` and legacy `carver-v` CLI commands are installed. Every GitHub Release includes `SHA256SUMS.txt` and SLSA Build Provenance Attestations.)*
 
 ### 1. Live Point-and-Shoot by CVE or GHSA
 ```bash
@@ -167,12 +188,13 @@ delta-t assess \
 
 ### 4. Reusable GitHub Action
 ```yaml
-- uses: ThatRetiredDude/delta-t@main
+- uses: ThatRetiredDude/delta-t@v0
   with:
     target-repo: "."
     cve: "CVE-2024-3094"
     exposure: "internet"
     mission-tier: "prod"
+    ssvc-role: "deployer"
     comment: "true"
     sarif-file: "delta-t.sarif"
     fail-on-ssvc: "ACT"
@@ -182,20 +204,24 @@ delta-t assess \
   <img src="assets/delta-t-ci-gate.png" alt="delta-t GitHub Action PR summary, SARIF v2.1.0, and CI policy gate" width="900">
 </p>
 
-### 5. Multi-Scanner Batch Triage & Bugcrowd VRT Mode
+### 5. Multi-Scanner, SBOM, OpenVEX & Bugcrowd VRT Mode
 ```bash
-# Ingest a full Trivy / Grype / OSV-Scanner / Dependabot / SARIF report in one pass:
+# Ingest Trivy / Grype / OSV-Scanner / Dependabot / SARIF / CycloneDX / SPDX in one pass,
+# emitting SARIF + OpenVEX v0.2.0 (`not_affected` for pruned deps) + standalone HTML dossier:
 delta-t batch \
   --repo . \
   --from trivy-results.json \
   --exposure internet \
   --mission-tier prod \
+  --ssvc-role deployer \
   --sarif-out delta-t-batch.sarif \
+  --vex-out delta-t.vex.json \
+  --html-out delta-t-batch.html \
   --fail-on ACT \
   --fail-on-tempo BEHIND
 
 # Score a bug-bounty / pentest finding directly by Bugcrowd VRT ID or P1-P5 tier:
-delta-t assess --repo . --vrt idor --exposure internet --mission-tier prod
+delta-t assess --repo . --vrt idor --exposure internet --mission-tier prod --ssvc-role deployer
 ```
 
 ### 6. Local-First Δt Fusion Center (Exploit-Chain Discovery, BYO-API Verifier & `v2` Escalation Alerts)
@@ -228,14 +254,12 @@ Every `N` submissions (`--fuse-every N`, configurable per `surface`, `repo`, `ap
 # 0. Configure your BYO-API key in .env (or skip and let `delta-t` prompt you in the terminal):
 cp .env.example .env
 
-# 1. Ingest individual findings (or Markdown advisories via --from-advisory); auto-fuses every N=5 submissions:
+# 1. Ingest single findings, Markdown advisories (--from-advisory), OR an entire scanner/SARIF/SBOM scan (--from-scanner):
 delta-t ingest \
   --repo owner/payments-api \
+  --from-scanner trivy-results.json \
   --company acme-corp \
   --app checkout \
-  --surface /v1/webhook/preview \
-  --cwe CWE-918 \
-  --cvss "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:L/SI:N/SA:N" \
   --fuse-every 5 \
   --report-dir ./reports
 
@@ -245,14 +269,15 @@ delta-t fuse \
   --report-dir ./reports \
   --fail-on-escalation
 
-# 3. Query stored submissions, v1 -> v2 revision history, and active exploit chains:
-delta-t ledger --repo owner/payments-api --escalated-only
+# 3. Query stored submissions, v1 -> v2 diffs, or export a self-contained Executive HTML Dossier:
+delta-t ledger --repo owner/payments-api --escalated-only --export-html fusion-dossier.html
 ```
 
-### 7. Optional Cloudflare Edge Companion (`D1` + Private `R2` Vault + Dynamic Badges)
-`delta-t` ships as a **100% standalone zero-dependency CLI & GitHub Action** with **zero default phone-home**. For teams wanting sub-10ms edge threat-intel lookups, browser-based OODA triage, dynamic README badges, and encrypted private artifact archiving, see [`cloudflare-companion/`](cloudflare-companion/README.md):
+### 7. Optional Cloudflare Edge Companion (`https://deltat.dev` — Multi-Page Observatory, `D1` & Private `R2` Vault)
+`delta-t` ships as a **100% standalone zero-dependency CLI & GitHub Action** with **zero default phone-home**. For teams wanting sub-10ms edge threat-intel lookups, browser-based OODA triage, shareable CVE permalinks, dynamic README badges, and encrypted private artifact archiving, see [`cloudflare-companion/`](cloudflare-companion/README.md):
 
-- **Live Observatory & All-Time Historical Ledger (`1999–2026`, `428,094` CVEs & VRTs Scored):** https://deltat.dev — sub-5ms `FTS5` full-text search comparing Legacy CVSS against `Δt` (`Prod MT:4` vs `Federal HVA / Legacy MT:2`) across 28 years of vulnerability history (**Hall of Infamy**, **`551` Silent Killers** where `CVSS < 7.0` was actively exploited, **`8,146` Paper Tigers** where `CVSS 9.0–10.0` compressed to `TRACK`, and all **`254` Bugcrowd VRT** classes).
+- **Live Multi-Page Observatory & `428,094`-Entry Historical Ledger (`1999–2026`):** https://deltat.dev ([Triage Workbench](https://deltat.dev/triage) · [428k Ledger Explorer](https://deltat.dev/ledger) · [API & Docs](https://deltat.dev/docs)) — sub-5ms `FTS5` search comparing Legacy CVSS against `Δt` (`Prod MT:4` vs `Federal HVA / Legacy MT:2`) across 28 years of vulnerability history (**Hall of Infamy**, **`551` Silent Killers**, **`8,146` Paper Tigers**, and **`254` Bugcrowd VRT** classes).
+- **Shareable CVE & VRT Permalinks (with Open Graph cards):** `https://deltat.dev/cve/CVE-2025-29927` · `https://deltat.dev/triage?repo=vercel/next.js&cve=CVE-2025-29927&ssvc_role=deployer`
 - **Dynamic SVG Tempo Badges:** `https://deltat.dev/badge/<owner>/<repo>/<CVE>.svg`
 - **Opt-In Edge D1 Mirror (KEV + EPSS + Advisories in 1 Round-Trip):**
   ```bash
@@ -267,8 +292,10 @@ delta-t ledger --repo owner/payments-api --escalated-only
 
 ## Documentation & Standards
 
+- **Live Observatory & 428k Historical Explorer:** https://deltat.dev
 - **Comprehensive Wiki & Operator Manual (Live GitHub Wiki + Offline Mirror):** https://github.com/ThatRetiredDude/delta-t/wiki · [`docs/wiki/Home.md`](docs/wiki/Home.md)
   - [`01 — Quickstart Guide`](docs/wiki/01-Quickstart-Guide.md) · [`02 — Math & CARVER-V Engine`](docs/wiki/02-Math-and-CARVER-V-Engine.md) · [`03 — Fusion Center & BYO-LLM`](docs/wiki/03-Fusion-Center-and-BYO-LLM.md) · [`04 — CI/CD, Batch & Cloudflare`](docs/wiki/04-CI-CD-Batch-and-Cloudflare-Companion.md) · [`05 — Complete A–Z & 96-Rule Index`](docs/wiki/05-CLI-Env-and-Rule-Index.md)
+- **Contributor, Agent & Maintainer Rules:** [`AGENTS.md`](AGENTS.md)
 - **Formal Draft Standard:** [`SPEC.md`](SPEC.md)
 - **Security & Coordinated Disclosure Policy:** [`SECURITY.md`](SECURITY.md) ([Report Privately](https://github.com/ThatRetiredDude/delta-t/security/advisories/new))
 - **JSON Schema (Draft 2020-12):** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
