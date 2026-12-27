@@ -32,7 +32,8 @@ from delta_t.cli import main as cli_main  # noqa: E402
 class TestV030Upgrades(unittest.TestCase):
     def test_version_is_030_pre_beta_and_zero_non_stdlib_imports(self) -> None:
         self.assertEqual(__version__, "0.4.0")
-        stdlib = sys.stdlib_module_names
+        # `tomllib` joined stdlib in Python 3.11 and is guarded by a Python 3.10 stdlib fallback in config.py.
+        stdlib = set(sys.stdlib_module_names) | {"tomllib"}
         pkg_dir = REPO_ROOT / "src" / "delta_t"
         import ast
 
