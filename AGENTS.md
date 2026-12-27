@@ -8,13 +8,14 @@ This file defines the non-negotiable engineering, security, branching, and relea
 
 - **Never push directly to `main` or force-push `main`.** `main` is protected against force-pushes, deletion, and failing CI checks.
 - **All day-to-day work targets `dev`** (or a feature/fix branch opened as a PR into `dev`).
-- Every push to `dev` and every PR runs the full 6-job cross-OS CI matrix ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+- Every push to `dev` and every PR runs the full 7-job cross-OS CI matrix ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
   - `ubuntu-latest` — Python `3.10`, `3.11`, `3.12`, `3.13`
   - `macos-latest` — Python `3.12`
   - `windows-latest` — Python `3.12`
+  - `Dev Lint (ruff) & Coverage Ratchet (>=80%)`
 - **Merging `dev` → `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):**
   - The workflow reads `version` from [`pyproject.toml`](pyproject.toml) and verifies it matches [`src/delta_t/_version.py`](src/delta_t/_version.py) (fails closed on mismatch).
-  - If tag `v<version>` does **not** exist yet, the workflow runs the 6-job CI matrix, builds `delta_t-<ver>-py3-none-any.whl` + `.tar.gz` + `SHA256SUMS.txt` + SLSA Build Provenance Attestation, tags `v<version>`, updates the floating `v0` GitHub Action tag, publishes a GitHub Release (`prerelease: true` while `< 1.0.0`), and automatically updates `Formula/delta-t.rb` in `ThatRetiredDude/homebrew-tap` via the repo-scoped `HOMEBREW_TAP_DEPLOY_KEY` SSH deploy key.
+  - If tag `v<version>` does **not** exist yet, the workflow runs the 7-job CI matrix, builds `delta_t-<ver>-py3-none-any.whl` + `.tar.gz` + `SHA256SUMS.txt` + SLSA Build Provenance Attestation, tags `v<version>`, updates the floating `v0` GitHub Action tag, publishes a GitHub Release (`prerelease: true` while `< 1.0.0`), and automatically updates `Formula/delta-t.rb` in `ThatRetiredDude/homebrew-tap` via the repo-scoped `HOMEBREW_TAP_DEPLOY_KEY` SSH deploy key.
   - If tag `v<version>` **already exists** (e.g., docs-only or internal merges), the release job skips cleanly without failing.
 
 ---

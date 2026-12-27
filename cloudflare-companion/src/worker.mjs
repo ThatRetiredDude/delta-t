@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.4.0 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.4.1 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CERTCC_DEPLOYER_TABLE,
@@ -1075,7 +1075,7 @@ async function runEdgeAssessment(params, env) {
 
   return {
     schema_version: "carver-v/1.0-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.0" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.1" },
     target_repo: repo.full_name,
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
@@ -1596,7 +1596,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.4.0",
+          version: env.APP_VERSION || "0.4.1",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,

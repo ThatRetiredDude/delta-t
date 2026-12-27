@@ -679,7 +679,7 @@ export function renderPage({
     <a class="brand" href="/" aria-label="Delta t Home">
       <span class="brand-mark" aria-hidden="true">Δt</span>
       <span>delta-t</span>
-      <span class="brand-ver">v0.4.0</span>
+      <span class="brand-ver">v0.4.1</span>
     </a>
     <nav class="nav-links" aria-label="Primary navigation">
       ${desktopNav}

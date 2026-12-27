@@ -4,13 +4,13 @@
 
 ## Table of Contents
 - [2.1 Core Clock Equations ($\tau_D, \tau_A, \Delta t, \rho$)](#21-core-clock-equations)
-- [2.2 EPSS Survival Hazard ($\lambda_{\text{day}}$) & 14-Day Guardrail Risk Reduction ($\eta = 0.80$)](#22-epss-survival-hazard--14-day-guardrail-risk-reduction)
-- [2.3 Uncertainty Confidence Intervals (`[Δt_p10 .. Δt_p90]`) & Pre-Exploit Tempo Deficit](#23-uncertainty-confidence-intervals--pre-exploit-tempo-deficit)
+- [2.2 Constant-Hazard EPSS Exploitation-Activity Prior ($\lambda_{\text{day}}$) & Modeled Exposure Reduction ($\eta = 0.80$)](#22-constant-hazard-epss-exploitation-activity-prior--modeled-exposure-reduction)
+- [2.3 Deterministic Sensitivity Bands (`tempo_band`) & Pre-Exploit Tempo Deficit](#23-deterministic-sensitivity-bands-tempo_band--pre-exploit-tempo-deficit)
 - [2.4 The 7 Axes of `CARVER-V/MT` (`C`, `A`, `R`, `V`, `E`, `Rz`, `MT`)](#24-the-7-axes-of-carver-vmt)
 - [2.5 Multi-Language AST Code Inspection & Anti-Gaming Invariants](#25-multi-language-ast-code-inspection--anti-gaming-invariants)
 - [2.6 CVSS v3.0 / v3.1 / v4.0 (`EQ1–EQ6`) & Numeric `CBS` Modes](#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
 - [2.7 207-CWE Guardrail Feasibility Catalog & 32 Bugcrowd VRT CLI Presets](#27-207-cwe-guardrail-feasibility-catalog--32-bugcrowd-vrt-cli-presets)
-- [2.8 Official 36-Row 4-Factor CISA SSVC Decision Tree](#28-official-36-row-4-factor-cisa-ssvc-decision-tree)
+- [2.8 Vendored SSVC Trees (36-Row CISA Coordinator & 72-Row CERT/CC Deployer)](#28-vendored-ssvc-trees-36-row-cisa-coordinator--72-row-certcc-deployer)
 
 ---
 
@@ -20,10 +20,10 @@ Legacy severity scores (`CVSS 0–10`) measure *static severity* while ignoring 
 
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D} \qquad \log_{10}(\rho) = \log_{10}(\tau_A) - \log_{10}(\tau_D)$$
 
-### Defender Time Constant ($\tau_D$, Minutes to 80% Containment Guardrail)
-Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1–5`)**:
+### Defender Time Constant ($\tau_D$, Minutes to 80% Containment Guardrail) & 5-Tier `mt_evidence_level`
+Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1–5`)** (hand-authored ordinal anchors; customizable per organization via `.delta-t.toml` or `--tau-d-minutes`):
 
-| `MT` Score | Tier Label | $\tau_D$ (Minutes) | Human Duration | Operational Meaning |
+| `MT` Score | Tier Label | Default $\tau_D$ (Minutes) | Human Duration | Operational Meaning |
 | :---: | :--- | :---: | :---: | :--- |
 | **`MT:5`** | `AUTONOMOUS` | `15` | `15m` | Zero-human-gate containment (verified WAF rule, feature-flag kill switch, IAM clamp, secret rotation) |
 | **`MT:4`** | `RAPID` | `240` | `4h` | Automated CI test execution + CD/canary hotfix pipeline |
@@ -31,10 +31,12 @@ Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1�
 | **`MT:2`** | `HEAVY` | `14,400` | `10d` | Coordinated multi-service dependency bump or DB migration |
 | **`MT:1`** | `ARCHITECTURAL` | `43,200` | `30d` | Protocol, firmware, memory-layout, or hardware redesign |
 
-### Adversary Time Constant ($\tau_A$, Minutes to Reach & Weaponize)
-Computed by log-linear interpolation over the Adversary Tempo composite $T_A \in [1.0, 5.0]$ derived from **`A` (Accessibility)**, **`V` (Vulnerability)**, and **`Rz` (Recognizability)**:
+Every assessment also reports **`mt_evidence_level`** (`inferred_default` → `static_primitive` → `configured_verified` → `operational_measured` → `effectiveness_measured`). Static repository inspection caps at `static_primitive` — proving production deployment speed or 80% containment requires operator confirmation (`--waf`), measured deployment latency (`--tau-d-minutes` / `.delta-t.toml`), or measured containment effectiveness (`eta`).
 
-$$T_A = 0.45 \cdot V + 0.35 \cdot A + 0.20 \cdot Rz$$
+### Adversary Time Constant ($\tau_A$, Ordinal Anchors)
+Computed by log-linear interpolation over the Adversary Tempo index $T_A \in [1.0, 5.0]$ derived equally from **`A` (Accessibility)**, **`V` (Vulnerability)**, and **`Rz` (Recognizability)** (yielding `18` discrete $\tau_A$ values and `86` discrete $\Delta t$ margins with threat-intel caps; `14` / `67` without overrides — hand-authored ordinal operational anchors, not fitted attacker stopwatches):
+
+$$T_A = \frac{A + V + Rz}{3}$$
 
 | $T_A$ Anchor | $\tau_A$ (Minutes) | Human Duration | Threat-Velocity Overrides |
 | :---: | :---: | :---: | :--- |
@@ -51,27 +53,29 @@ $$T_A = 0.45 \cdot V + 0.35 \cdot A + 0.20 \cdot Rz$$
 
 ---
 
-## 2.2 EPSS Survival Hazard & 14-Day Guardrail Risk Reduction
+## 2.2 Constant-Hazard EPSS Exploitation-Activity Prior & Modeled Exposure Reduction
 
-FIRST.org **EPSS** estimates the 30-day (`43,200`-minute) probability of wild exploitation $P_{30\text{d}} = \text{EPSS}$. Assuming an exponential survival process over the 30-day horizon:
+FIRST.org **EPSS** estimates the 30-day (`43,200`-minute) population-level probability of *observed wild exploitation activity* $P_{30\text{d}} = \text{EPSS}$ (not an asset-specific breach probability). Assuming a constant-hazard exponential process over 30 days:
 
 $$\lambda_{\text{min}} = \frac{-\ln(1 - \text{EPSS})}{43200}, \qquad \lambda_{\text{day}} = 1440 \cdot \lambda_{\text{min}} = \frac{-\ln(1 - \text{EPSS})}{30}$$
 
 Over CISA BOD 22-01's 14-day (`20,160`-minute) remediation window $T = 20160$:
-1. **Unmitigated 14-Day Breach Probability** (waiting for a slow 100% source-code patch):
+1. **Unmitigated 14-Day Exploitation-Activity Prior (`p_exploitation_activity_14d_unmitigated`):**
    $$P_{\text{unmit}}(14\text{d}) = 1 - e^{-\lambda_{\text{min}} \cdot T}$$
-2. **Guarded 14-Day Breach Probability** (deploying an $\eta = 0.80$ containment guardrail at $t_g = \min(\tau_D, T)$, cutting residual hazard to $(1 - \eta)\lambda_{\text{min}} = 0.20\lambda_{\text{min}}$):
+2. **Guarded 14-Day Exploitation-Activity Prior (`p_exploitation_activity_14d_guarded`)** (deploying an assumed $\eta = 0.80$ containment guardrail at $t_g = \min(\tau_D, T)$, cutting residual modeled hazard to $(1 - \eta)\lambda_{\text{min}} = 0.20\lambda_{\text{min}}$):
    $$P_{\text{guarded}}(14\text{d}) = 1 - \exp\!\Big(-\lambda_{\text{min}} \cdot t_g - (1 - \eta)\lambda_{\text{min}} \cdot (T - t_g)\Big)$$
-3. **Relative 14-Day Risk Reduction:**
-   $$\text{RiskDrop}_{14\text{d}} = \frac{P_{\text{unmit}}(14\text{d}) - P_{\text{guarded}}(14\text{d})}{P_{\text{unmit}}(14\text{d})}$$
+3. **Modeled 14-Day Exposure Reduction (`modeled_14d_exposure_reduction`):**
+   $$\text{ExposureDrop}_{14\text{d}} = \frac{P_{\text{unmit}}(14\text{d}) - P_{\text{guarded}}(14\text{d})}{P_{\text{unmit}}(14\text{d})}$$
+
+*(Per FIRST.org, EPSS measures wild exploitation activity across populations rather than asset-specific successful compromise; for air-gapped assets `A = 1`, treat these outputs strictly as a conservative upper bound.)*
 
 ---
 
-## 2.3 Uncertainty Confidence Intervals & Pre-Exploit Tempo Deficit
+## 2.3 Deterministic Sensitivity Bands (`tempo_band`) & Pre-Exploit Tempo Deficit
 
-- **Confidence Bounds (`[Δt_p10 .. Δt_p90]`):** Scales clock uncertainty automatically by repository telemetry confidence (`high`: $1.35\times$, `medium`: $1.75\times$, `low`: $2.25\times$):
-  $$\Delta t_{p10} = \frac{\tau_A}{u} - (\tau_D \cdot u) \quad (\text{pessimistic}), \qquad \Delta t_{p90} = (\tau_A \cdot u) - \frac{\tau_D}{u} \quad (\text{optimistic})$$
-- **Pre-Exploit Tempo Deficit (`pre_exploit_tempo_deficit`):** Flags repositories that score `CISA SSVC: TRACK` *today* purely because `Exploitation = none`, yet have `MT <= 2` (`10d–30d` rebuild lag), `A >= 4` (network reachable), and `technical_impact == "total"` or `mission_wellbeing == "high"` — warning engineering leads that the moment a public PoC drops, $\rho$ collapses below $0.25\times$ (`BEHIND`).
+- **Telemetry-Completeness Sensitivity Band (`tempo_band_min_minutes`, `tempo_band_max_minutes`, `tempo_band_human`):** Deterministic sensitivity spread around $\tau_A$ and $\tau_D$ scaled by `telemetry_confidence` (`high`: $\pm 25\%$, `medium`: $\pm 40\%$, `low`: $\pm 60\%$) — NOT a statistically calibrated 10th/90th percentile interval:
+  $$\Delta t_{\min} = \tau_A (1 - s) - \tau_D (1 + s), \qquad \Delta t_{\max} = \tau_A (1 + s) - \tau_D (1 - s), \qquad s \in \{0.25, 0.40, 0.60\}$$
+- **Pre-Exploit Tempo Deficit (`pre_exploit_tempo_deficit` & `readiness_advisory`):** SSVC remains the single primary remediation action. When a reachable non-sandbox repository ($A \ge 4, C \ge 3$) scores `SSVC: TRACK`/`TRACK*` *today* purely because `Exploitation = none`, yet its defender tempo is severely overrun ($\rho \le 0.25\times$, `BEHIND`), `delta-t` emits a separate secondary `readiness_advisory` warning engineering leads to pre-stage a containment guardrail before PoC weaponization.
 
 ---
 
@@ -91,7 +95,7 @@ Adapted from U.S. Special Operations (`FM 34-36`) and DHS infrastructure targeti
 
 ## 2.5 Multi-Language AST Code Inspection & Anti-Gaming Invariants
 
-`src/delta_t/code_inspector.py` inspects **Python (via `ast`), JavaScript/TypeScript, Go, Rust, Ruby, Java, C#, PHP, Swift, GitHub Actions, YAML/K8s/Ingress, Terraform HCL, and Cloudflare Wrangler configs** while defeating adversarial repo spoofing:
+`src/delta_t/code_inspector/` inspects **Python (via `ast`), JavaScript/TypeScript, Go, Rust, Ruby, Java, C#, PHP, Swift, GitHub Actions, YAML/K8s/Ingress, Terraform HCL, and Cloudflare Wrangler configs** while defeating adversarial repo spoofing:
 - **Zero String-Literal / Comment Spoofing:** Mentioning `"waf"`, `"stripe"`, or `"kms"` inside comments, docs, or string constants cannot inflate Crown Jewels (`C`) or Guardrails (`MT`).
 - **Stub-Test Rejection:** Empty `def test_ok(): assert True` decoy files are rejected by Python AST inspection (`RT2-05`).
 - **CI Execution Verification:** `.github/workflows/*.yml` only earns `MT-CI-TESTS` when `run:` steps invoke real test runners (`pytest`, `unittest`, `cargo test`, `go test`, `npm test`, `vitest`, `jest`), never `echo "tests passed"`.
@@ -118,12 +122,13 @@ Adapted from U.S. Special Operations (`FM 34-36`) and DHS infrastructure targeti
 
 ---
 
-## 2.8 Official 36-Row 4-Factor CISA SSVC Decision Tree
+## 2.8 Vendored SSVC Trees (36-Row CISA Coordinator & 72-Row CERT/CC Deployer)
 
-`delta-t` implements the exact 36-row **CISA SSVC Coordinator/Federal Decision Tree (`cisa_coordinator_2_0_3`)** over four factors:
-1. **`exploitation`:** `"active"` (`in_kev` or `CVSS E:A/H/F`) · `"poc"` (`has_poc`, `CVSS E:P`, `EPSS >= 0.30`, or LLM-verified exploit chain) · `"none"`
-2. **`automatable`:** `"yes"` (`A == 5` and `V >= 4` and not `CVSS v4.0 AU:N`, or `AU:Y` with `A >= 4`) · `"no"`
-3. **`technical_impact`:** `"total"` (High Confidentiality + High Integrity, or Scope Changed + High Integrity, or Safety impact, or `CBS >= 9.0` on non-DoS CWE) · `"partial"`
-4. **`mission_wellbeing`:** `"high"` (`hvasset`, safety impact, or `max(C, E) == 5`) · `"medium"` (`max(C, E) >= 3`) · `"low"` (`max(C, E) <= 2` or non-safety `sandbox`)
+`delta-t` ships two authentic decision tables vendored directly from the MIT (SEI)-licensed `CERTCC/SSVC/data/json/decision_tables/` corpus (commit `d65fa668eb51c63a090b2b2c4dfa975338b2475a`), cell-for-cell verified in CI:
 
-Outcomes map cleanly to operational SLAs: **`ACT`** (Immediate `< 24h` / BOD 22-01 emergency) → **`ATTEND`** (`< 72h`–`14d` out-of-cycle) → **`TRACK*`** (Close threat-feed watch / prioritized sprint) → **`TRACK`** (Standard patch lifecycle).
+1. **CISA Coordinator / Federal Tree (`--ssvc-role coordinator`, default — 36 rows, `cisa_coordinator_2_0_3`):**
+   - Factors: `exploitation` (`active` | `poc` | `none`), `automatable` (`yes` | `no`), `technical_impact` (`total` | `partial`), `mission_wellbeing` (`high` | `medium` | `low`).
+   - Outcomes: **`ACT`** → **`ATTEND`** → **`TRACK*`** → **`TRACK`**.
+2. **CERT/CC Deployer Patch Application Priority (`--ssvc-role deployer` — 72 rows `certcc_deployer_1_0_0` + 16-row `certcc_human_impact_1_0_0`):**
+   - Factors: `exploitation`, `exposure` (`small` | `controlled` | `open`, via `--ssvc-exposure` or conservative default from `--exposure` + CVSS `AV`), `automatable`, and composite `human_impact` (`low` | `medium` | `high` | `very high`) derived strictly from `safety_impact` (`--safety-impact` / CVSS v4.0 safety) × `mission_impact` (`--mission-tier`).
+   - Outcomes: **`IMMEDIATE`** → **`OUT-OF-CYCLE`** → **`SCHEDULED`** → **`DEFER`** (cross-mapped with `ACT`/`ATTEND`/`TRACK*`/`TRACK` in `--fail-on` gates; see `SPEC.md §6.2–§6.3`).
