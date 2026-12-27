@@ -22,6 +22,7 @@ from .model import (
     SSVCInputs,
     compute_ooda_metrics,
     evaluate_human_impact,
+    normalize_clock_origin,
     normalize_mission_impact,
     normalize_safety_impact,
 )
@@ -211,6 +212,8 @@ def assess_vulnerability(
     in_kev: Optional[bool] = None,         # None = use advisory intel (default False)
     kev_ransomware: Optional[bool] = None, # None = use advisory intel (default False)
     has_poc: Optional[bool] = None,        # None = use advisory intel (default False)
+    contact_observed: Optional[bool] = None,  # Operator-observed exploit attempt (even if blocked/unsuccessful)
+    clock_origin: Optional[str] = None,    # unknown | defect-introduction | private-discovery | public-disclosure | contact-observed
     has_waf_or_flag: Optional[bool] = None,# Explicit override for edge/flag guardrail
     mt_overlay_mode: str = "hybrid",       # hybrid | prefix | compat
     compat_cvss_version: str = "3.1",      # 3.0 | 3.1 | 4.0 (used only in compat mode for numeric CBS)
@@ -304,6 +307,16 @@ def assess_vulnerability(
         normalize_safety_impact(eff_safety)
     if eff_mission_impact != "auto":
         eff_mission_impact = normalize_mission_impact(eff_mission_impact)
+    if contact_observed is not None and not isinstance(contact_observed, bool):
+        raise ValueError(f"contact_observed must be a boolean or None, got {contact_observed!r}")
+    effective_clock_origin = normalize_clock_origin(clock_origin)
+    if effective_clock_origin == "contact-observed" and contact_observed is False:
+        raise ValueError(
+            "Conflicting inputs: clock_origin='contact-observed' cannot be combined with contact_observed=False"
+        )
+    effective_contact = bool(contact_observed) or (effective_clock_origin == "contact-observed")
+    if effective_contact and effective_clock_origin == "unknown":
+        effective_clock_origin = "contact-observed"
     ssvc_role = eff_ssvc_role
     safety_impact = eff_safety
     ssvc_exposure = eff_ssvc_exp
@@ -623,7 +636,7 @@ def assess_vulnerability(
         and cvss_parsed.avail_impact != "H"
         and not cvss_parsed.subsequent_high
         and not cvss_parsed.safety_impact
-        and not (effective_kev or cvss_parsed.exploit_maturity == "A")
+        and not (effective_kev or effective_contact or cvss_parsed.exploit_maturity == "A")
     )
     avail_only_cvss = (
         cvss_parsed.metrics_known
@@ -687,10 +700,19 @@ def assess_vulnerability(
     if cvss_parsed.automatable == "Y":
         v_score = max(v_score, 5)
         _log("V_vulnerability", "V-CVSS4-AUY", "CVSS 4.0 Automatable=Yes (AU:Y)", "floor=5", "cvss4")
-    elif cvss_parsed.automatable == "N" and not (effective_kev or effective_poc):
+    elif cvss_parsed.automatable == "N" and not (effective_kev or effective_poc or effective_contact):
         v_score -= 1
         _log("V_vulnerability", "V-CVSS4-AUN", "CVSS 4.0 Automatable=No (AU:N)", "-1", "cvss4")
 
+    if effective_contact:
+        v_score = 5
+        _log(
+            "V_vulnerability",
+            "V-CONTACT-OBSERVED",
+            "Observed exploit attempt in local/perimeter telemetry (contact — even if blocked/unsuccessful) confirms active weaponization",
+            "set=5",
+            "operator-telemetry",
+        )
     if effective_ransomware:
         v_score = 5
         _log("V_vulnerability", "V-KEV-RANSOMWARE", "Confirmed CISA KEV ransomware campaign weaponization", "set=5", "cisa-kev")
@@ -725,11 +747,11 @@ def assess_vulnerability(
         elif effective_epss_pct is not None and effective_epss_pct >= 0.95 and effective_epss >= 0.03:
             v_score = max(v_score, 4)
             _log("V_vulnerability", "V-EPSS-PCT95", f"Top-5% global EPSS percentile ({effective_epss_pct:.1%})", "floor=4", "first-epss")
-        elif effective_epss < 0.01 and not (effective_kev or effective_poc or cvss_parsed.exploit_maturity in ("A", "P")):
+        elif effective_epss < 0.01 and not (effective_kev or effective_poc or effective_contact or cvss_parsed.exploit_maturity in ("A", "P")):
             v_score -= 1
             _log("V_vulnerability", "V-EPSS-LOW", f"Very low EPSS exploitation probability ({effective_epss:.4f})", "-1", "first-epss")
 
-    if zero_impact_cvss and not (effective_kev or effective_poc or cvss_parsed.exploit_maturity in ("A", "P")):
+    if zero_impact_cvss and not (effective_kev or effective_poc or effective_contact or cvss_parsed.exploit_maturity in ("A", "P")):
         v_score = 1
         _log("V_vulnerability", "V-CVSS-ZERO", "Zero CVSS exploitable CIA impact (base_score=0.0)", "set=1", "cvss")
 
@@ -811,6 +833,15 @@ def assess_vulnerability(
     else:
         _log("Rz_recognizability", "RZ-VIS-UNK", "Repository visibility unknown (local/offline); no public inflation applied", "no-change", "invariant")
 
+    if effective_contact:
+        rz_score = 5
+        _log(
+            "Rz_recognizability",
+            "RZ-CONTACT-OBSERVED",
+            "Observed exploit attempt confirms active targeting and target recognizability (contact — even if blocked/unsuccessful)",
+            "set=5",
+            "operator-telemetry",
+        )
     if effective_ransomware:
         rz_score = 5
         _log("Rz_recognizability", "RZ-RANSOMWARE", "Active ransomware campaign exploitation cataloged in CISA KEV", "set=5", "cisa-kev")
@@ -997,7 +1028,17 @@ def assess_vulnerability(
     }[mt_score]
 
     # --- 8. TRUE SSVC 4-FACTOR DECISION TREE + PER-FACTOR PROVENANCE ---
-    if effective_kev:
+    if effective_contact:
+        ssvc_exp = "active"
+        exploitation_source = "operator_contact_observed"
+        _log(
+            "SSVC",
+            "SSVC-EXP-CONTACT-OBSERVED",
+            "Operator-observed exploit attempt (even if blocked/unsuccessful) confirms Exploitation=active without waiting for CISA KEV",
+            "exploitation=active",
+            "operator-telemetry",
+        )
+    elif effective_kev:
         ssvc_exp = "active"
         exploitation_source = "cisa_kev"
     elif cvss_parsed.exploit_maturity == "A":
@@ -1232,6 +1273,8 @@ def assess_vulnerability(
         in_kev=effective_kev,
         kev_ransomware=effective_ransomware,
         has_poc=effective_poc,
+        contact_observed=effective_contact,
+        clock_origin=effective_clock_origin,
         exploit_maturity=cvss_parsed.exploit_maturity,
         epss=effective_epss,
         eta=eff_eta,
@@ -1305,6 +1348,8 @@ def assess_vulnerability(
             "in_kev": effective_kev,
             "kev_ransomware": effective_ransomware,
             "has_poc": effective_poc,
+            "contact_observed": effective_contact,
+            "clock_origin": effective_clock_origin,
             "has_waf_or_flag": has_waf_or_flag,
             "ssvc_role": ssvc_role,
             "safety_impact": safety_impact,

@@ -149,6 +149,17 @@
             "in_kev": { "type": "boolean" },
             "kev_ransomware": { "type": "boolean" },
             "has_poc": { "type": "boolean" },
+            "contact_observed": { "type": "boolean" },
+            "clock_origin": {
+              "type": "string",
+              "enum": [
+                "unknown",
+                "defect-introduction",
+                "private-discovery",
+                "public-disclosure",
+                "contact-observed"
+              ]
+            },
             "has_waf_or_flag": { "type": ["boolean", "null"] },
             "ssvc_role": { "type": "string", "enum": ["coordinator", "deployer"] },
             "safety_impact": { "type": "string" },
@@ -234,6 +245,17 @@
         "tempo_band_human": { "type": "string" },
         "telemetry_confidence": { "type": "string", "enum": ["high", "medium", "low"] },
         "kev_ransomware": { "type": "boolean" },
+        "contact_observed": { "type": "boolean" },
+        "clock_origin": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "defect-introduction",
+            "private-discovery",
+            "public-disclosure",
+            "contact-observed"
+          ]
+        },
         "rho": { "type": "number", "exclusiveMinimum": 0 },
         "log10_rho": { "type": "number" },
         "eta": { "type": "number", "minimum": 0.0, "maximum": 1.0 },

@@ -1,4 +1,4 @@
-# 05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All 96 Audit Rule IDs)
+# 05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All Audit Rule IDs)
 
 [← CI/CD, Batch & Cloudflare](04-CI-CD-Batch-and-Cloudflare-Companion.md) · [Back to Wiki Home](Home.md)
 
@@ -7,7 +7,7 @@
 - [5.2 Complete CLI Subcommand & Flag Reference](#52-complete-cli-subcommand--flag-reference)
 - [5.3 Complete `.env` & Environment Variable Reference](#53-complete-env--environment-variable-reference)
 - [5.4 Exit Code Reference (`0`–`3`)](#54-exit-code-reference-03)
-- [5.5 Complete `audit_trail` Rule ID Index (All 96 Deterministic Rules)](#55-complete-audit_trail-rule-id-index-all-96-deterministic-rules)
+- [5.5 Complete `audit_trail` Rule ID Index](#55-complete-audit_trail-rule-id-index)
 
 ---
 
@@ -25,6 +25,7 @@
 - **CISA KEV:** Known Exploited Vulnerabilities catalog (`BOD 22-01`), including ransomware campaign velocity floors (`15m`) → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
 - **CERT/CC Deployer SSVC (`DEFER`, `SCHEDULED`, `OUT-OF-CYCLE`, `IMMEDIATE`):** Official 72-row Deployer Patch Application Priority tree (`--ssvc-role deployer`) paired with the 16-row Human Impact composite (`safety_impact × mission_impact`) → [§2.8](02-Math-and-CARVER-V-Engine.md#28-vendored-ssvc-trees-36-row-cisa-coordinator--72-row-certcc-deployer)
 - **CISA SSVC Coordinator (`TRACK`, `TRACK*`, `ATTEND`, `ACT`):** Official 36-row Stakeholder-Specific Vulnerability Categorization tree (`--ssvc-role coordinator`) → [§2.8](02-Math-and-CARVER-V-Engine.md#28-vendored-ssvc-trees-36-row-cisa-coordinator--72-row-certcc-deployer)
+- **Clock Origin (`--clock-origin`) & Contact Observed (`--contact-observed`):** Operational $t_0$ OODA clock-start regime (`unknown|defect-introduction|private-discovery|public-disclosure|contact-observed`) and immediate contact escalation (forcing `V=5`, `Rz=5`, SSVC `Exploitation=active` via `operator_contact_observed`, and $\tau_A$ collapse even on blocked/unsuccessful attempts) → [Chapter 00](00-Doctrine-Assumptions-and-OODA-Clock.md)
 - **Criticality (`C`, `1–5`):** Mission value, Federal HVA status, safety impact, and AST-verified crown jewels → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
 - **CVSS v4.0 MacroVectors (`EQ1–EQ6`):** Exact FIRST.org equivalence-class scoring engine → [§2.6](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
 - **DeepSeek (`deepseek-chat` / `deepseek-reasoner`):** Dual OpenAI & Anthropic wire-format support with brace-safe `<think>` stripping → [§3.7](03-Fusion-Center-and-BYO-LLM.md#37-deepseek-deepseek-chat--deepseek-reasoner--reasoning-effort---llm-effort)
@@ -68,6 +69,8 @@
 | `--epss` | `0.0..1.0` | Explicit FIRST EPSS 30-day probability override |
 | `--kev` / `--ransomware` | flag | Confirm CISA KEV listing / KEV ransomware campaign use |
 | `--poc` / `--waf` | flag | Confirm public/verified PoC / confirm edge WAF or feature-flag guardrail (`configured`) |
+| `--contact-observed` | flag | Assert an observed exploit attempt in local/perimeter telemetry (even if blocked/unsuccessful); forces `V=5`, `Rz=5`, SSVC `Exploitation=active` (`operator_contact_observed`), and collapses $\tau_A$ (`assess`, `batch`, `manual`) |
+| `--clock-origin` | `unknown\|defect-introduction\|private-discovery\|public-disclosure\|contact-observed` | Record when the defender's OODA clock started (`contact-observed` implies `--contact-observed`; `assess`, `batch`, `manual`) |
 | `--ssvc-role` | `coordinator\|deployer` | Select vendored 36-row CISA Coordinator (default) or 72-row CERT/CC Deployer tree (explicit CLI flag overrides `--config`) |
 | `--safety-impact` | `auto\|none\|negligible\|minor\|marginal\|major\|critical\|catastrophic` | Explicit Safety Impact input for CERT/CC Deployer Human Impact composite |
 | `--mission-impact` | `auto\|degraded\|mef_support_crippled\|mef_failure\|mission_failure` | Explicit Mission Impact input for CERT/CC Deployer Human Impact composite (`assess` & `batch`) |
@@ -96,7 +99,7 @@
 - `--from` / `--input <path>`: Path to Trivy, Grype, OSV-Scanner, Dependabot, `pip-audit`, SARIF v2.1.0, JSONL, or CVE list file.
 
 ### Manual-Only Flags (`delta-t manual`)
-- `-C`, `-A`, `-R`, `-V`, `-E`, `-Rz`, `-MT` (each required integer `1..5`), plus `--epss`, `--kev`, `--poc`, `--json`, `--no-banner`.
+- `-C`, `-A`, `-R`, `-V`, `-E`, `-Rz`, `-MT` (each required integer `1..5`), plus `--epss`, `--kev`, `--poc`, `--contact-observed`, `--clock-origin`, `--json`, `--no-banner`.
 
 ### Fusion Center Flags (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`)
 | Flag | Subcommands | Description |
@@ -166,7 +169,7 @@
 
 ---
 
-## 5.5 Complete `audit_trail` Rule ID Index (All 96 Deterministic Rules)
+## 5.5 Complete `audit_trail` Rule ID Index
 
 Every `delta-t` JSON report records exact rule firings under `audit_trail`:
 
@@ -179,17 +182,20 @@ Every `delta-t` JSON report records exact rule firings under `audit_trail`:
 ### `R` — Recuperability (`12` Rules)
 `R-CBS-PRESERVE` (numeric `CBS` preserves CWE DoS vs exfil floor), `R-CVSS-AVAIL` (pure Availability DoS cap `2`), `R-CVSS-CH` (`C:H` irreversible exfil `5`), `R-CVSS-CIH` (`C:H`+`I:H` full compromise `5`), `R-CVSS-LOW-CIA` (`Low`-only CIA cap `2`), `R-CVSS-LOW-NOCONF` (`C:N` + `I:L` cap `2`), `R-CVSS-ZERO` (zero CIA impact `1`), `R-CVSS4-RA` (`R:A` automatic recovery `-1`), `R-CVSS4-RI` (`R:I` irrecoverable `5`), `R-CVSS4-RU` (`R:U` user recovery floor `4`), `R-CWE` (CWE recuperability prior), `R-DATA-PII` (`secrets-pii` exfil floor `5`).
 
-### `V` — Vulnerability (`12` Rules)
-`V-ACTIVE` (CISA KEV or `E:A/H/F` → `5`), `V-CVSS-COMPLEX` (`AC:H` or `AT:P` `-1`), `V-CVSS-ZERO` (zero CIA `1`), `V-CVSS4-AUN` (`AU:N` non-automatable cap), `V-CVSS4-AUY` (`AU:Y` automatable `+1`), `V-CWE` (CWE weaponization prior), `V-EPSS-ELEV` (`EPSS >= 0.10` `+1`), `V-EPSS-HIGH` (`EPSS >= 0.50` `+2`), `V-EPSS-LOW` (`EPSS < 0.01` without KEV/PoC `-1`), `V-EPSS-PCT95` (`>= 95th` EPSS percentile floor `4`), `V-KEV-RANSOMWARE` (confirmed ransomware KEV → `5` + `15m` velocity floor), `V-POC` (verified PoC floor `4`/`5`).
+### `V` — Vulnerability (`13` Rules)
+`V-ACTIVE` (CISA KEV or `E:A/H/F` → `5`), `V-CONTACT-OBSERVED` (operator-observed exploit attempt in local/perimeter telemetry — even if blocked/unsuccessful — → `5`), `V-CVSS-COMPLEX` (`AC:H` or `AT:P` `-1`), `V-CVSS-ZERO` (zero CIA `1`), `V-CVSS4-AUN` (`AU:N` non-automatable cap), `V-CVSS4-AUY` (`AU:Y` automatable `+1`), `V-CWE` (CWE weaponization prior), `V-EPSS-ELEV` (`EPSS >= 0.15` floor `4`), `V-EPSS-HIGH` (`EPSS >= 0.50` floor `5`), `V-EPSS-LOW` (`EPSS < 0.01` without KEV/PoC/contact `-1`), `V-EPSS-PCT95` (`>= 95th` EPSS percentile floor `4`), `V-KEV-RANSOMWARE` (confirmed ransomware KEV → `5` + `15m` velocity floor), `V-POC` (verified PoC floor `3`/`4`/`5`).
 
 ### `E` — Effect (`14` Rules)
 `E-CVSS-LOW-CIA` (minor `Low`-only CIA cap `2`), `E-CVSS-ZERO` (zero CIA `1`), `E-CWE` (CWE blast floor), `E-DEV-DEP-ONLY` (`devDependency`-only cap `2`), `E-HVA` (Federal HVA service `5`), `E-PROD-DATA` (regulated/secrets prod floor `4`), `E-REG-HIGH` (`>= 1M` 30d library downloads `5`), `E-REG-MED` (`>= 50k` 30d downloads `4`), `E-SAFETY` (physical/safety impact `5`), `E-SANDBOX` (sandbox cap `1`), `E-SCOPE` (`S:C` or `SC/SI/SA:H` cross-boundary `+1`), `E-SUB-LOW` (minor subsequent `SC:L` guard), `E-SUPPLY-HIGH` (high clone/fork library reach), `E-SUPPLY-MED` (moderate library reach).
 
-### `RZ` — Recognizability (`7` Rules)
-`RZ-CWE` (CWE scanner/LLM discoverability prior), `RZ-FEED` (public KEV/PoC threat-feed indexing → `5`), `RZ-PRIVATE` (private repo `-1`), `RZ-PUBLIC` (public repo `+1`), `RZ-RANSOMWARE` (ransomware kit indexing `5`), `RZ-TRAFFIC` (high public clone/star visibility `+1`), `RZ-VIS-UNK` (offline local checkout unknown visibility `0`).
+### `RZ` — Recognizability (`8` Rules)
+`RZ-CONTACT-OBSERVED` (operator-observed exploit attempt confirms active targeting → `5`), `RZ-CWE` (CWE scanner/LLM discoverability prior), `RZ-FEED` (public KEV/PoC threat-feed indexing → `5`), `RZ-PRIVATE` (private repo `-1`), `RZ-PUBLIC` (public repo `+1`), `RZ-RANSOMWARE` (ransomware kit indexing `5`), `RZ-TRAFFIC` (high public clone/star visibility `+1`), `RZ-VIS-UNK` (offline local checkout unknown visibility `0`).
 
 ### `MT` — Mitigation Tempo (`14` Rules)
 `MT-BASE` (baseline `2`), `MT-CAP-MEM` (memory-safety CWE cap `3` without rapid canary), `MT-CAP-REBUILD` (`code-rebuild-only` CWE cap `4`, or `3` without CI tests), `MT-CD` (verified CD deploy workflow `+1`), `MT-CI-NO-TESTS` (CI workflow present without test runner execution `0`), `MT-CI-TESTS` (verified CI test execution `+1`), `MT-COLD` (`> 180d` dormant repo `-1`), `MT-CVSS4-REH` (`CVSS v4.0 RE:H` high response effort `-1`), `MT-GUARD-MISMATCH` (repo has guardrails incompatible with this CWE `0`), `MT-GUARDRAIL` (verified CWE-compatible guardrail `+1` / floor `4–5`), `MT-RECENCY-UNK` (offline unknown push recency `0`), `MT-TESTS` (AST-verified test suite `+1`), `MT-WAF-OVERRIDE` (explicit `--waf` compatible with CWE), `MT-WARM` (recent push/release cadence).
+
+### `SSVC` — Provenance & Decision-Point Rules
+`SSVC-EXP-CONTACT-OBSERVED` (operator-observed exploit attempt forces `Exploitation=active` via `operator_contact_observed`), `SSVC-EXP-EPSS-INFERRED` (EPSS threshold prior inferred Exploitation), `SSVC-EXP-EXPLICIT`, `SSVC-EXP-SMALL`, `SSVC-EXP-CTRL`, `SSVC-EXP-OPEN`, `SSVC-EXP-AV-INFERRED`, `SSVC-SI-EXPLICIT`, `SSVC-SI-CVSS4`, `SSVC-SI-DEFAULT`, `SSVC-MI-EXPLICIT`, `SSVC-HI-COMPOSITE`.
 
 ### `FUSION` — Exploit-Chain Catalyst Rules (`8` Rules)
 `CHAIN-BYPASS-TO-LEAK`, `CHAIN-BYPASS-TO-SINK`, `CHAIN-LEAK-TO-BYPASS`, `CHAIN-LEAK-TO-SINK`, `CHAIN-MULTI-BYPASS`, `CHAIN-PIVOT-TO-BYPASS`, `CHAIN-PIVOT-TO-LEAK`, `CHAIN-PIVOT-TO-SINK`.

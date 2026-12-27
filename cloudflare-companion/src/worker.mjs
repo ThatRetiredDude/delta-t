@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.4.3 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.4.4 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CERTCC_DEPLOYER_TABLE,
   CERTCC_HUMAN_IMPACT_TABLE,
   CISA_SSVC_TABLE,
+  CLOCK_ORIGIN_VALUES,
   CVSS4_LEVELS,
   CVSS4_LOOKUP,
   CVSS4_MAX_COMPOSED,
@@ -123,6 +124,7 @@ const PIXEL_1X1_GIF = new Uint8Array([
 const ALLOWED_EXPOSURES = new Set(["auto", "internet", "auth-internet", "internal", "airgapped"]);
 const ALLOWED_MISSION_TIERS = new Set(["auto", "hvasset", "prod", "internal", "sandbox"]);
 const ALLOWED_DATA_SENS = new Set(["auto", "secrets-pii", "regulated", "standard", "public"]);
+const ALLOWED_CLOCK_ORIGINS = new Set(CLOCK_ORIGIN_VALUES);
 const EDGE_SKIP_DIRS = new Set([
   ".git", "node_modules", ".venv", "venv", "env", "dist", "build", "target",
   "__pycache__", "vendor", ".tox", ".mypy_cache", ".pytest_cache", ".next", ".nuxt", "coverage",
@@ -880,11 +882,25 @@ function computeCvss4Edge(selected) {
   return { score: Math.floor(rawScore * 10 + 0.5 + 1e-12) / 10, macro };
 }
 
-function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, confidence = "high" }) {
+function computeOodaEdge({
+  mt,
+  a,
+  v,
+  rz,
+  in_kev,
+  kev_ransomware,
+  has_poc,
+  contact_observed = false,
+  clock_origin = "unknown",
+  exploit_maturity = null,
+  epss,
+  confidence = "high",
+}) {
   const tau_d = MT_TAU_D[mt] || 2880;
   let t_a = (a + v + rz) / 3.0;
-  if (a === 1) t_a = Math.min(t_a, in_kev ? 3.0 : 2.0);
-  else if (a === 2) t_a = Math.min(t_a, in_kev ? 3.5 : 2.8);
+  const activeSignal = Boolean(in_kev || contact_observed || exploit_maturity === "A");
+  if (a === 1) t_a = Math.min(t_a, activeSignal ? 3.0 : 2.0);
+  else if (a === 2) t_a = Math.min(t_a, activeSignal ? 3.5 : 2.8);
   t_a = Math.max(1.0, Math.min(5.0, t_a));
   let tau_a = ADV_LADDER[ADV_LADDER.length - 1][1];
   for (let i = 0; i < ADV_LADDER.length - 1; i++) {
@@ -896,10 +912,14 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
       break;
     }
   }
-  if (kev_ransomware && a >= 4) tau_a = Math.min(tau_a, 15.0);
+  if (contact_observed) {
+    if (a >= 4) tau_a = Math.min(tau_a, 15.0);
+    else if (a === 3) tau_a = Math.min(tau_a, 30.0);
+    else tau_a = Math.min(tau_a, 60.0);
+  } else if (kev_ransomware && a >= 4) tau_a = Math.min(tau_a, 15.0);
   else if (kev_ransomware && a === 3) tau_a = Math.min(tau_a, 30.0);
-  else if (in_kev && a >= 4) tau_a = Math.min(tau_a, 30.0);
-  else if (has_poc && a >= 4) tau_a = Math.min(tau_a, 120.0);
+  else if ((in_kev || exploit_maturity === "A") && a >= 4) tau_a = Math.min(tau_a, 30.0);
+  else if ((has_poc || exploit_maturity === "P") && a >= 4) tau_a = Math.min(tau_a, 120.0);
   tau_a = Math.round(tau_a * 10) / 10;
 
   const delta_t = tau_a - tau_d;
@@ -961,6 +981,8 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
     tempo_band_human: bandHuman,
     telemetry_confidence: confidence,
     kev_ransomware: Boolean(kev_ransomware),
+    contact_observed: Boolean(contact_observed),
+    clock_origin: clock_origin || "unknown",
     rho: Number(rho.toFixed(3)),
     log10_rho: Number(log10_rho.toFixed(3)),
     eta: 0.8,
@@ -1335,10 +1357,22 @@ export async function runEdgeAssessment(params, env) {
   const hasPocAlias = parseOptionalBool(params.poc, "poc");
   const hasPocParam = hasPocDirect !== undefined ? hasPocDirect : hasPocAlias;
   const hasPoc = hasPocParam !== undefined ? hasPocParam : Boolean(vrtPreset?.poc);
+  const contactObservedParam = parseOptionalBool(params.contact_observed, "contact_observed");
+  const rawClockOrigin = params.clock_origin === undefined || params.clock_origin === null || String(params.clock_origin).trim() === ""
+    ? "unknown"
+    : String(params.clock_origin).trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if (!ALLOWED_CLOCK_ORIGINS.has(rawClockOrigin)) {
+    throw new Error(`Invalid clock_origin (expected ${CLOCK_ORIGIN_VALUES.join("|")})`);
+  }
+  if (rawClockOrigin === "contact-observed" && contactObservedParam === false) {
+    throw new Error("Conflicting inputs: clock_origin='contact-observed' cannot be combined with contact_observed=false");
+  }
+  const contactObserved = contactObservedParam === true || rawClockOrigin === "contact-observed";
+  const clockOrigin = (contactObserved && rawClockOrigin === "unknown") ? "contact-observed" : rawClockOrigin;
   const hasWaf = parseOptionalBool(params.waf, "waf") === true;
 
   const zeroImpact = cvss.metrics_known && cvss.base_score === 0.0 && !cvss.safety_impact;
-  const lowOnlyImpact = cvss.metrics_known && cvss.base_score > 0 && cvss.C !== "H" && cvss.I !== "H" && cvss.A !== "H" && !cvss.subsequent_high && !cvss.safety_impact && !inKev;
+  const lowOnlyImpact = cvss.metrics_known && cvss.base_score > 0 && cvss.C !== "H" && cvss.I !== "H" && cvss.A !== "H" && !cvss.subsequent_high && !cvss.safety_impact && !(inKev || contactObserved || cvss.E === "A");
 
   let C = missionTier === "hvasset" ? 5 : (missionTier === "prod" ? 4 : (missionTier === "internal" ? 3 : (missionTier === "sandbox" ? 1 : 2)));
   if (missionTier !== "sandbox") {
@@ -1378,8 +1412,8 @@ export async function runEdgeAssessment(params, env) {
   let V = cweProf.v;
   if (cvss.metrics_known && (cvss.AC === "H" || cvss.AT === "P")) V -= 1;
   if (cvss.AU === "Y") V = Math.max(V, 5);
-  else if (cvss.AU === "N" && !inKev && !hasPoc) V -= 1;
-  if (kevRansomware || inKev || cvss.E === "A") V = 5;
+  else if (cvss.AU === "N" && !inKev && !hasPoc && !contactObserved) V -= 1;
+  if (contactObserved || kevRansomware || inKev || cvss.E === "A") V = 5;
   else if (hasPoc || cvss.E === "P") {
     const pocFriction = cvss.metrics_known && (cvss.AC === "H" || cvss.AT === "P" || cvss.UI === "R" || cvss.UI === "A");
     const pocFloor = (lowOnlyImpact && pocFriction) ? 3 : ((pocFriction || lowOnlyImpact) ? 4 : 5);
@@ -1388,9 +1422,9 @@ export async function runEdgeAssessment(params, env) {
   if (typeof epss === "number") {
     if (epss >= 0.5) V = Math.max(V, 5);
     else if (epss >= 0.15 || (epssPct && epssPct >= 0.95 && epss >= 0.03)) V = Math.max(V, 4);
-    else if (epss < 0.01 && !inKev && !hasPoc) V -= 1;
+    else if (epss < 0.01 && !inKev && !hasPoc && !contactObserved && cvss.E !== "A" && cvss.E !== "P") V -= 1;
   }
-  if (zeroImpact && !inKev && !hasPoc) V = 1;
+  if (zeroImpact && !inKev && !hasPoc && !contactObserved && cvss.E !== "A" && cvss.E !== "P") V = 1;
   V = clamp(V);
 
   let E = zeroImpact ? 1 : (lowOnlyImpact ? Math.min(cweProf.e, 3) : cweProf.e);
@@ -1407,7 +1441,7 @@ export async function runEdgeAssessment(params, env) {
 
   let Rz = cweProf.rz;
   if (repo.visibility === "public") Rz = Math.max(Rz, (repo.stars || 0) >= 1000 ? 5 : 4);
-  if (inKev || kevRansomware || (typeof epss === "number" && epss >= 0.3)) Rz = 5;
+  if (contactObserved || inKev || kevRansomware || (typeof epss === "number" && epss >= 0.3)) Rz = 5;
   Rz = clamp(Rz);
 
   let explicitMt = null;
@@ -1437,7 +1471,10 @@ export async function runEdgeAssessment(params, env) {
 
   let ssvcExp;
   let exploitationSource;
-  if (inKev) {
+  if (contactObserved) {
+    ssvcExp = "active";
+    exploitationSource = "operator_contact_observed";
+  } else if (inKev) {
     ssvcExp = "active";
     exploitationSource = "cisa_kev";
   } else if (cvss.E === "A") {
@@ -1623,6 +1660,9 @@ export async function runEdgeAssessment(params, env) {
     in_kev: inKev,
     kev_ransomware: kevRansomware,
     has_poc: hasPoc,
+    contact_observed: contactObserved,
+    clock_origin: clockOrigin,
+    exploit_maturity: cvss.E || null,
     epss,
     confidence: repo.confidence,
   });
@@ -1640,7 +1680,7 @@ export async function runEdgeAssessment(params, env) {
 
   return {
     schema_version: "carver-v/1.1-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.3" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.4" },
     target_repo: repo.full_name,
     visibility: repo.visibility,
     telemetry_confidence: repo.confidence,
@@ -2191,7 +2231,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.4.3",
+          version: env.APP_VERSION || "0.4.4",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,

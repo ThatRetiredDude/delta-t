@@ -259,6 +259,7 @@ console.log(JSON.stringify(out));
                         in_kev=bool(py_res.extra_factors.get("in_kev")),
                         kev_ransomware=bool(py_res.extra_factors.get("kev_ransomware")),
                         has_poc=bool(py_res.extra_factors.get("has_poc")),
+                        exploit_maturity=py_res.cvss.exploit_maturity,
                         epss=py_res.extra_factors.get("epss"),
                         telemetry_confidence="medium",
                     ).to_dict()

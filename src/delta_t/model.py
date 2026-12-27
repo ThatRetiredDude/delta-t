@@ -51,6 +51,33 @@ MT_EVIDENCE_PROVENANCE: Tuple[str, ...] = (
 
 STATIC_TEMPO_GATE_FLOOR_MT: int = 3  # 2,880m (48h) floor for --fail-on-tempo when evidence_level == "static"
 
+# Operational OODA clock-start regimes (DOCTRINE.md / v0.4.4)
+CLOCK_ORIGIN_VALUES: Tuple[str, ...] = (
+    "unknown",
+    "defect-introduction",
+    "private-discovery",
+    "public-disclosure",
+    "contact-observed",
+)
+
+
+def normalize_clock_origin(raw: Optional[str]) -> str:
+    """Normalize operational OODA clock-origin regime (fail-closed on unknown values)."""
+    if raw is None:
+        return "unknown"
+    if not isinstance(raw, str):
+        raise ValueError(
+            f"Invalid clock_origin {raw!r}; expected one of {', '.join(CLOCK_ORIGIN_VALUES)}"
+        )
+    key = raw.strip().lower().replace("_", "-").replace(" ", "-")
+    if not key:
+        return "unknown"
+    if key not in CLOCK_ORIGIN_VALUES:
+        raise ValueError(
+            f"Invalid clock_origin {raw!r}; expected one of {', '.join(CLOCK_ORIGIN_VALUES)}"
+        )
+    return key
+
 # Matching log-time ladder for Adversary tempo T_A in [1.0, 5.0] -> τ_A in minutes
 _ADVERSARY_LADDER: Tuple[Tuple[float, float], ...] = (
     (1.0, 43200.0),  # 30d
@@ -424,6 +451,8 @@ class OODATempoMetrics:
     tempo_band_max_minutes: float = 0.0
     telemetry_confidence: str = "high"     # high | medium | low
     kev_ransomware: bool = False
+    contact_observed: bool = False
+    clock_origin: str = "unknown"          # unknown | defect-introduction | private-discovery | public-disclosure | contact-observed
     adversary_tempo_index: float = 0.0     # Underlying ordinal T_A = mean(A, V, Rz) in [1.0, 5.0]
     # Constant-hazard FIRST EPSS population exploitation-activity prior (not asset-specific breach probability)
     lambda_per_day: Optional[float] = None
@@ -472,6 +501,8 @@ class OODATempoMetrics:
             "tempo_band_human": self.tempo_band_human,
             "telemetry_confidence": self.telemetry_confidence,
             "kev_ransomware": self.kev_ransomware,
+            "contact_observed": self.contact_observed,
+            "clock_origin": self.clock_origin,
             "rho": round(self.rho, 3),
             "log10_rho": round(self.log10_rho, 3),
             "eta": self.eta,
@@ -524,15 +555,16 @@ def _interp_adversary_tau_a(
     in_kev: bool = False,
     kev_ransomware: bool = False,
     has_poc: bool = False,
+    contact_observed: bool = False,
     exploit_maturity: Optional[str] = None,
 ) -> float:
     t_a = (accessibility + vulnerability + recognizability) / 3.0
     # Air-gapped / physical reachability physically constrains remote adversary tempo
     if accessibility == 1:
-        cap = 3.0 if (in_kev or exploit_maturity == "A") else 2.0
+        cap = 3.0 if (in_kev or contact_observed or exploit_maturity == "A") else 2.0
         t_a = min(t_a, cap)
     elif accessibility == 2:
-        cap = 3.5 if (in_kev or exploit_maturity == "A") else 2.8
+        cap = 3.5 if (in_kev or contact_observed or exploit_maturity == "A") else 2.8
         t_a = min(t_a, cap)
 
     t_a = max(1.0, min(5.0, t_a))
@@ -548,7 +580,16 @@ def _interp_adversary_tau_a(
             tau_a = 10.0 ** log_y
             break
 
-    if kev_ransomware and accessibility >= 4:
+    if contact_observed:
+        # Observed exploit attempt (even if blocked/unsuccessful) proves weaponization & active
+        # targeting are already complete, collapsing remaining adversary time immediately.
+        if accessibility >= 4:
+            tau_a = min(tau_a, _KEV_RANSOMWARE_CAP_MIN)
+        elif accessibility == 3:
+            tau_a = min(tau_a, _KEV_ACTIVE_CAP_MIN)
+        else:
+            tau_a = min(tau_a, _ADVERSARY_LADDER[-1][1])
+    elif kev_ransomware and accessibility >= 4:
         tau_a = min(tau_a, _KEV_RANSOMWARE_CAP_MIN)
     elif kev_ransomware and accessibility == 3:
         tau_a = min(tau_a, _KEV_ACTIVE_CAP_MIN)
@@ -573,11 +614,17 @@ def compute_ooda_metrics(
     in_kev: bool = False,
     kev_ransomware: bool = False,
     has_poc: bool = False,
+    contact_observed: bool = False,
+    clock_origin: str = "unknown",
     exploit_maturity: Optional[str] = None,
     epss: Optional[float] = None,
     eta: float = 0.80,
     telemetry_confidence: str = "high",
 ) -> OODATempoMetrics:
+    norm_origin = normalize_clock_origin(clock_origin)
+    eff_contact = bool(contact_observed) or (norm_origin == "contact-observed")
+    if eff_contact and norm_origin == "unknown":
+        norm_origin = "contact-observed"
     tau_d = float(tau_d_minutes if tau_d_minutes is not None else MT_TAU_D_MINUTES[mt_score])
     if not (math.isfinite(tau_d) and tau_d > 0.0):
         raise ValueError(f"tau_d_minutes must be finite and > 0, got {tau_d!r}")
@@ -595,6 +642,7 @@ def compute_ooda_metrics(
         in_kev=in_kev,
         kev_ransomware=kev_ransomware,
         has_poc=has_poc,
+        contact_observed=eff_contact,
         exploit_maturity=exploit_maturity,
     )
     delta_t = tau_a - tau_d
@@ -667,6 +715,8 @@ def compute_ooda_metrics(
         tempo_band_max_minutes=band_max,
         telemetry_confidence=conf_norm if conf_norm in _CONFIDENCE_SPREAD else "medium",
         kev_ransomware=bool(kev_ransomware),
+        contact_observed=eff_contact,
+        clock_origin=norm_origin,
         adversary_tempo_index=t_a_index,
         lambda_per_day=lambda_per_day,
         p_exploitation_activity_14d_unmitigated=p_14d,
@@ -932,6 +982,8 @@ def evaluate_manual(
     epss: Optional[float] = None,
     in_kev: bool = False,
     has_poc: bool = False,
+    contact_observed: Optional[bool] = None,
+    clock_origin: Optional[str] = None,
     mission_tier: Optional[str] = None,
 ) -> CarverVScore:
     if epss is not None:
@@ -940,6 +992,15 @@ def evaluate_manual(
             raise ValueError(f"EPSS probability must be finite and in [0.0, 1.0], got {epss!r}")
     else:
         epss_f = None
+
+    norm_origin = normalize_clock_origin(clock_origin)
+    if norm_origin == "contact-observed" and contact_observed is False:
+        raise ValueError(
+            "Conflicting inputs: clock_origin='contact-observed' cannot be combined with contact_observed=False"
+        )
+    eff_contact = bool(contact_observed) or (norm_origin == "contact-observed")
+    if eff_contact and norm_origin == "unknown":
+        norm_origin = "contact-observed"
 
     tau_d = est_80pct_minutes if est_80pct_minutes is not None else MT_TAU_D_MINUTES[mt]
     tempo = MitigationTempo(
@@ -950,7 +1011,7 @@ def evaluate_manual(
         evidence_provenance="operator_asserted",
     )
 
-    if in_kev or (epss_f is not None and epss_f >= 0.70):
+    if eff_contact or in_kev or (epss_f is not None and epss_f >= 0.70):
         exp = "active"
     elif has_poc or (epss_f is not None and epss_f >= 0.15):
         exp = "poc"
@@ -977,6 +1038,8 @@ def evaluate_manual(
         recognizability=rz,
         in_kev=in_kev,
         has_poc=has_poc,
+        contact_observed=eff_contact,
+        clock_origin=norm_origin,
         epss=epss_f,
     )
     return CarverVScore(

@@ -5,6 +5,20 @@ The project is currently pre-beta (`0.x.y`). Breaking changes within pre-1.0 rel
 
 ---
 
+## [0.4.4] - 2026-12-27
+
+### Operational Doctrine & OODA Clock-Start ($t_0$) Framework
+- **Operational Doctrine (`DOCTRINE.md`, `docs/wiki/00-Doctrine-Assumptions-and-OODA-Clock.md`, `README.md`, `SPEC.md`):** Explicitly states what `Δt` is (a loose military-planning / OODA-tempo framework and proof of concept — use all, part, or none of it) and what it is not (not a crystal ball, not a replacement for security engineering, and never an excuse to hide known risk behind triage queues). Documents seven core intelligence-realism assumptions (absence of evidence ≠ evidence of absence, unknown ≠ undiscovered, capability stockpiling / "don't burn it", silent chaining, 80% containment now > 100% fix too late, static files ≠ combat readiness, triage sequences execution rather than delay) and the 4-stage **$t_0$ OODA Clock-Start** doctrine including the **"Unsuccessful Attack = Contact"** principle.
+
+### Operational Contact & Clock-Origin Hooks (Python Core, CLI, Action, Schema & Cloudflare Edge)
+- **`--contact-observed` & `--clock-origin` (`src/delta_t/{model.py,calculator.py,batch.py,cli.py,sarif.py}`, `action.yml`, `scripts/run_action.py`, `schemas/carver-v-1.0.schema.json`):**
+  - Added canonical `CLOCK_ORIGIN_VALUES` (`unknown`, `defect-introduction`, `private-discovery`, `public-disclosure`, `contact-observed`) and fail-closed `normalize_clock_origin()`.
+  - Passing `--contact-observed` (or `--clock-origin contact-observed`) asserts an observed exploit attempt in local/perimeter telemetry (even if blocked/unsuccessful): immediately floors `V = 5` (`V-CONTACT-OBSERVED`) and `Rz = 5` (`RZ-CONTACT-OBSERVED`), forces SSVC `Exploitation = active` with `exploitation_source = "operator_contact_observed"` (`SSVC-EXP-CONTACT-OBSERVED`, honored cleanly under `--strict-ssvc`), tags SARIF with `ooda/contact-observed`, and collapses $\tau_A$ (`<= 15m` for $A \ge 4$, `<= 30m` for $A = 3$, `<= 60m` for $A \le 2$) while preserving the exact `18 τ_A / 86 Δt` discrete cardinality.
+  - Pairing e.g. `--clock-origin private-discovery --contact-observed` preserves initial discovery timing alongside active contact; conflicting `clock_origin="contact-observed"` + `contact_observed=False` fails closed (`ValueError` / HTTP 400).
+- **Cloudflare Edge Companion & Generator Parity (`scripts/sync_engine_data.py`, `cloudflare-companion/src/{engine_data.mjs,worker.mjs}`, `tests/test_v044_contact_and_doctrine.py`):** Exported `CLOCK_ORIGIN_VALUES` via `sync_engine_data.py`, added strict `contact_observed` and `clock_origin` support (HTTP 400 on invalid or conflicting inputs) with exact Python↔Edge scoring parity, and added comprehensive unit, Draft 2020-12 schema, isolated Action, and Node Edge regression tests.
+
+---
+
 ## [0.4.3] - 2026-12-27
 
 ### Security Fixes (P0 / P1)

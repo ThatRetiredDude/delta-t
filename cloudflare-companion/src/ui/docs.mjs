@@ -137,9 +137,9 @@ delta-t --version</code></pre>
           </div>
           <div class="code-block" style="margin-top:12px;">
             <div class="code-head"><span>macOS, Linux &amp; Windows — uv / pipx / pip (GitHub Release Wheel)</span><button class="copy-btn" type="button" data-copy-target="doc-install-wheel">Copy</button></div>
-            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.3/delta_t-0.4.3-py3-none-any.whl
-# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.3/delta_t-0.4.3-py3-none-any.whl
-# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.3/delta_t-0.4.3-py3-none-any.whl</code></pre>
+            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.4/delta_t-0.4.4-py3-none-any.whl
+# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.4/delta_t-0.4.4-py3-none-any.whl
+# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.4/delta_t-0.4.4-py3-none-any.whl</code></pre>
           </div>
           <div class="code-block" style="margin-top:12px;">
             <div class="code-head"><span>From Source (Contributors / dev Branch)</span><button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button></div>
@@ -251,7 +251,7 @@ delta-t --version</code></pre>
           <h3>Public Endpoints</h3>
           <div>
             <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/health</code><span style="color:var(--muted);">Live D1 counts (ledger, KEVs, EPSS, advisories) &amp; R2 vault lock status</span></div>
-            <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/assess?repo=owner/repo&amp;cve=CVE-...</code><span style="color:var(--muted);">Run live Δt, CARVER-V &amp; SSVC triage (<code>GET</code> query or <code>POST</code> JSON; supports <code>ssvc_role=coordinator|deployer</code>, <code>ssvc_exposure=auto|small|controlled|open</code>, <code>safety_impact</code>, and <code>mission_impact=auto|degraded|mef_support_crippled|mef_failure|mission_failure</code>; emits <code>schema_version: "carver-v/1.1-draft"</code>, role-neutral <code>carver_v.ssvc_decision</code>, and <code>ssvc_decision_tree.input_provenance</code>)</span></div>
+            <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/assess?repo=owner/repo&amp;cve=CVE-...</code><span style="color:var(--muted);">Run live Δt, CARVER-V &amp; SSVC triage (<code>GET</code> query or <code>POST</code> JSON; supports <code>ssvc_role=coordinator|deployer</code>, <code>ssvc_exposure=auto|small|controlled|open</code>, <code>safety_impact</code>, <code>mission_impact=auto|degraded|mef_support_crippled|mef_failure|mission_failure</code>, <code>contact_observed=true|false</code>, and <code>clock_origin=unknown|defect-introduction|private-discovery|public-disclosure|contact-observed</code>; emits <code>schema_version: "carver-v/1.1-draft"</code>, role-neutral <code>carver_v.ssvc_decision</code>, and <code>ssvc_decision_tree.input_provenance</code>)</span></div>
             <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/intel/:id</code><span style="color:var(--muted);">Sub-5ms D1 KEV + EPSS + Advisory lookup for a CVE or GHSA</span></div>
             <div class="endpoint-row"><span class="http-verb verb-post">POST</span><code>/api/v1/intel/batch</code><span style="color:var(--muted);">Batch D1 lookup up to 200 CVEs in one round-trip (used by <code>--intel-mirror</code>)</span></div>
             <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/ledger/search?q=...&amp;tag=...</code><span style="color:var(--muted);">FTS5 + B-tree search across 428,094 historical CVEs &amp; VRTs</span></div>
@@ -276,10 +276,11 @@ delta-t assess --repo vercel/next.js --cve CVE-2025-29927 --intel-mirror ${safeO
         </article>
 
         <article class="card doc-card" id="links">
-          <h2>7. Full Operator Wiki, Formal Standard &amp; Security</h2>
-          <p>Looking for all 96 deterministic <code>audit_trail</code> rule IDs, full CVSS v4.0 MacroVector equations, or the Draft 2020-12 JSON Schema? Dive into the repository documentation:</p>
+          <h2>7. Operational Doctrine, Operator Wiki, Formal Standard &amp; Security</h2>
+          <p>Looking for our core operational assumptions and <code>t_0</code> OODA clock doctrine, full CVSS v4.0 MacroVector equations, or the Draft 2020-12 JSON Schema? Dive into the repository documentation:</p>
           <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;">
-            <a class="btn btn-primary" href="https://github.com/ThatRetiredDude/delta-t/wiki" target="_blank" rel="noopener noreferrer">GitHub Operator Wiki ↗</a>
+            <a class="btn btn-primary" href="https://github.com/ThatRetiredDude/delta-t/blob/main/DOCTRINE.md" target="_blank" rel="noopener noreferrer">DOCTRINE.md ↗</a>
+            <a class="btn btn-secondary" href="https://github.com/ThatRetiredDude/delta-t/wiki" target="_blank" rel="noopener noreferrer">GitHub Operator Wiki ↗</a>
             <a class="btn btn-secondary" href="https://github.com/ThatRetiredDude/delta-t/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer">SPEC.md ↗</a>
             <a class="btn btn-secondary" href="https://github.com/ThatRetiredDude/delta-t/blob/main/schemas/carver-v-1.0.schema.json" target="_blank" rel="noopener noreferrer">JSON Schema ↗</a>
             <a class="btn btn-secondary" href="https://github.com/ThatRetiredDude/delta-t/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md ↗</a>

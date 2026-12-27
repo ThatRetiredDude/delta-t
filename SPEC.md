@@ -1,9 +1,10 @@
-# Δt / CARVER-V/MT Specification (`v1.1-draft`, pre-release `0.4.3`)
+# Δt / CARVER-V/MT Specification (`v1.1-draft`, pre-release `0.4.4`)
 
 **Status:** Pre-Beta Draft Specification (`carver-v/1.1-draft`)
 **Author:** ThatRetiredDude
 **License:** Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
-**Reference Implementation:** `delta-t` (`0.4.3`, zero-dependency Python stdlib)
+**Reference Implementation:** `delta-t` (`0.4.4`, zero-dependency Python stdlib)
+**Operational Doctrine & Assumptions:** [`DOCTRINE.md`](DOCTRINE.md)
 **JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json) (`schema_version = "carver-v/1.1-draft"`)
 
 ---
@@ -112,7 +113,7 @@ Adversary tempo $T_A = (A + V + R_z) / 3 \in [1.0, 5.0]$ (bounded when physical/
 - $T_A = 4.0 \to 240\text{m}$ (`4h`)
 - $T_A = 5.0 \to 60\text{m}$ (`1h`)
 
-If `kev_ransomware` is confirmed with $A \ge 4$, $\tau_A \le 15\text{m}$ ($\le 30\text{m}$ when $A = 3$). If `in_kev` or `CVSS E:A` with $A \ge 4$, $\tau_A \le 30\text{m}$. If `has_poc` or `CVSS E:P` with $A \ge 4$, $\tau_A \le 120\text{m}$.
+If `contact_observed` is asserted (an exploit attempt observed in local/perimeter telemetry — even if blocked or unsuccessful — or `--clock-origin contact-observed`), $\tau_A$ collapses immediately regardless of CISA KEV status: $\tau_A \le 15\text{m}$ when $A \ge 4$, $\tau_A \le 30\text{m}$ when $A = 3$, and $\tau_A \le 60\text{m}$ when $A \le 2$ (using existing pinned ladder/cap constants so the discrete cardinality remains `18` `τ_A` / `86` `Δt` states). Otherwise, if `kev_ransomware` is confirmed with $A \ge 4$, $\tau_A \le 15\text{m}$ ($\le 30\text{m}$ when $A = 3$). If `in_kev` or `CVSS E:A` with $A \ge 4$, $\tau_A \le 30\text{m}$. If `has_poc` or `CVSS E:P` with $A \ge 4$, $\tau_A \le 120\text{m}$. Every assessment records `delta_t.contact_observed` (`boolean`) and `delta_t.clock_origin` (`unknown | defect-introduction | private-discovery | public-disclosure | contact-observed`; see [`DOCTRINE.md`](DOCTRINE.md) §3–§4). Conflicting inputs (`clock_origin="contact-observed"` with `contact_observed=False`) MUST fail closed (`ValueError` / HTTP 400).
 
 Deterministic **telemetry-completeness sensitivity bounds** (`tempo_band_min_minutes`, `tempo_band_max_minutes`, `tempo_band_human`) scale $\tau_A$ and $\tau_D$ by `telemetry_confidence` (`high`: $\pm 25\%$, `medium`: $\pm 40\%$, `low`: $\pm 60\%$). These are **deterministic sensitivity spreads**, NOT statistically calibrated 10th/90th percentiles. *(Deprecated `0.3.x` compatibility aliases `delta_t_p10_minutes`, `delta_t_p90_minutes`, and `delta_t_ci_human` were removed in `v0.4.0`.)*
 
@@ -172,13 +173,13 @@ Every assessment JSON payload MUST separate role-neutral SSVC decisions from CIS
 - `carver_v.ssvc_decision` *(always populated)*: Role-neutral SSVC decision (`ACT | ATTEND | TRACK* | TRACK` for `coordinator`; `IMMEDIATE | OUT-OF-CYCLE | SCHEDULED | DEFER` for `deployer`).
 - `carver_v.gov_cisa_ssvc_decision`: Strictly populated with `ACT | ATTEND | TRACK* | TRACK` when `ssvc_role == "coordinator"`, and strictly **`null`** when `ssvc_role == "deployer"` (CERT/CC Deployer verbs MUST NEVER be emitted under `gov_cisa_ssvc_decision`).
 - `carver_v.ssvc_decision_tree.input_provenance`: Per-factor provenance object recording how each SSVC decision point was derived:
-  - Coordinator keys: `exploitation_source` (`cisa_kev | cvss_exploit_maturity | confirmed_poc | epss_inferred | default_none`), `automatable_source` (`cvss4_au | carver_inferred`), `technical_impact_source` (`cvss_cia_inferred | carver_inferred`), `mission_wellbeing_source` (`mission_tier_inferred | cvss4_safety_inferred | carver_c_inferred`).
+  - Coordinator keys: `exploitation_source` (`operator_contact_observed | cisa_kev | cvss_exploit_maturity | confirmed_poc | epss_inferred | default_none`), `automatable_source` (`cvss4_au | carver_inferred`), `technical_impact_source` (`cvss_cia_inferred | carver_inferred`), `mission_wellbeing_source` (`mission_tier_inferred | cvss4_safety_inferred | carver_c_inferred`).
   - Deployer keys: `exploitation_source`, `exposure_source` (`operator_explicit | system_exposure_flag | cvss_av_inferred | default_open`), `automatable_source`, `safety_impact_source` (`operator_explicit | cvss4_safety_assumed_critical | default_negligible_unverified`), `mission_impact_source` (`operator_explicit | mission_tier_inferred | carver_c_inferred`), and `human_impact_source` (`certcc_human_impact_1_0_0`).
   - Whenever FIRST EPSS thresholds (`>= 0.70` → `active`, `>= 0.15` → `poc`) drive `exploitation`, `exploitation_source = "epss_inferred"` MUST be emitted alongside an explicit audit entry clarifying that EPSS is a population exploitation-activity prior rather than confirmed active exploitation or PoC.
 
 ### 6.2 CISA Coordinator / Federal Tree (`--ssvc-role coordinator`, default — 36 rows)
 Source: `cisa_coordinator_2_0_3.json` (`ACT` | `ATTEND` | `TRACK*` | `TRACK`) across 4 decision points:
-- **Exploitation (`active` | `poc` | `none`):** `active` = CISA KEV (`cisa_kev`), `CVSS E:A` (`cvss_exploit_maturity`), or `EPSS >= 0.70` (`epss_inferred`); `poc` = confirmed PoC (`confirmed_poc`), `CVSS E:P` (`cvss_exploit_maturity`), or `EPSS >= 0.15` (`epss_inferred`); else `none` (`default_none`).
+- **Exploitation (`active` | `poc` | `none`):** `active` = operator-observed exploit attempt (`--contact-observed`, `operator_contact_observed`, even if blocked/unsuccessful), CISA KEV (`cisa_kev`), `CVSS E:A` (`cvss_exploit_maturity`), or `EPSS >= 0.70` (`epss_inferred`); `poc` = confirmed PoC (`confirmed_poc`), `CVSS E:P` (`cvss_exploit_maturity`), or `EPSS >= 0.15` (`epss_inferred`); else `none` (`default_none`).
 - **Automatable (`yes` | `no`):** Explicit `CVSS 4.0 AU:Y/N` (`cvss4_au`), else `yes` iff `A >= 4`, `V >= 4`, `Rz >= 4` (`carver_inferred`).
 - **Technical Impact (`total` | `partial`):** `total` = (`C:H` & `I:H`), high-impact scope/subsequent change (`CVSS 3.x S:C` with `C:H` or `I:H`, or `CVSS 4.0 SC:H`, `SI:H`, `MSI:S`, or `MSA:S`), `R >= 5`, or (`E >= 5` & `R >= 4`). Minor client-side `S:C/C:L/I:L/A:N` XSS/Open Redirect and pure-availability subsequent impact (`S:C/C:N/I:N/A:H` or `SC:N/SI:N/SA:H` without `MSI:S`/`MSA:S` safety impact) stay `partial`.
 - **Mission & Well-Being (`high` | `medium` | `low`):** `low` for `sandbox` (unless physical safety impact); `high` for `hvasset`, `safety_impact`, or `C >= 5`; else `medium` (`C >= 3`) or `low`.

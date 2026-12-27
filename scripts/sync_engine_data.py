@@ -100,6 +100,7 @@ def render_engine_data_mjs() -> str:
     cisa_ssvc = _tuple_table_to_dict(model.CISA_SSVC_TABLE)
     certcc_deployer = _tuple_table_to_dict(model.CERTCC_DEPLOYER_TABLE)
     certcc_human_impact = _tuple_table_to_dict(model.CERTCC_HUMAN_IMPACT_TABLE)
+    clock_origin_values = list(model.CLOCK_ORIGIN_VALUES)
 
     lines = [
         "// SPDX-License-Identifier: Apache-2.0",
@@ -118,6 +119,7 @@ def render_engine_data_mjs() -> str:
         f"export const CISA_SSVC_TABLE = {_compact_json(cisa_ssvc)};",
         f"export const CERTCC_DEPLOYER_TABLE = {_compact_json(certcc_deployer)};",
         f"export const CERTCC_HUMAN_IMPACT_TABLE = {_compact_json(certcc_human_impact)};",
+        f"export const CLOCK_ORIGIN_VALUES = {_compact_json(clock_origin_values)};",
         "",
     ]
     return "\n".join(lines)

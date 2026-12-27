@@ -7,6 +7,11 @@
 
 ## Master Table of Contents
 
+0. **[00 — Operational Doctrine, Core Assumptions & When the OODA Clock Starts ($t_0$)](00-Doctrine-Assumptions-and-OODA-Clock.md)**
+   - [0.1 What Δt Is — and What It Is Not](00-Doctrine-Assumptions-and-OODA-Clock.md#01-what-δt-is--and-what-it-is-not)
+   - [0.2 Seven Core Operational Assumptions (Intelligence Realism)](00-Doctrine-Assumptions-and-OODA-Clock.md#02-seven-core-operational-assumptions-intelligence-realism)
+   - [0.3 When Does the OODA Clock Actually Start? ($t_0$ Regimes & Unsuccessful Attack = Contact)](00-Doctrine-Assumptions-and-OODA-Clock.md#03-when-does-the-ooda-clock-actually-start-t_0-regimes)
+   - [0.4 CLI & Edge API Examples (`--contact-observed`, `--clock-origin`)](00-Doctrine-Assumptions-and-OODA-Clock.md#04-cli--edge-api-examples)
 1. **[01 — Quickstart Guide (5 Minutes to First Triage)](01-Quickstart-Guide.md)**
    - [1.1 Installation & Zero-Dependency Guarantee](01-Quickstart-Guide.md#11-installation--zero-dependency-guarantee)
    - [1.2 Live CVE / GHSA Point-and-Shoot Assessment](01-Quickstart-Guide.md#12-live-cve--ghsa-point-and-shoot-assessment)
@@ -41,12 +46,12 @@
    - [4.3 SARIF v2.1.0 & GitHub Code Scanning Integration](04-CI-CD-Batch-and-Cloudflare-Companion.md#43-sarif-v210--github-code-scanning-integration)
    - [4.4 Multi-Scanner Batch Ingestion & `devDependency` Reachability Pruning](04-CI-CD-Batch-and-Cloudflare-Companion.md#44-multi-scanner-batch-ingestion--devdependency-reachability-pruning)
    - [4.5 Optional Cloudflare Edge Companion (`D1`, Private `R2` Vault, SVG Badges & `428,094`-Entry Explorer)](04-CI-CD-Batch-and-Cloudflare-Companion.md#45-optional-cloudflare-edge-companion)
-5. **[05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All 96 Audit Rule IDs)](05-CLI-Env-and-Rule-Index.md)**
+5. **[05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All Audit Rule IDs)](05-CLI-Env-and-Rule-Index.md)**
    - [5.1 A–Z Concept & Terminology Index](05-CLI-Env-and-Rule-Index.md#51-az-concept--terminology-index)
    - [5.2 Complete CLI Subcommand & Flag Reference](05-CLI-Env-and-Rule-Index.md#52-complete-cli-subcommand--flag-reference)
    - [5.3 Complete `.env` & Environment Variable Reference](05-CLI-Env-and-Rule-Index.md#53-complete-env--environment-variable-reference)
    - [5.4 Exit Code Reference (`0`–`3`)](05-CLI-Env-and-Rule-Index.md#54-exit-code-reference-03)
-   - [5.5 Complete `audit_trail` Rule ID Index (All 96 Deterministic Rules)](05-CLI-Env-and-Rule-Index.md#55-complete-audit_trail-rule-id-index-all-96-deterministic-rules)
+   - [5.5 Complete `audit_trail` Rule ID Index](05-CLI-Env-and-Rule-Index.md#55-complete-audit_trail-rule-id-index)
 
 ---
 

@@ -71,6 +71,14 @@ inputs:
     description: "Explicitly flag deterministic PoC / exploit availability ('true' or 'false')."
     required: false
     default: ""
+  contact-observed:
+    description: "Explicitly flag an observed exploit attempt in local/perimeter telemetry ('true' or 'false', even if blocked/unsuccessful)."
+    required: false
+    default: ""
+  clock-origin:
+    description: "Record OODA clock-start regime: unknown | defect-introduction | private-discovery | public-disclosure | contact-observed."
+    required: false
+    default: ""
   waf:
     description: "Explicitly confirm edge WAF / gateway / feature-flag guardrail capability ('true' or 'false')."
     required: false
@@ -241,6 +249,8 @@ runs:
         INPUT_EPSS: ${{ inputs.epss }}
         INPUT_KEV: ${{ inputs.kev }}
         INPUT_POC: ${{ inputs.poc }}
+        INPUT_CONTACT_OBSERVED: ${{ inputs.contact-observed }}
+        INPUT_CLOCK_ORIGIN: ${{ inputs.clock-origin }}
         INPUT_WAF: ${{ inputs.waf }}
         INPUT_KEV_FILE: ${{ inputs.kev-file }}
         INPUT_INTEL_MIRROR: ${{ inputs.intel-mirror }}
