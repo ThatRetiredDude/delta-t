@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from ._version import __version__
 from .code_inspector import _is_sample_or_cookbook_name, normalize_dep_tokens
+from .config import DeltaTConfig, load_delta_t_config
 from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss
 from .cwe import CWEProfile, get_cwe_profile
 from .intel import AdvisoryIntel, enrich_advisory
@@ -15,6 +16,7 @@ from .vrt import VRTProfile, resolve_vrt
 from .model import (
     AuditEntry,
     CarverVScore,
+    MT_EVIDENCE_LEVELS,
     MT_TAU_D_MINUTES,
     MitigationTempo,
     SSVCInputs,
@@ -143,6 +145,7 @@ class AutoAssessment:
                 "label": mt.label,
                 "est_80pct_minutes": mt.est_80pct_minutes,
                 "eta": mt.eta,
+                "evidence_level": mt.evidence_level,
                 "overlay_mode": self.mt_overlay_mode,
                 "cvss_plus_mt_vector": self.standalone_cvss_with_mt,
                 "mt_overlay": self.mt_overlay,
@@ -208,20 +211,41 @@ def assess_vulnerability(
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
     intel_mirror: Optional[str] = None,
-    ssvc_role: str = "coordinator",        # coordinator | deployer | deployer-legacy
+    ssvc_role: str = "coordinator",        # coordinator | deployer
     safety_impact: str = "auto",           # auto | none | negligible | minor | marginal | major | critical | catastrophic
     ssvc_exposure: str = "auto",           # auto | small | controlled | open
+    tau_d_minutes: Optional[float] = None, # Explicit measured defender containment latency override (minutes)
+    mt_evidence_level: Optional[str] = None,  # static | configured | tested | operational-measured | effectiveness-verified
+    config_path: Optional[str] = None,     # Optional explicit .delta-t.toml path (auto-discovered in local repo if omitted)
+    tau_d_ladder: Optional[Dict[int, float]] = None,  # Optional custom MT 1..5 -> minutes anchor overrides
     offline: bool = False,
     use_cache: bool = True,
     precollected_repo: Optional[RepoTelemetry] = None,
 ) -> AutoAssessment:
     """Compute Δt + CARVER-V/MT with line-by-line auditability, anti-gaming invariants, and live enrichment."""
-    import sys as _sys
+    cfg: DeltaTConfig = load_delta_t_config(config_path=config_path, repo_root=repo_target)
+
+    # Apply .delta-t.toml defaults only where caller left default/None
+    eff_ssvc_role = cfg.ssvc_role if (ssvc_role == "coordinator" and cfg.ssvc_role) else ssvc_role
+    eff_safety = cfg.safety_impact if (safety_impact == "auto" and cfg.safety_impact) else safety_impact
+    eff_ssvc_exp = cfg.ssvc_exposure if (ssvc_exposure == "auto" and cfg.ssvc_exposure) else ssvc_exposure
+    eff_tau_d_override = tau_d_minutes if tau_d_minutes is not None else cfg.tau_d_minutes
+    eff_evidence_override = mt_evidence_level if mt_evidence_level is not None else cfg.mt_evidence_level
+    eff_ladder: Dict[int, float] = {**cfg.tau_d_ladder, **(tau_d_ladder or {})}
+    eff_eta = cfg.eta if cfg.eta is not None else 0.80
 
     if epss is not None:
         epss_f = float(epss)
         if not (math.isfinite(epss_f) and 0.0 <= epss_f <= 1.0):
             raise ValueError(f"EPSS probability must be finite and in [0.0, 1.0], got {epss!r}")
+    if eff_tau_d_override is not None:
+        td_f = float(eff_tau_d_override)
+        if not (math.isfinite(td_f) and 0.0 < td_f <= 525600.0):
+            raise ValueError(f"tau_d_minutes must be finite and in (0, 525600], got {eff_tau_d_override!r}")
+    if eff_evidence_override is not None and eff_evidence_override not in MT_EVIDENCE_LEVELS:
+        raise ValueError(
+            f"Invalid mt_evidence_level: {eff_evidence_override!r} (expected one of {', '.join(MT_EVIDENCE_LEVELS)})"
+        )
     if asset_type not in ("auto", "service", "library", "infra", "cli"):
         raise ValueError(f"Invalid asset_type: {asset_type!r}")
     if exposure not in ("auto", "internet", "auth-internet", "internal", "airgapped"):
@@ -230,18 +254,16 @@ def assess_vulnerability(
         raise ValueError(f"Invalid mission_tier: {mission_tier!r}")
     if data_sensitivity not in ("auto", "secrets-pii", "regulated", "standard", "public"):
         raise ValueError(f"Invalid data_sensitivity: {data_sensitivity!r}")
-    if ssvc_role not in ("coordinator", "deployer", "deployer-legacy"):
-        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator', 'deployer', or 'deployer-legacy')")
-    if ssvc_exposure not in ("auto", "small", "controlled", "open"):
-        raise ValueError(f"Invalid ssvc_exposure: {ssvc_exposure!r} (expected 'auto', 'small', 'controlled', or 'open')")
-    if safety_impact != "auto":
+    if eff_ssvc_role not in ("coordinator", "deployer"):
+        raise ValueError(f"Invalid ssvc_role: {eff_ssvc_role!r} (expected 'coordinator' or 'deployer')")
+    if eff_ssvc_exp not in ("auto", "small", "controlled", "open"):
+        raise ValueError(f"Invalid ssvc_exposure: {eff_ssvc_exp!r} (expected 'auto', 'small', 'controlled', or 'open')")
+    if eff_safety != "auto":
         from .model import normalize_safety_impact
-        normalize_safety_impact(safety_impact)
-    if ssvc_role == "deployer-legacy":
-        _sys.stderr.write(
-            "[delta-t DEPRECATION] --ssvc-role deployer-legacy uses the deprecated 0.3.x 36-row custom table "
-            "and will be removed in 0.4.0; migrate to --ssvc-role deployer (authentic 72-row CERT/CC Deployer v1.0.0).\n"
-        )
+        normalize_safety_impact(eff_safety)
+    ssvc_role = eff_ssvc_role
+    safety_impact = eff_safety
+    ssvc_exposure = eff_ssvc_exp
 
     vrt_prof: Optional[VRTProfile] = resolve_vrt(vrt) if vrt else None
 
@@ -843,7 +865,45 @@ def assess_vulnerability(
         _log("MT_mitigation_tempo", "MT-CVSS4-REH", "CVSS 4.0 Provider Response Effort=High (RE:H)", "cap=3", "cvss4")
 
     mt_score = _clamp(mt_points)
-    tau_d_minutes = MT_TAU_D_MINUTES[mt_score]
+    resolved_tau_d: float = float(MT_TAU_D_MINUTES[mt_score])
+    if eff_tau_d_override is not None:
+        resolved_tau_d = float(eff_tau_d_override)
+        _log(
+            "MT_mitigation_tempo",
+            "MT-OPERATIONAL-TAU-D",
+            f"Operator-measured defender latency override (--tau-d-minutes / .delta-t.toml): {resolved_tau_d:g}m",
+            f"tau_d={resolved_tau_d:g}m",
+            "operator",
+        )
+    elif mt_score in eff_ladder:
+        resolved_tau_d = float(eff_ladder[mt_score])
+        _log(
+            "MT_mitigation_tempo",
+            "MT-CONFIG-LADDER",
+            f"Custom .delta-t.toml tau_d_ladder[MT:{mt_score}] anchor: {resolved_tau_d:g}m",
+            f"tau_d={resolved_tau_d:g}m",
+            "config",
+        )
+
+    if eff_evidence_override is not None:
+        resolved_evidence = eff_evidence_override
+        _log(
+            "MT_mitigation_tempo",
+            "MT-EVIDENCE-DECLARED",
+            f"Operator-declared MT evidence tier: {resolved_evidence}",
+            f"evidence={resolved_evidence}",
+            "operator",
+        )
+    elif eff_tau_d_override is not None or mt_score in eff_ladder:
+        resolved_evidence = "operational-measured"
+    elif tel.has_ci_test_execution and tel.has_automated_tests and matched_guards:
+        resolved_evidence = "tested"
+    elif matched_guards or has_waf_or_flag is True:
+        resolved_evidence = "configured"
+    else:
+        resolved_evidence = "static"
+
+    tau_d_minutes_eff: float = resolved_tau_d
     guardrail_type = {
         5: "autonomous-guardrail",
         4: "rapid-ci-hotfix",
@@ -953,7 +1013,7 @@ def assess_vulnerability(
     # --- 9. UNIFIED Δt / ρ / λ_A / η OODA METRICS ---
     ooda = compute_ooda_metrics(
         mt_score=mt_score,
-        tau_d_minutes=tau_d_minutes,
+        tau_d_minutes=tau_d_minutes_eff,
         accessibility=a_score,
         vulnerability=v_score,
         recognizability=rz_score,
@@ -962,17 +1022,18 @@ def assess_vulnerability(
         has_poc=effective_poc,
         exploit_maturity=cvss_parsed.exploit_maturity,
         epss=effective_epss,
-        eta=0.80,
+        eta=eff_eta,
         telemetry_confidence=tel.telemetry_confidence,
     )
 
     tempo = MitigationTempo(
         score=mt_score,
-        est_80pct_minutes=tau_d_minutes,
+        est_80pct_minutes=int(round(tau_d_minutes_eff)) if float(tau_d_minutes_eff).is_integer() else round(tau_d_minutes_eff, 1),
         guardrail_type=guardrail_type,
         recommended_80pct_action=cwe_prof.fast_guardrail_hint,
         matched_guardrails=tuple(matched_guards),
-        eta=0.80,
+        eta=eff_eta,
+        evidence_level=resolved_evidence,
     )
     carver_score = CarverVScore(
         criticality=c_score,
@@ -1029,6 +1090,9 @@ def assess_vulnerability(
             "ssvc_role": ssvc_role,
             "safety_impact": safety_impact,
             "ssvc_exposure": ssvc_exposure,
+            "mt_evidence_level": resolved_evidence,
+            "tau_d_override_minutes": eff_tau_d_override,
+            "config_source": cfg.source_path,
             "offline": offline,
         },
     )

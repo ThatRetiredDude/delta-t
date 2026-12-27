@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.3.5 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.4.0 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CERTCC_DEPLOYER_TABLE,
   CERTCC_HUMAN_IMPACT_TABLE,
-  CISA_SSVC_DEPLOYER_LEGACY_TABLE,
   CISA_SSVC_TABLE,
   CVSS4_LEVELS,
   CVSS4_LOOKUP,
@@ -581,9 +580,6 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
         p_exploitation_activity_14d_guarded: 1,
         modeled_14d_exposure_reduction: 0,
         assumption_note: survNote,
-        p_breach_14d_unmitigated: 1,
-        p_breach_14d_guarded: 1,
-        relative_14d_risk_reduction: 0,
       };
     } else if (epss === 0) {
       survival = {
@@ -592,9 +588,6 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
         p_exploitation_activity_14d_guarded: 0,
         modeled_14d_exposure_reduction: 0,
         assumption_note: survNote,
-        p_breach_14d_unmitigated: 0,
-        p_breach_14d_guarded: 0,
-        relative_14d_risk_reduction: 0,
       };
     } else {
       const lamMin = -Math.log(1 - epss) / 43200.0;
@@ -610,9 +603,6 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
         p_exploitation_activity_14d_guarded: pGuardVal,
         modeled_14d_exposure_reduction: relRed,
         assumption_note: survNote,
-        p_breach_14d_unmitigated: pUnmit,
-        p_breach_14d_guarded: pGuardVal,
-        relative_14d_risk_reduction: relRed,
       };
     }
   }
@@ -629,9 +619,6 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
     tempo_band_min_minutes: Number(p10.toFixed(1)),
     tempo_band_max_minutes: Number(p90.toFixed(1)),
     tempo_band_human: bandHuman,
-    delta_t_p10_minutes: Number(p10.toFixed(1)),
-    delta_t_p90_minutes: Number(p90.toFixed(1)),
-    delta_t_ci_human: bandHuman,
     telemetry_confidence: confidence,
     kev_ransomware: Boolean(kev_ransomware),
     rho: Number(rho.toFixed(3)),
@@ -832,8 +819,8 @@ async function runEdgeAssessment(params, env) {
   const rawRole = params.ssvc_role === undefined || params.ssvc_role === null || String(params.ssvc_role).trim() === ""
     ? "coordinator"
     : String(params.ssvc_role).trim().toLowerCase();
-  if (rawRole !== "coordinator" && rawRole !== "deployer" && rawRole !== "deployer-legacy") {
-    throw new Error("Invalid ssvc_role (expected 'coordinator', 'deployer', or 'deployer-legacy')");
+  if (rawRole !== "coordinator" && rawRole !== "deployer") {
+    throw new Error("Invalid ssvc_role (expected 'coordinator' or 'deployer')");
   }
   const ssvcRole = rawRole;
 
@@ -1051,19 +1038,6 @@ async function runEdgeAssessment(params, env) {
       decision: ssvc,
       coordinator_equivalent: ownGet(SSVC_COORDINATOR_EQUIVALENT, ssvc) || "TRACK",
     };
-  } else if (ssvcRole === "deployer-legacy") {
-    ssvcTreeId = "legacy_deployer_0_3_x_deprecated";
-    ssvc = ownGet(CISA_SSVC_DEPLOYER_LEGACY_TABLE, `${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`) || "TRACK";
-    ssvcTree = {
-      role: ssvcRole,
-      tree_id: ssvcTreeId,
-      exploitation: ssvcExp,
-      automatable: ssvcAuto,
-      technical_impact: ssvcTech,
-      mission_wellbeing: ssvcMiss,
-      decision: ssvc,
-      deprecated: true,
-    };
   } else {
     ssvcTreeId = "cisa_coordinator_2_0_3";
     ssvc = ownGet(CISA_SSVC_TABLE, `${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`) || "TRACK";
@@ -1101,7 +1075,7 @@ async function runEdgeAssessment(params, env) {
 
   return {
     schema_version: "carver-v/1.0-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.5" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.0" },
     target_repo: repo.full_name,
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
@@ -1622,7 +1596,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.3.5",
+          version: env.APP_VERSION || "0.4.0",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,

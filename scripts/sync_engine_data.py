@@ -7,7 +7,7 @@ Guarantees exact Python <-> Cloudflare Edge parity for:
   - 207-CWE guardrail feasibility & axis prior profiles
   - 32 Bugcrowd VRT CLI presets (27 classes + 5 priority tiers P1-P5) & aliases
   - Official CISA Coordinator v2.0.3 (36 rows), CERT/CC Deployer v1.0.0 (72 rows),
-    CERT/CC Human Impact v1.0.0 (16 rows), and deprecated 0.3.x deployer-legacy table (MIT SEI-style)
+    and CERT/CC Human Impact v1.0.0 (16 rows) (MIT SEI-style)
 
 Usage:
   PYTHONPATH=src python3 scripts/sync_engine_data.py           # regenerate engine_data.mjs
@@ -96,11 +96,10 @@ def render_engine_data_mjs() -> str:
         norm_target = target_key.strip().upper().replace(" ", "_").replace("-", "_")
         vrt_aliases[norm_alias] = norm_target
 
-    # 4. Official CERT/CC SSVC tables (plus deprecated 0.3.x legacy table)
+    # 4. Official CERT/CC SSVC tables (two authentic vendored trees + Human Impact composite)
     cisa_ssvc = _tuple_table_to_dict(model.CISA_SSVC_TABLE)
     certcc_deployer = _tuple_table_to_dict(model.CERTCC_DEPLOYER_TABLE)
     certcc_human_impact = _tuple_table_to_dict(model.CERTCC_HUMAN_IMPACT_TABLE)
-    legacy_deployer = _tuple_table_to_dict(model.CISA_SSVC_DEPLOYER_LEGACY_TABLE)
 
     lines = [
         "// SPDX-License-Identifier: Apache-2.0",
@@ -119,7 +118,6 @@ def render_engine_data_mjs() -> str:
         f"export const CISA_SSVC_TABLE = {_compact_json(cisa_ssvc)};",
         f"export const CERTCC_DEPLOYER_TABLE = {_compact_json(certcc_deployer)};",
         f"export const CERTCC_HUMAN_IMPACT_TABLE = {_compact_json(certcc_human_impact)};",
-        f"export const CISA_SSVC_DEPLOYER_LEGACY_TABLE = {_compact_json(legacy_deployer)};",
         "",
     ]
     return "\n".join(lines)

@@ -29,7 +29,8 @@ from .sarif import assessment_to_sarif, assessments_to_sarif
 
 _SSVC_RANK = dict(SSVC_DECISION_RANK)
 _FAIL_ON_CHOICES = ["ACT", "ATTEND", "TRACK*", "TRACK", "IMMEDIATE", "OUT-OF-CYCLE", "SCHEDULED", "DEFER"]
-_SSVC_ROLE_CHOICES = ["coordinator", "deployer", "deployer-legacy"]
+_SSVC_ROLE_CHOICES = ["coordinator", "deployer"]
+_MT_EVIDENCE_CHOICES = ["static", "configured", "tested", "operational-measured", "effectiveness-verified"]
 _SAFETY_IMPACT_CHOICES = ["auto", "none", "negligible", "minor", "marginal", "major", "critical", "catastrophic"]
 _SSVC_EXPOSURE_CHOICES = ["auto", "small", "controlled", "open"]
 _TEMPO_RANK = {"INSIDE": 1, "CONTESTED": 2, "BEHIND": 3}
@@ -295,7 +296,7 @@ def _render_batch_markdown(batch: BatchAssessment) -> str:
         rows.append(
             f"| {idx} | `{fid}` | `{a.cwe.cwe_id}` | `{a.cvss.base_score:.1f}` | "
             f"`{cv.raw_total}/30` | `MT:{cv.mitigation_tempo.score}` | "
-            f"`{cv.ooda.delta_t_human}` (`{cv.ooda.delta_t_ci_human}`) | `{cv.ooda.status}` | {ssvc_cell} |"
+            f"`{cv.ooda.delta_t_human}` (`{cv.ooda.tempo_band_human}`) | `{cv.ooda.status}` | {ssvc_cell} |"
         )
     return "\n".join(rows)
 
@@ -613,7 +614,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--ssvc-role",
         choices=_SSVC_ROLE_CHOICES,
         default="coordinator",
-        help="SSVC decision tree stakeholder role: coordinator (CISA v2.0.3, default), deployer (CERT/CC 72-row v1.0.0), or deployer-legacy (deprecated 0.3.x).",
+        help="SSVC decision tree stakeholder role: coordinator (CISA v2.0.3, default) or deployer (CERT/CC 72-row v1.0.0).",
     )
     p_assess.add_argument(
         "--safety-impact",
@@ -626,6 +627,24 @@ def build_parser() -> argparse.ArgumentParser:
         choices=_SSVC_EXPOSURE_CHOICES,
         default="auto",
         help="Explicit CERT/CC SSVC Deployer System Exposure (small|controlled|open; default: auto).",
+    )
+    p_assess.add_argument(
+        "--tau-d-minutes",
+        type=float,
+        default=None,
+        help="Override ordinal MT anchor with measured defender containment latency in minutes (sets mt_evidence_level=operational-measured).",
+    )
+    p_assess.add_argument(
+        "--mt-evidence-level",
+        choices=_MT_EVIDENCE_CHOICES,
+        default=None,
+        help="Declare Mitigation Tempo evidence tier (static|configured|tested|operational-measured|effectiveness-verified).",
+    )
+    p_assess.add_argument(
+        "--config",
+        dest="config_path",
+        default=None,
+        help="Path to optional .delta-t.toml config file (auto-discovered in local repo root if omitted).",
     )
     p_assess.add_argument("--sarif-out", default=None, help="Write SARIF v2.1.0 report to this file path in addition to stdout.")
     p_assess.add_argument("--vex-out", default=None, help="Write OpenVEX v0.2.0 JSON document to this file path.")
@@ -679,10 +698,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--ssvc-role",
         choices=_SSVC_ROLE_CHOICES,
         default="coordinator",
-        help="SSVC decision tree stakeholder role: coordinator (CISA v2.0.3, default), deployer (CERT/CC 72-row v1.0.0), or deployer-legacy (deprecated 0.3.x).",
+        help="SSVC decision tree stakeholder role: coordinator (CISA v2.0.3, default) or deployer (CERT/CC 72-row v1.0.0).",
     )
     p_batch.add_argument("--safety-impact", choices=_SAFETY_IMPACT_CHOICES, default="auto")
     p_batch.add_argument("--ssvc-exposure", choices=_SSVC_EXPOSURE_CHOICES, default="auto")
+    p_batch.add_argument("--tau-d-minutes", type=float, default=None)
+    p_batch.add_argument("--mt-evidence-level", choices=_MT_EVIDENCE_CHOICES, default=None)
+    p_batch.add_argument("--config", dest="config_path", default=None)
     p_batch.add_argument("--sarif-out", default=None, help="Write combined multi-finding SARIF v2.1.0 report.")
     p_batch.add_argument("--vex-out", default=None, help="Write combined OpenVEX v0.2.0 JSON document.")
     p_batch.add_argument("--html-out", default=None, help="Write self-contained executive HTML triage report.")
@@ -759,7 +781,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--ssvc-role",
         choices=_SSVC_ROLE_CHOICES,
         default="coordinator",
-        help="SSVC decision tree stakeholder role: coordinator (default), deployer (CERT/CC 72-row v1.0.0), or deployer-legacy (deprecated 0.3.x).",
+        help="SSVC decision tree stakeholder role: coordinator (default) or deployer (CERT/CC 72-row v1.0.0).",
     )
     p_ing.add_argument(
         "--fuse-every",
@@ -895,6 +917,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 assess_kwargs["ssvc_role"] = args.ssvc_role
             assess_kwargs["safety_impact"] = args.safety_impact
             assess_kwargs["ssvc_exposure"] = args.ssvc_exposure
+            if args.tau_d_minutes is not None:
+                assess_kwargs["tau_d_minutes"] = args.tau_d_minutes
+            if args.mt_evidence_level is not None:
+                assess_kwargs["mt_evidence_level"] = args.mt_evidence_level
+            if args.config_path is not None:
+                assess_kwargs["config_path"] = args.config_path
             assessment = assess_vulnerability(**assess_kwargs)
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)
@@ -993,6 +1021,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 batch_kwargs["ssvc_role"] = args.ssvc_role
             batch_kwargs["safety_impact"] = args.safety_impact
             batch_kwargs["ssvc_exposure"] = args.ssvc_exposure
+            if args.tau_d_minutes is not None:
+                batch_kwargs["tau_d_minutes"] = args.tau_d_minutes
+            if args.mt_evidence_level is not None:
+                batch_kwargs["mt_evidence_level"] = args.mt_evidence_level
+            if args.config_path is not None:
+                batch_kwargs["config_path"] = args.config_path
             batch_res = assess_batch_report(**batch_kwargs)
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)

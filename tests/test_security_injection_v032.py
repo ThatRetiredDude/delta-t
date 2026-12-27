@@ -37,7 +37,7 @@ from delta_t.fusion import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FUSION_PATH = REPO_ROOT / "src" / "delta_t" / "fusion.py"
+FUSION_DIR = REPO_ROOT / "src" / "delta_t" / "fusion"
 WORKER_PATH = REPO_ROOT / "cloudflare-companion" / "src" / "worker.mjs"
 
 _LLM_ENV_KEYS = (
@@ -328,30 +328,39 @@ class TestSqlInjectionGuardsV032(unittest.TestCase):
                 conn.close()
 
     def test_sqli_py_static_no_runtime_values_interpolated_into_sql(self) -> None:
-        tree = ast.parse(FUSION_PATH.read_text(encoding="utf-8"))
+        fusion_files = sorted(FUSION_DIR.glob("*.py"))
+        self.assertGreater(len(fusion_files), 0)
         allowed_fstring_names = {"where_sql"}
         violations = []
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
-                continue
-            if node.func.attr not in ("execute", "executemany", "executescript") or not node.args:
-                continue
-            sql_arg = node.args[0]
-            if isinstance(sql_arg, ast.Constant) and isinstance(sql_arg.value, str):
-                continue
-            if isinstance(sql_arg, ast.JoinedStr):
-                for part in sql_arg.values:
-                    if isinstance(part, ast.FormattedValue):
-                        if not (isinstance(part.value, ast.Name) and part.value.id in allowed_fstring_names):
-                            violations.append(f"line {node.lineno}: f-string interpolates {ast.unparse(part.value)}")
-                continue
-            violations.append(f"line {node.lineno}: non-literal SQL ({type(sql_arg).__name__})")
-        self.assertEqual(violations, [])
+        for fpath in fusion_files:
+            src = fpath.read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=str(fpath))
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                    continue
+                if node.func.attr not in ("execute", "executemany", "executescript") or not node.args:
+                    continue
+                sql_arg = node.args[0]
+                if isinstance(sql_arg, ast.Constant) and isinstance(sql_arg.value, str):
+                    continue
+                if isinstance(sql_arg, ast.JoinedStr):
+                    for part in sql_arg.values:
+                        if isinstance(part, ast.FormattedValue):
+                            if not (isinstance(part.value, ast.Name) and part.value.id in allowed_fstring_names):
+                                violations.append(
+                                    f"{fpath.name}:{node.lineno}: f-string interpolates {ast.unparse(part.value)}"
+                                )
+                    continue
+                violations.append(f"{fpath.name}:{node.lineno}: non-literal SQL ({type(sql_arg).__name__})")
 
-        # where_sql must only ever be assigned from literal fragments joined with literals
-        src = FUSION_PATH.read_text(encoding="utf-8")
-        for m in re.finditer(r"clauses\.append\((.+?)\)\n", src):
-            self.assertRegex(m.group(1).strip(), r'^"[^"{}]*"$', f"non-literal SQL clause: {m.group(1)}")
+            # where_sql must only ever be assigned from literal fragments joined with literals
+            for m in re.finditer(r"clauses\.append\((.+?)\)\n", src):
+                self.assertRegex(
+                    m.group(1).strip(),
+                    r'^"[^"{}]*"$',
+                    f"non-literal SQL clause in {fpath.name}: {m.group(1)}",
+                )
+        self.assertEqual(violations, [])
 
 
 class TestEdgeSqlInjectionGuardsV032(unittest.TestCase):

@@ -1,9 +1,9 @@
-# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.3.5`)
+# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.4.0`)
 
 **Status:** Pre-Beta Draft Specification (`carver-v/1.0-draft`)
 **Author:** ThatRetiredDude
 **License:** Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
-**Reference Implementation:** `delta-t` (`0.3.5`, zero-dependency Python stdlib)
+**Reference Implementation:** `delta-t` (`0.4.0`, zero-dependency Python stdlib)
 **JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
 
 ---
@@ -82,16 +82,23 @@ All operational tempo math operates in **minutes** mapped onto hand-authored ord
 
 > **Model Provenance & Non-Stopwatch Disclosure:** `MT_TAU_D_MINUTES` and `_ADVERSARY_LADDER` are **hand-authored ordinal operational anchors**, NOT empirically fitted distributions of real-world exploitation or remediation times. Across all discrete `(A, V, Rz)` inputs and KEV/Ransomware/PoC overrides, the model produces exactly **`18` distinct `τ_A` values** (`14` without threat-intel overrides) and **`86` distinct `Δt` values** (`67` without overrides). `Δt` is an auditable ordinal tempo comparison rendered in human-readable time units — CLI and JSON outputs expose `adversary_tempo_index` (`T_A = mean(A, V, Rz)`) alongside `MT` so operators see the underlying ordinal inputs directly.
 
-### 4.1 Defender Time Constant ($\tau_D$)
-Mitigation Tempo (`MT`, `1`–`5`) maps deterministically to the estimated time to deploy an **$\eta = 0.80$ (80%) containment guardrail**:
+### 4.1 Defender Time Constant ($\tau_D$), 5-Tier Evidence Hierarchy & Org Calibration
+Mitigation Tempo (`MT`, `1`–`5`) maps deterministically to the estimated time to deploy an **$\eta = 0.80$ (80%) containment guardrail** (default ordinal anchor ladder, customizable per organization via `.delta-t.toml` `[tempo]` or `--tau-d-minutes`):
 
-| `MT` | Tier | $\tau_D$ (minutes) | Operational Meaning |
+| `MT` | Tier | Default $\tau_D$ (minutes) | Operational Meaning |
 | :---: | :--- | :---: | :--- |
 | **`5`** | Autonomous | `15` | Zero-human-gate WAF rule, feature-flag kill switch, gateway auth clamp, or automated secret rotation |
 | **`4`** | Rapid | `240` (4h) | Verified CI/CD test + canary hotfix rollout |
 | **`3`** | Standard | `2,880` (48h) | Normal human review & 24–72h engineering release |
 | **`2`** | Heavy | `14,400` (10d) | Multi-service dependency bump or coordinated schema migration |
 | **`1`** | Architectural | `43,200` (30d+) | Protocol, firmware, or hardware redesign |
+
+Because static code inspection cannot prove production containment effectiveness, every assessment reports an explicit 5-tier **`mt_evidence_level`** (`carver_v.mitigation_tempo.mt_evidence_level`):
+1. `inferred_default` — No verified repo CI/guardrail primitives or measured override (default fallback).
+2. `static_primitive` — Code/AST/workflow primitives detected statically (e.g., CI test runner, WAF/feature-flag config). Static inspection alone never exceeds `static_primitive`.
+3. `configured_verified` — Operator confirmed a CWE-relevant guardrail is configured on the affected path (`--waf` or `--mt-evidence-level configured_verified`).
+4. `operational_measured` — Operator supplied empirically measured org deployment latency (`--tau-d-minutes` or `.delta-t.toml` `[tempo].tau_d_ladder` / `tau_d_minutes`).
+5. `effectiveness_measured` — Operator supplied measured deployment latency **and** measured containment effectiveness (`eta` via `.delta-t.toml` or `--mt-evidence-level effectiveness_measured`).
 
 ### 4.2 Adversary Time Constant ($\tau_A$)
 Adversary tempo $T_A = (A + V + R_z) / 3 \in [1.0, 5.0]$ (bounded when physical/air-gapped $A = 1$ caps $T_A \le 2.0$, or $\le 3.0$ under confirmed active exploitation; local $A = 2$ caps $T_A \le 2.8$, or $\le 3.5$ if active) is interpolated log-linearly across the matching minute ladder:
@@ -103,7 +110,7 @@ Adversary tempo $T_A = (A + V + R_z) / 3 \in [1.0, 5.0]$ (bounded when physical/
 
 If `kev_ransomware` is confirmed with $A \ge 4$, $\tau_A \le 15\text{m}$ ($\le 30\text{m}$ when $A = 3$). If `in_kev` or `CVSS E:A` with $A \ge 4$, $\tau_A \le 30\text{m}$. If `has_poc` or `CVSS E:P` with $A \ge 4$, $\tau_A \le 120\text{m}$.
 
-Deterministic **telemetry-completeness sensitivity bounds** (`tempo_band_min_minutes`, `tempo_band_max_minutes`, `tempo_band_human`; deprecated `0.3.x` compatibility aliases: `delta_t_p10_minutes`, `delta_t_p90_minutes`, `delta_t_ci_human`) scale $\tau_A$ and $\tau_D$ by `telemetry_confidence` (`high`: $\pm 25\%$, `medium`: $\pm 40\%$, `low`: $\pm 60\%$). These are **deterministic sensitivity spreads**, NOT statistically calibrated 10th/90th percentiles.
+Deterministic **telemetry-completeness sensitivity bounds** (`tempo_band_min_minutes`, `tempo_band_max_minutes`, `tempo_band_human`) scale $\tau_A$ and $\tau_D$ by `telemetry_confidence` (`high`: $\pm 25\%$, `medium`: $\pm 40\%$, `low`: $\pm 60\%$). These are **deterministic sensitivity spreads**, NOT statistically calibrated 10th/90th percentiles. *(Deprecated `0.3.x` compatibility aliases `delta_t_p10_minutes`, `delta_t_p90_minutes`, and `delta_t_ci_human` were removed in `v0.4.0`.)*
 
 ### 4.3 Clock Margin ($\Delta t$) & Dimensionless Dominance Ratio ($\rho$)
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
@@ -117,11 +124,11 @@ $$\lambda_{\text{min}} = -\frac{\ln(1 - p)}{43{,}200\text{ min}} \qquad \lambda_
 JSON payloads report `survival.lambda_per_day` ($\text{day}^{-1}$). At the analytic boundary $p = 1.0$, $\lambda_A \to \infty$ (`lambda_per_day = null`), $P_{14\text{d}} = P_{\text{pre}} = P_{\text{guarded}} = 1.0$, and `modeled_14d_exposure_reduction = 0.0`.
 
 Over a 14-day CISA BOD 22-01 baseline window ($\tau_{\text{full}} = 20{,}160$ minutes):
-- Unmitigated 14-day exploitation-activity prior: $P_{14\text{d}} = 1 - e^{-\lambda_{\text{min}} \tau_{\text{full}}}$ (`p_exploitation_activity_14d_unmitigated`; deprecated `0.3.x` alias: `p_breach_14d_unmitigated`).
-- Pre-guardrail exposure prior (clamped to the 14-day window): $P_{\text{pre}} = 1 - e^{-\lambda_{\text{min}} \min(\tau_D, \tau_{\text{full}})}$ (`p_exploitation_activity_pre_guardrail`; deprecated `0.3.x` alias: `p_breach_pre_guardrail`).
-- Deploying an assumed $\eta = 0.80$ containment guardrail at $\tau_D$ yields piecewise-constant hazard exposure (`p_exploitation_activity_14d_guarded`; deprecated `0.3.x` alias: `p_breach_14d_guarded`):
+- Unmitigated 14-day exploitation-activity prior: $P_{14\text{d}} = 1 - e^{-\lambda_{\text{min}} \tau_{\text{full}}}$ (`p_exploitation_activity_14d_unmitigated`).
+- Pre-guardrail exposure prior (clamped to the 14-day window): $P_{\text{pre}} = 1 - e^{-\lambda_{\text{min}} \min(\tau_D, \tau_{\text{full}})}$ (`p_exploitation_activity_pre_guardrail`).
+- Deploying an assumed $\eta = 0.80$ containment guardrail at $\tau_D$ yields piecewise-constant hazard exposure (`p_exploitation_activity_14d_guarded`):
 $$P_{\text{guarded}} = 1 - \exp\!\Big(-\lambda_{\text{min}} \big[\min(\tau_D, \tau_{\text{full}}) + (1 - \eta)\max(0, \tau_{\text{full}} - \tau_D)\big]\Big)$$
-- Modeled 14-day exposure reduction: `modeled_14d_exposure_reduction` $= (P_{14\text{d}} - P_{\text{guarded}}) / P_{14\text{d}}$ (deprecated `0.3.x` alias: `relative_14d_risk_reduction`).
+- Modeled 14-day exposure reduction: `modeled_14d_exposure_reduction` $= (P_{14\text{d}} - P_{\text{guarded}}) / P_{14\text{d}}$. *(Deprecated `0.3.x` `p_breach_*` / `relative_14d_risk_reduction` aliases were removed in `v0.4.0`.)*
 
 > **Semantic Caveat (Population Prior vs. Asset Breach Probability):** Per FIRST.org, EPSS estimates the population-level probability of *observed exploitation activity* in the wild within 30 days — NOT the probability that a specific asset will be *successfully breached*. Constant-hazard exponential conversion is a transparent mathematical prior; for air-gapped (`A = 1`) or segmented enclaves it is strictly a conservative upper bound.
 
@@ -175,7 +182,7 @@ Sources: `deployer_patch_application_priority_1_0_0.json` (`IMMEDIATE` | `OUT-OF
 | **Mission Impact** (`ssvc:MI:2.0.0`: `degraded`, `mef_support_crippled`, `mef_failure`, `mission_failure`) | `--mission-tier` | `hvasset` → `mef_failure`; `prod` → `mef_support_crippled`; `internal` / `sandbox` → `degraded`; `auto` derives from `C` (`C >= 5` → `mef_failure`, `C >= 3` → `mef_support_crippled`, else `degraded`). |
 | **Human Impact** (`ssvc:HI:2.0.2`: `low`, `medium`, `high`, `very high`) | Composite `CERTCC_HUMAN_IMPACT_TABLE[(SI, MI)]` | Evaluated strictly via the 16-row CERT/CC `human_impact_1_0_0.json` table (`SSVC-HI-COMPOSITE`) — never collapsed from `--mission-tier` alone. |
 
-> **Deprecated `0.3.x` Escape Hatch (`--ssvc-role deployer-legacy`):** Prior to `v0.3.4`, `--ssvc-role deployer` evaluated a 36-row stricter variant of Coordinator mislabeled `cisa_deployer_2_0_3`. In `v0.3.4`+, `--ssvc-role deployer` evaluates the authentic 72-row CERT/CC Deployer tree (`certcc_deployer_1_0_0`). Existing `0.3.x` CI pipelines requiring temporary backward compatibility may pass `--ssvc-role deployer-legacy` (emits a deprecation warning on `stderr`; removed in `v0.4.0`).
+> **Standards Authenticity (`v0.4.0`):** Only the two authentic, vendored CERT/CC SSVC trees (`coordinator` and `deployer`) are supported. The deprecated `0.3.x` `deployer-legacy` escape hatch was removed in `v0.4.0`.
 
 ### 6.3 Cross-Role `--fail-on` Gate Compatibility & 2D Dispatch
 Both Coordinator and Deployer verbs are accepted by `--fail-on` using the exact 4-rank equivalence table below:

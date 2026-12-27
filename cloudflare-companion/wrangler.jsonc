@@ -28,7 +28,7 @@
     "crons": ["0 */6 * * *"]
   },
   "vars": {
-    "APP_VERSION": "0.3.5",
+    "APP_VERSION": "0.4.0",
     "REPO_URL": "https://github.com/ThatRetiredDude/delta-t"
   },
   "d1_databases": [

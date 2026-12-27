@@ -5,6 +5,27 @@ The project is currently pre-beta (`0.x.y`). Breaking changes within pre-1.0 rel
 
 ---
 
+## [0.4.0] - 2026-12-26
+
+### Breaking Changes (Pre-Beta — End of `0.3.x` Compatibility Aliases)
+- **Removed Deprecated `0.3.x` Statistical & EPSS JSON Aliases:** Removed `delta_t_p10_minutes`, `delta_t_p90_minutes`, `delta_t_ci_human`, `p_breach_14d_unmitigated`, `p_breach_pre_guardrail`, `p_breach_14d_guarded`, and `relative_14d_risk_reduction` from Python outputs, `schemas/carver-v-1.0.schema.json`, and Cloudflare Edge API responses. Use the canonical honest fields introduced in `v0.3.3`: `tempo_band_min_minutes`, `tempo_band_max_minutes`, `tempo_band_human`, `p_exploitation_activity_14d_unmitigated`, `p_exploitation_activity_pre_guardrail`, `p_exploitation_activity_14d_guarded`, and `modeled_14d_exposure_reduction`.
+- **Removed Deprecated `--ssvc-role deployer-legacy`:** Removed the custom 36-row `deployer-legacy` escape hatch and `CISA_SSVC_DEPLOYER_*` tables from Python, `scripts/sync_engine_data.py`, `cloudflare-companion/src/engine_data.mjs`, `worker.mjs`, and `triage.mjs`. Only the two authentic, vendored CERT/CC SSVC trees (`coordinator` 36-row and `deployer` 72-row + 16-row Human Impact) remain.
+
+### Added
+- **Empirical Tempo Feasibility Study (`benchmarks/empirical_tempo_study.py` & `benchmarks/README.md §6`):** Analyzed `1,867` NVD+KEV CVEs (`960` modern `>= 2022-01-01`). Demonstrated that `26.67%` are zero-day/pre-NVD (`lag <= 0d`), median NVD→KEV lag is `7.0d` (`IQR 0–69d`), and disclosure-time `τ_A` vs. KEV lag shows weak Spearman correlation (`r_s = -0.209`, `-0.019` on `lag > 0d`) — confirming NVD+KEV timestamps cannot empirically fit attacker stopwatches, justifying keeping `τ_A` ordinal while shifting empirical measurement onto org-owned defender latency (`τ_D`).
+- **5-Tier Mitigation Tempo Evidence Hierarchy (`mt_evidence_level`):** Every assessment now reports `inferred_default` → `static_primitive` → `configured_verified` → `operational_measured` → `effectiveness_measured` inside `carver_v.mitigation_tempo`, making explicit that static repo inspection never proves production containment.
+- **Org-Specific Defender Tempo Calibration (`src/delta_t/config.py`, `.delta-t.toml`, `--tau-d-minutes`, `--mt-evidence-level`, `--config`):** Zero-dependency `.delta-t.toml` loader (`tomllib` on Python 3.11+, bounded stdlib subset parser on 3.10, symlink-safe with 64 KiB cap) supporting `[tempo]` (`tau_d_minutes`, `tau_d_ladder`, `mt_evidence_level`, `eta`) and `[ssvc]` defaults across `assess`, `batch`, and `action.yml`.
+- **Adversarial `code_inspector` Decoy-Repo Corpus (`tests/test_inspector_adversarial.py`):** 10 realistic decoy repositories (empty tests, pass/docstring stubs, lint-only CI, commented-out WAF, irrelevant WAF for memory-safety, unrelated feature flags, dead-branch guardrails, cookbook/sample repos, symlink escapes, benign crown-jewel stems) plus `.delta-t.toml` & Python 3.10 fallback TOML parser tests.
+- **Outbound Network Egress & Privacy Matrix (`SECURITY.md`):** Explicitly documents every destination, HTTP method, transmitted payload field, and guaranteed non-transmitted data across `--offline`, default online lookups, `--intel-mirror`, `--telemetry`, `delta-t fuse`, and `--webhook`.
+
+### Refactored
+- **Modularized Monolithic Core Modules (Zero Public-API Breaks):**
+  - Split `src/delta_t/fusion.py` (3,053 lines) into `src/delta_t/fusion/{__init__,http_security,chains,dotenv,llm,store}.py`.
+  - Split `src/delta_t/code_inspector.py` (2,277 lines) into `src/delta_t/code_inspector/{__init__,constants,workflows,ast_analyzers,manifests,scanner}.py`.
+  - Locked all public exports and mock seams with `tests/test_modular_seams.py`.
+
+---
+
 ## [0.3.5] - 2026-12-26
 
 ### Added

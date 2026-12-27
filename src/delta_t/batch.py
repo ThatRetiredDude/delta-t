@@ -757,12 +757,15 @@ def assess_batch_report(
     ssvc_role: str = "coordinator",
     safety_impact: str = "auto",
     ssvc_exposure: str = "auto",
+    tau_d_minutes: Optional[float] = None,
+    mt_evidence_level: Optional[str] = None,
+    config_path: Optional[str] = None,
     offline: bool = False,
     use_cache: bool = True,
 ) -> BatchAssessment:
     """Ingest a multi-finding scanner report, inspect the target repo once, batch-enrich EPSS/KEV, and rank."""
-    if ssvc_role not in ("coordinator", "deployer", "deployer-legacy"):
-        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator', 'deployer', or 'deployer-legacy')")
+    if ssvc_role not in ("coordinator", "deployer"):
+        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator' or 'deployer')")
     rpath = Path(report_path).expanduser()
     if not rpath.is_file():
         raise ValueError(f"Scanner report file not found: {report_path!r}")
@@ -901,6 +904,9 @@ def assess_batch_report(
                 ssvc_role=ssvc_role,
                 safety_impact=safety_impact,
                 ssvc_exposure=ssvc_exposure,
+                tau_d_minutes=tau_d_minutes,
+                mt_evidence_level=mt_evidence_level,
+                config_path=config_path,
                 offline=offline,
                 use_cache=use_cache,
                 precollected_repo=repo_tel,

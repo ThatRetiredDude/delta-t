@@ -11,8 +11,6 @@ import unittest
 from delta_t import (
     CERTCC_DEPLOYER_TABLE,
     CERTCC_HUMAN_IMPACT_TABLE,
-    CISA_SSVC_DEPLOYER_LEGACY_TABLE,
-    CISA_SSVC_DEPLOYER_TABLE,
     CISA_SSVC_TABLE,
     OPENVEX_CONTEXT,
     SSVCInputs,
@@ -29,26 +27,6 @@ class TestV030Bridges(unittest.TestCase):
         self.assertEqual(len(CISA_SSVC_TABLE), 36)
         self.assertEqual(len(CERTCC_DEPLOYER_TABLE), 72)
         self.assertEqual(len(CERTCC_HUMAN_IMPACT_TABLE), 16)
-        self.assertEqual(len(CISA_SSVC_DEPLOYER_LEGACY_TABLE), 36)
-        self.assertIs(CISA_SSVC_DEPLOYER_TABLE, CISA_SSVC_DEPLOYER_LEGACY_TABLE)
-
-        # Verify deprecated 0.3.x deployer-legacy alias still produces legacy stricter-Coordinator behavior
-        expected_legacy_diffs = {
-            ("poc", "yes", "total", "medium"): ("TRACK*", "ATTEND"),
-            ("poc", "yes", "total", "high"): ("ATTEND", "ACT"),
-            ("active", "no", "partial", "medium"): ("TRACK", "ATTEND"),
-            ("active", "no", "total", "medium"): ("ATTEND", "ACT"),
-            ("active", "yes", "partial", "medium"): ("ATTEND", "ATTEND"),
-            ("active", "yes", "total", "medium"): ("ACT", "ACT"),
-        }
-        for key, (coord_exp, leg_exp) in expected_legacy_diffs.items():
-            c_in = SSVCInputs(*key, role="coordinator")
-            l_in = SSVCInputs(*key, role="deployer-legacy")
-            self.assertEqual(c_in.evaluate(), coord_exp)
-            self.assertEqual(l_in.evaluate(), leg_exp)
-            self.assertEqual(c_in.to_dict()["tree_id"], "cisa_coordinator_2_0_3")
-            self.assertEqual(l_in.to_dict()["tree_id"], "legacy_deployer_0_3_x_deprecated")
-            self.assertTrue(l_in.to_dict()["deprecated"])
 
         # Authentic 72-row CERT/CC Deployer v1.0.0 direct evaluation
         dep_imm = SSVCInputs(
@@ -77,9 +55,10 @@ class TestV030Bridges(unittest.TestCase):
             "DEFER",
         )
 
-        # Invalid role raises ValueError
-        with self.assertRaises(ValueError):
-            SSVCInputs("none", "no", "partial", "low", role="invalid").evaluate()
+        # Invalid & removed 0.3.x roles raise ValueError
+        for bad_role in ("invalid", "deployer-legacy"):
+            with self.assertRaises(ValueError):
+                SSVCInputs("none", "no", "partial", "low", role=bad_role).evaluate()
 
         with tempfile.TemporaryDirectory() as td:
             # PoC + automatable + internet(open) + prod(mef_support_crippled, SI=negligible -> HI=low)

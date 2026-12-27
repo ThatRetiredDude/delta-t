@@ -31,12 +31,13 @@ from delta_t.cli import main as cli_main  # noqa: E402
 
 class TestV030Upgrades(unittest.TestCase):
     def test_version_is_030_pre_beta_and_zero_non_stdlib_imports(self) -> None:
-        self.assertEqual(__version__, "0.3.5")
-        stdlib = sys.stdlib_module_names
+        self.assertEqual(__version__, "0.4.0")
+        # `tomllib` joined stdlib in Python 3.11 and is guarded by a Python 3.10 stdlib fallback in config.py.
+        stdlib = set(sys.stdlib_module_names) | {"tomllib"}
         pkg_dir = REPO_ROOT / "src" / "delta_t"
         import ast
 
-        for py in pkg_dir.glob("*.py"):
+        for py in pkg_dir.rglob("*.py"):
             tree = ast.parse(py.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -119,8 +120,8 @@ class TestV030Upgrades(unittest.TestCase):
             self.assertEqual(res_kev.carver_v.ooda.tau_a_minutes, 30.0)
             self.assertEqual(res_rw.carver_v.ooda.tau_a_minutes, 15.0)
             self.assertTrue(res_rw.carver_v.ooda.kev_ransomware)
-            self.assertLess(res_rw.carver_v.ooda.delta_t_p10_minutes, res_rw.carver_v.ooda.delta_t_minutes)
-            self.assertGreater(res_rw.carver_v.ooda.delta_t_p90_minutes, res_rw.carver_v.ooda.delta_t_minutes)
+            self.assertLess(res_rw.carver_v.ooda.tempo_band_min_minutes, res_rw.carver_v.ooda.delta_t_minutes)
+            self.assertGreater(res_rw.carver_v.ooda.tempo_band_max_minutes, res_rw.carver_v.ooda.delta_t_minutes)
             v_rules = {e.rule_id for e in res_rw.audit_trail["V_vulnerability"]}
             self.assertIn("V-KEV-RANSOMWARE", v_rules)
 
