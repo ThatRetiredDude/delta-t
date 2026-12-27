@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.3.3 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.3.4 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
+  CERTCC_DEPLOYER_TABLE,
+  CERTCC_HUMAN_IMPACT_TABLE,
+  CISA_SSVC_DEPLOYER_LEGACY_TABLE,
+  CISA_SSVC_TABLE,
   CVSS4_LEVELS,
   CVSS4_LOOKUP,
   CVSS4_MAX_COMPOSED,
@@ -17,82 +21,25 @@ import { renderTriagePage } from "./ui/triage.mjs";
 import { renderLedgerPage } from "./ui/ledger.mjs";
 import { renderDocsPage } from "./ui/docs.mjs";
 
-const CISA_SSVC_TABLE = {
-  "none|no|partial|low": "TRACK",
-  "none|no|partial|medium": "TRACK",
-  "none|no|partial|high": "TRACK",
-  "none|no|total|low": "TRACK",
-  "none|no|total|medium": "TRACK",
-  "none|no|total|high": "TRACK*",
-  "none|yes|partial|low": "TRACK",
-  "none|yes|partial|medium": "TRACK",
-  "none|yes|partial|high": "ATTEND",
-  "none|yes|total|low": "TRACK",
-  "none|yes|total|medium": "TRACK",
-  "none|yes|total|high": "ATTEND",
-  "poc|no|partial|low": "TRACK",
-  "poc|no|partial|medium": "TRACK",
-  "poc|no|partial|high": "TRACK*",
-  "poc|no|total|low": "TRACK",
-  "poc|no|total|medium": "TRACK*",
-  "poc|no|total|high": "ATTEND",
-  "poc|yes|partial|low": "TRACK",
-  "poc|yes|partial|medium": "TRACK",
-  "poc|yes|partial|high": "ATTEND",
-  "poc|yes|total|low": "TRACK",
-  "poc|yes|total|medium": "TRACK*",
-  "poc|yes|total|high": "ATTEND",
-  "active|no|partial|low": "TRACK",
-  "active|no|partial|medium": "TRACK",
-  "active|no|partial|high": "ATTEND",
-  "active|no|total|low": "TRACK",
-  "active|no|total|medium": "ATTEND",
-  "active|no|total|high": "ACT",
-  "active|yes|partial|low": "ATTEND",
-  "active|yes|partial|medium": "ATTEND",
-  "active|yes|partial|high": "ACT",
-  "active|yes|total|low": "ATTEND",
-  "active|yes|total|medium": "ACT",
-  "active|yes|total|high": "ACT",
+const SSVC_COORDINATOR_EQUIVALENT = {
+  TRACK: "TRACK",
+  "TRACK*": "TRACK*",
+  ATTEND: "ATTEND",
+  ACT: "ACT",
+  DEFER: "TRACK",
+  SCHEDULED: "TRACK*",
+  "OUT-OF-CYCLE": "ATTEND",
+  IMMEDIATE: "ACT",
 };
 
-const CISA_SSVC_DEPLOYER_TABLE = {
-  "none|no|partial|low": "TRACK",
-  "none|no|partial|medium": "TRACK",
-  "none|no|partial|high": "TRACK",
-  "none|no|total|low": "TRACK",
-  "none|no|total|medium": "TRACK",
-  "none|no|total|high": "TRACK*",
-  "none|yes|partial|low": "TRACK",
-  "none|yes|partial|medium": "TRACK",
-  "none|yes|partial|high": "ATTEND",
-  "none|yes|total|low": "TRACK",
-  "none|yes|total|medium": "TRACK",
-  "none|yes|total|high": "ATTEND",
-  "poc|no|partial|low": "TRACK",
-  "poc|no|partial|medium": "TRACK",
-  "poc|no|partial|high": "TRACK*",
-  "poc|no|total|low": "TRACK",
-  "poc|no|total|medium": "TRACK*",
-  "poc|no|total|high": "ATTEND",
-  "poc|yes|partial|low": "TRACK",
-  "poc|yes|partial|medium": "TRACK",
-  "poc|yes|partial|high": "ATTEND",
-  "poc|yes|total|low": "TRACK",
-  "poc|yes|total|medium": "ATTEND",
-  "poc|yes|total|high": "ACT",
-  "active|no|partial|low": "TRACK",
-  "active|no|partial|medium": "ATTEND",
-  "active|no|partial|high": "ATTEND",
-  "active|no|total|low": "TRACK",
-  "active|no|total|medium": "ACT",
-  "active|no|total|high": "ACT",
-  "active|yes|partial|low": "ATTEND",
-  "active|yes|partial|medium": "ATTEND",
-  "active|yes|partial|high": "ACT",
-  "active|yes|total|low": "ATTEND",
-  "active|yes|total|medium": "ACT",
-  "active|yes|total|high": "ACT",
+const SAFETY_IMPACT_ALIASES = {
+  none: "negligible",
+  negligible: "negligible",
+  minor: "marginal",
+  marginal: "marginal",
+  major: "critical",
+  critical: "critical",
+  catastrophic: "catastrophic",
 };
 
 const MT_TAU_D = { 5: 15, 4: 240, 3: 2880, 2: 14400, 1: 43200 };
@@ -139,7 +86,17 @@ const VAULT_SAFE_CONTENT_TYPES = new Set([
   "application/octet-stream",
 ]);
 const ALLOWED_OODA_STATUSES = new Set(["INSIDE", "CONTESTED", "BEHIND"]);
-const ALLOWED_SSVC_DECISIONS = new Set(["ACT", "ATTEND", "TRACK*", "TRACK"]);
+const ALLOWED_LEDGER_SSVC_DECISIONS = new Set(["ACT", "ATTEND", "TRACK*", "TRACK"]);
+const ALLOWED_SSVC_DECISIONS = new Set([
+  "ACT",
+  "ATTEND",
+  "TRACK*",
+  "TRACK",
+  "IMMEDIATE",
+  "OUT-OF-CYCLE",
+  "SCHEDULED",
+  "DEFER",
+]);
 const ALLOWED_CVSS_VERSIONS = new Set(["3.0", "3.1", "4.0", "numeric"]);
 const LEDGER_FILTER_TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PIXEL_1X1_GIF = new Uint8Array([
@@ -856,10 +813,23 @@ async function runEdgeAssessment(params, env) {
   const rawRole = params.ssvc_role === undefined || params.ssvc_role === null || String(params.ssvc_role).trim() === ""
     ? "coordinator"
     : String(params.ssvc_role).trim().toLowerCase();
-  if (rawRole !== "coordinator" && rawRole !== "deployer") {
-    throw new Error("Invalid ssvc_role (expected 'coordinator' or 'deployer')");
+  if (rawRole !== "coordinator" && rawRole !== "deployer" && rawRole !== "deployer-legacy") {
+    throw new Error("Invalid ssvc_role (expected 'coordinator', 'deployer', or 'deployer-legacy')");
   }
   const ssvcRole = rawRole;
+
+  const rawSafety = params.safety_impact === undefined || params.safety_impact === null || String(params.safety_impact).trim() === ""
+    ? "auto"
+    : String(params.safety_impact).trim().toLowerCase();
+  if (rawSafety !== "auto" && !ownGet(SAFETY_IMPACT_ALIASES, rawSafety)) {
+    throw new Error("Invalid safety_impact (expected auto|none|negligible|minor|marginal|major|critical|catastrophic)");
+  }
+  const rawSsvcExposure = params.ssvc_exposure === undefined || params.ssvc_exposure === null || String(params.ssvc_exposure).trim() === ""
+    ? "auto"
+    : String(params.ssvc_exposure).trim().toLowerCase();
+  if (!["auto", "small", "controlled", "open"].includes(rawSsvcExposure)) {
+    throw new Error("Invalid ssvc_exposure (expected auto|small|controlled|open)");
+  }
   const vrtPreset = resolveVrtEdge(params.vrt);
 
   const parsedCve = params.cve ? normalizeCveOrGhsa(params.cve) : null;
@@ -1006,10 +976,81 @@ async function runEdgeAssessment(params, env) {
     : (hasPoc || cvss.E === "P" || (typeof epss === "number" && epss >= 0.15) ? "poc" : "none");
   const ssvcAuto = cvss.AU === "Y" ? "yes" : (cvss.AU === "N" ? "no" : (A >= 4 && V >= 4 && Rz >= 4 ? "yes" : "no"));
   const ssvcTech = (cvss.C === "H" && cvss.I === "H") || cvss.subsequent_high || R >= 5 || (E >= 5 && R >= 4) ? "total" : "partial";
-  const ssvcMiss = missionTier === "sandbox" ? "low" : (missionTier === "hvasset" || C >= 5 ? "high" : (C >= 3 ? "medium" : "low"));
-  const ssvcTable = ssvcRole === "deployer" ? CISA_SSVC_DEPLOYER_TABLE : CISA_SSVC_TABLE;
-  const ssvcTreeId = ssvcRole === "deployer" ? "cisa_deployer_2_0_3" : "cisa_coordinator_2_0_3";
-  const ssvc = ssvcTable[`${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`] || "TRACK";
+  const ssvcMiss = missionTier === "sandbox" && !cvss.safety_impact
+    ? "low"
+    : (missionTier === "hvasset" || cvss.safety_impact || C >= 5 ? "high" : (C >= 3 ? "medium" : "low"));
+
+  // Authentic CERT/CC Deployer v1.0.0 inputs (System Exposure + 16-row Human Impact composite)
+  let deployerExp;
+  if (rawSsvcExposure !== "auto") {
+    deployerExp = rawSsvcExposure;
+  } else if (exposure === "airgapped" || (cvss.metrics_known && cvss.AV === "P")) {
+    deployerExp = "small";
+  } else if (exposure === "internal" || (cvss.metrics_known && (cvss.AV === "L" || cvss.AV === "A"))) {
+    deployerExp = "controlled";
+  } else {
+    deployerExp = "open";
+  }
+
+  let deployerSafety;
+  if (rawSafety !== "auto") {
+    deployerSafety = ownGet(SAFETY_IMPACT_ALIASES, rawSafety);
+  } else if (cvss.safety_impact) {
+    deployerSafety = "critical";
+  } else {
+    deployerSafety = "negligible";
+  }
+
+  const deployerMission = missionTier === "hvasset"
+    ? "mef_failure"
+    : (missionTier === "prod" ? "mef_support_crippled" : "degraded");
+  const deployerHi = ownGet(CERTCC_HUMAN_IMPACT_TABLE, `${deployerSafety}|${deployerMission}`) || "low";
+
+  let ssvc;
+  let ssvcTreeId;
+  let ssvcTree;
+  if (ssvcRole === "deployer") {
+    ssvcTreeId = "certcc_deployer_1_0_0";
+    ssvc = ownGet(CERTCC_DEPLOYER_TABLE, `${ssvcExp}|${deployerExp}|${ssvcAuto}|${deployerHi}`) || "DEFER";
+    ssvcTree = {
+      role: ssvcRole,
+      tree_id: ssvcTreeId,
+      exploitation: ssvcExp,
+      exposure: deployerExp,
+      automatable: ssvcAuto,
+      safety_impact: deployerSafety,
+      mission_impact: deployerMission,
+      human_impact: deployerHi,
+      human_impact_tree_id: "certcc_human_impact_1_0_0",
+      decision: ssvc,
+      coordinator_equivalent: ownGet(SSVC_COORDINATOR_EQUIVALENT, ssvc) || "TRACK",
+    };
+  } else if (ssvcRole === "deployer-legacy") {
+    ssvcTreeId = "legacy_deployer_0_3_x_deprecated";
+    ssvc = ownGet(CISA_SSVC_DEPLOYER_LEGACY_TABLE, `${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`) || "TRACK";
+    ssvcTree = {
+      role: ssvcRole,
+      tree_id: ssvcTreeId,
+      exploitation: ssvcExp,
+      automatable: ssvcAuto,
+      technical_impact: ssvcTech,
+      mission_wellbeing: ssvcMiss,
+      decision: ssvc,
+      deprecated: true,
+    };
+  } else {
+    ssvcTreeId = "cisa_coordinator_2_0_3";
+    ssvc = ownGet(CISA_SSVC_TABLE, `${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`) || "TRACK";
+    ssvcTree = {
+      role: ssvcRole,
+      tree_id: ssvcTreeId,
+      exploitation: ssvcExp,
+      automatable: ssvcAuto,
+      technical_impact: ssvcTech,
+      mission_wellbeing: ssvcMiss,
+      decision: ssvc,
+    };
+  }
 
   const ooda = computeOodaEdge({
     mt,
@@ -1025,13 +1066,16 @@ async function runEdgeAssessment(params, env) {
 
   const rawTotal = C + A + R + V + E + Rz;
   const norm10 = Number((((rawTotal - 6) / 24) * 10).toFixed(1));
-  const preExploitDeficit = (ssvc === "TRACK" || ssvc === "TRACK*") && ooda.status === "BEHIND" && ooda.rho <= 0.25 && A >= 4 && C >= 3;
+  const preExploitDeficit = (ssvc === "TRACK" || ssvc === "TRACK*" || ssvc === "DEFER" || ssvc === "SCHEDULED") && ooda.status === "BEHIND" && ooda.rho <= 0.25 && A >= 4 && C >= 3;
+  const readinessAdvisory = preExploitDeficit
+    ? `PRE-EXPLOIT TEMPO DEFICIT (secondary readiness note): Primary SSVC=${ssvc} governs patching, but current MT:${mt} (${ooda.tau_d_human}) trails adversary tempo (ρ=${ooda.rho}x, BEHIND). Pre-stage an 80% guardrail before PoC weaponization.`
+    : null;
   const mtOverlay = cvss.version === "numeric" ? `CBS:${cvss.base_score}/MT:${mt}` : `${cvss.raw}/MT:${mt}`;
   const carverVec = `CARVER-V:1.0/C:${C}/A:${A}/R:${R}/V:${V}/E:${E}/Rz:${Rz}/MT:${mt}`;
 
   return {
     schema_version: "carver-v/1.0-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.3" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.4" },
     target_repo: repo.full_name,
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
@@ -1055,8 +1099,9 @@ async function runEdgeAssessment(params, env) {
       normalized_10: norm10,
       axes: { C, A, R, V, E, Rz, MT: mt },
       gov_cisa_ssvc_decision: ssvc,
-      ssvc_decision_tree: { role: ssvcRole, tree_id: ssvcTreeId, exploitation: ssvcExp, automatable: ssvcAuto, technical_impact: ssvcTech, mission_wellbeing: ssvcMiss, decision: ssvc },
+      ssvc_decision_tree: ssvcTree,
       pre_exploit_tempo_deficit: preExploitDeficit,
+      readiness_advisory: readinessAdvisory,
     },
   };
 }
@@ -1185,7 +1230,9 @@ function renderSvgBadge(res) {
   const st = res.delta_t.status;
   const rightText = `${res.delta_t.delta_t_human} ${st} · SSVC ${ssvc} · MT:${res.mitigation_tempo.score}`;
   const rightEsc = escapeXml(rightText);
-  const color = ssvc === "ACT" || st === "BEHIND" ? "#e05d44" : (ssvc === "ATTEND" || st === "CONTESTED" ? "#dfb317" : "#2ea043");
+  const color = ssvc === "ACT" || ssvc === "IMMEDIATE" || st === "BEHIND"
+    ? "#e05d44"
+    : (ssvc === "ATTEND" || ssvc === "OUT-OF-CYCLE" || st === "CONTESTED" ? "#dfb317" : "#2ea043");
   const wLeft = 42;
   const wRight = Math.max(185, rightText.length * 6.8 + 18);
   const total = Math.round(wLeft + wRight);
@@ -1549,7 +1596,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.3.3",
+          version: env.APP_VERSION || "0.3.4",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,
@@ -1701,7 +1748,7 @@ export default {
         if (family && !LEDGER_FILTER_TOKEN_RE.test(family)) {
           return Response.json({ error: "Invalid family filter" }, { status: 400, headers: publicCors });
         }
-        if (ssvc && !ALLOWED_SSVC_DECISIONS.has(ssvc)) {
+        if (ssvc && !ALLOWED_LEDGER_SSVC_DECISIONS.has(ssvc)) {
           return Response.json({ error: "Invalid ssvc filter (expected ACT, ATTEND, TRACK*, or TRACK)" }, { status: 400, headers: publicCors });
         }
         const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "25", 10) || 25));

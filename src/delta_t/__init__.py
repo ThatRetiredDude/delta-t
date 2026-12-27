@@ -40,6 +40,9 @@ from .fusion import (
 from .intel import AdvisoryIntel, RegistryTelemetry, enrich_advisory, fetch_epss_batch, load_kev_index
 from .model import (
     AuditEntry,
+    CERTCC_DEPLOYER_TABLE,
+    CERTCC_HUMAN_IMPACT_TABLE,
+    CISA_SSVC_DEPLOYER_LEGACY_TABLE,
     CISA_SSVC_DEPLOYER_TABLE,
     CISA_SSVC_TABLE,
     CarverVScore,
@@ -47,7 +50,10 @@ from .model import (
     MitigationTempo,
     OODATempoMetrics,
     SSVCInputs,
+    SSVC_COORDINATOR_EQUIVALENT,
+    SSVC_DECISION_RANK,
     compute_ooda_metrics,
+    evaluate_human_impact,
     evaluate_manual,
 )
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
@@ -61,8 +67,14 @@ __all__ = [
     "AutoAssessment",
     "AdvisoryIntel",
     "BatchAssessment",
+    "CERTCC_DEPLOYER_TABLE",
+    "CERTCC_HUMAN_IMPACT_TABLE",
+    "CISA_SSVC_DEPLOYER_LEGACY_TABLE",
     "CISA_SSVC_DEPLOYER_TABLE",
     "CISA_SSVC_TABLE",
+    "SSVC_COORDINATOR_EQUIVALENT",
+    "SSVC_DECISION_RANK",
+    "evaluate_human_impact",
     "CandidateChain",
     "CarverVScore",
     "CodeInspection",

@@ -29,9 +29,13 @@ _CSP_META = (
 
 _SSVC_COLORS: Dict[str, str] = {
     "ACT": "#ef4444",
+    "IMMEDIATE": "#ef4444",
     "ATTEND": "#f97316",
+    "OUT-OF-CYCLE": "#f97316",
     "TRACK*": "#eab308",
+    "SCHEDULED": "#eab308",
     "TRACK": "#22c55e",
+    "DEFER": "#22c55e",
 }
 
 _OODA_COLORS: Dict[str, str] = {

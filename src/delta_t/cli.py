@@ -25,10 +25,14 @@ from .fusion import (
     render_red_escalation_banner,
 )
 from .html_report import render_batch_html, render_ledger_html, write_text_file_safe
-from .model import evaluate_manual
+from .model import SSVC_DECISION_RANK, evaluate_manual
 from .sarif import assessment_to_sarif, assessments_to_sarif
 
-_SSVC_RANK = {"TRACK": 1, "TRACK*": 2, "ATTEND": 3, "ACT": 4}
+_SSVC_RANK = dict(SSVC_DECISION_RANK)
+_FAIL_ON_CHOICES = ["ACT", "ATTEND", "TRACK*", "TRACK", "IMMEDIATE", "OUT-OF-CYCLE", "SCHEDULED", "DEFER"]
+_SSVC_ROLE_CHOICES = ["coordinator", "deployer", "deployer-legacy"]
+_SAFETY_IMPACT_CHOICES = ["auto", "none", "negligible", "minor", "marginal", "major", "critical", "catastrophic"]
+_SSVC_EXPOSURE_CHOICES = ["auto", "small", "controlled", "open"]
 _TEMPO_RANK = {"INSIDE": 1, "CONTESTED": 2, "BEHIND": 3}
 
 _ASCII_LOGO_LINES = (
@@ -122,6 +126,22 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
     ])
 
     if not mt_only:
+        ssvc_d = cv.ssvc_inputs.to_dict()
+        if ssvc_d.get("role") == "deployer":
+            ssvc_detail = (
+                f"Exp={ssvc_d['exploitation']}, Exposure={ssvc_d['exposure']}, "
+                f"Auto={ssvc_d['automatable']}, HumanImpact={ssvc_d['human_impact']} "
+                f"[SI={ssvc_d['safety_impact']}, MI={ssvc_d['mission_impact']}]"
+            )
+            ssvc_hdr = " [CERT/CC SSVC DEPLOYER v1.0.0 & 2D DISPATCH]:"
+            ssvc_lbl = "CERT/CC SSVC Action "
+        else:
+            ssvc_detail = (
+                f"Exp={cv.ssvc_inputs.exploitation}, Auto={cv.ssvc_inputs.automatable}, "
+                f"Tech={cv.ssvc_inputs.technical_impact}, Mission={cv.ssvc_inputs.mission_wellbeing}"
+            )
+            ssvc_hdr = " [CISA SSVC DECISION TREE & 2D DISPATCH]:"
+            ssvc_lbl = "CISA SSVC Action    "
         lines.extend([
             "------------------------------------------------------------------------------",
             " [CARVER-V OPERATIONAL TARGET MATRIX]:",
@@ -130,10 +150,8 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
             f"   Axes (1-5)          : [C]={cv.criticality}  [A]={cv.accessibility}  [R]={cv.recuperability}  "
             f"[V]={cv.vulnerability}  [E]={cv.effect}  [Rz]={cv.recognizability}  | [MT]={mt.score}",
             "------------------------------------------------------------------------------",
-            " [CISA SSVC DECISION TREE & 2D DISPATCH]:",
-            f"   CISA SSVC Action    : {cv.ssvc_decision} "
-            f"(Exp={cv.ssvc_inputs.exploitation}, Auto={cv.ssvc_inputs.automatable}, "
-            f"Tech={cv.ssvc_inputs.technical_impact}, Mission={cv.ssvc_inputs.mission_wellbeing})",
+            ssvc_hdr,
+            f"   {ssvc_lbl}: {cv.ssvc_decision} ({ssvc_detail})",
             f"   Priority Tier       : {cv.priority_tier}",
             f"   Operational Dispatch: {cv.operational_dispatch}",
             f"   Target Tempo SLA    : {cv.bod_22_01_sla}",
@@ -594,18 +612,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_assess.add_argument("--json", action="store_true", help="Shortcut for --format json.")
     p_assess.add_argument(
         "--ssvc-role",
-        choices=["coordinator", "deployer"],
+        choices=_SSVC_ROLE_CHOICES,
         default="coordinator",
-        help="CISA SSVC decision tree stakeholder role: coordinator (default) or deployer.",
+        help="SSVC decision tree stakeholder role: coordinator (CISA v2.0.3, default), deployer (CERT/CC 72-row v1.0.0), or deployer-legacy (deprecated 0.3.x).",
+    )
+    p_assess.add_argument(
+        "--safety-impact",
+        choices=_SAFETY_IMPACT_CHOICES,
+        default="auto",
+        help="CERT/CC SSVC Deployer safety impact (default: auto -> negligible unless CVSS v4.0 safety flag set).",
+    )
+    p_assess.add_argument(
+        "--ssvc-exposure",
+        choices=_SSVC_EXPOSURE_CHOICES,
+        default="auto",
+        help="Explicit CERT/CC SSVC Deployer System Exposure (small|controlled|open; default: auto).",
     )
     p_assess.add_argument("--sarif-out", default=None, help="Write SARIF v2.1.0 report to this file path in addition to stdout.")
     p_assess.add_argument("--vex-out", default=None, help="Write OpenVEX v0.2.0 JSON document to this file path.")
     p_assess.add_argument("--no-banner", action="store_true", help="Suppress the ASCII startup banner in text output.")
     p_assess.add_argument(
         "--fail-on",
-        choices=["ACT", "ATTEND", "TRACK*", "TRACK"],
+        choices=_FAIL_ON_CHOICES,
         default=None,
-        help="Exit with code 2 if CISA SSVC decision meets or exceeds this threshold (for CI policy gates).",
+        help="Exit with code 2 if SSVC decision meets or exceeds this threshold (accepts ACT/ATTEND/TRACK*/TRACK or IMMEDIATE/OUT-OF-CYCLE/SCHEDULED/DEFER).",
     )
     p_assess.add_argument(
         "--fail-on-tempo",
@@ -648,15 +678,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--json", action="store_true", help="Shortcut for --format json.")
     p_batch.add_argument(
         "--ssvc-role",
-        choices=["coordinator", "deployer"],
+        choices=_SSVC_ROLE_CHOICES,
         default="coordinator",
-        help="CISA SSVC decision tree stakeholder role: coordinator (default) or deployer.",
+        help="SSVC decision tree stakeholder role: coordinator (CISA v2.0.3, default), deployer (CERT/CC 72-row v1.0.0), or deployer-legacy (deprecated 0.3.x).",
     )
+    p_batch.add_argument("--safety-impact", choices=_SAFETY_IMPACT_CHOICES, default="auto")
+    p_batch.add_argument("--ssvc-exposure", choices=_SSVC_EXPOSURE_CHOICES, default="auto")
     p_batch.add_argument("--sarif-out", default=None, help="Write combined multi-finding SARIF v2.1.0 report.")
     p_batch.add_argument("--vex-out", default=None, help="Write combined OpenVEX v0.2.0 JSON document.")
     p_batch.add_argument("--html-out", default=None, help="Write self-contained executive HTML triage report.")
     p_batch.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner in text output.")
-    p_batch.add_argument("--fail-on", choices=["ACT", "ATTEND", "TRACK*", "TRACK"], default=None)
+    p_batch.add_argument("--fail-on", choices=_FAIL_ON_CHOICES, default=None)
     p_batch.add_argument("--fail-on-tempo", choices=["BEHIND", "CONTESTED"], default=None)
 
     # 2. `manual`
@@ -726,9 +758,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ing.add_argument("--offline", action="store_true", help="Disable all outbound enrichment calls.")
     p_ing.add_argument(
         "--ssvc-role",
-        choices=["coordinator", "deployer"],
+        choices=_SSVC_ROLE_CHOICES,
         default="coordinator",
-        help="CISA SSVC decision tree stakeholder role: coordinator (default) or deployer.",
+        help="SSVC decision tree stakeholder role: coordinator (default), deployer (CERT/CC 72-row v1.0.0), or deployer-legacy (deprecated 0.3.x).",
     )
     p_ing.add_argument(
         "--fuse-every",
@@ -862,6 +894,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
             if args.ssvc_role != "coordinator" or "ssvc_role" in assess_vulnerability.__code__.co_varnames:
                 assess_kwargs["ssvc_role"] = args.ssvc_role
+            assess_kwargs["safety_impact"] = args.safety_impact
+            assess_kwargs["ssvc_exposure"] = args.ssvc_exposure
             assessment = assess_vulnerability(**assess_kwargs)
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)
@@ -958,6 +992,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
             if args.ssvc_role != "coordinator" or "ssvc_role" in assess_batch_report.__code__.co_varnames:
                 batch_kwargs["ssvc_role"] = args.ssvc_role
+            batch_kwargs["safety_impact"] = args.safety_impact
+            batch_kwargs["ssvc_exposure"] = args.ssvc_exposure
             batch_res = assess_batch_report(**batch_kwargs)
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)

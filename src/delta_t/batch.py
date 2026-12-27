@@ -77,7 +77,12 @@ _ECO_MAP = {
     "golang": "go",
 }
 
-_SSVC_RANK = {"TRACK": 1, "TRACK*": 2, "ATTEND": 3, "ACT": 4}
+_SSVC_RANK = {
+    "TRACK": 1, "DEFER": 1,
+    "TRACK*": 2, "SCHEDULED": 2,
+    "ATTEND": 3, "OUT-OF-CYCLE": 3,
+    "ACT": 4, "IMMEDIATE": 4,
+}
 _OODA_RANK = {"INSIDE": 1, "CONTESTED": 2, "BEHIND": 3}
 
 
@@ -750,12 +755,14 @@ def assess_batch_report(
     kev_file: Optional[str] = None,
     intel_mirror: Optional[str] = None,
     ssvc_role: str = "coordinator",
+    safety_impact: str = "auto",
+    ssvc_exposure: str = "auto",
     offline: bool = False,
     use_cache: bool = True,
 ) -> BatchAssessment:
     """Ingest a multi-finding scanner report, inspect the target repo once, batch-enrich EPSS/KEV, and rank."""
-    if ssvc_role not in ("coordinator", "deployer"):
-        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator' or 'deployer')")
+    if ssvc_role not in ("coordinator", "deployer", "deployer-legacy"):
+        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator', 'deployer', or 'deployer-legacy')")
     rpath = Path(report_path).expanduser()
     if not rpath.is_file():
         raise ValueError(f"Scanner report file not found: {report_path!r}")
@@ -892,6 +899,8 @@ def assess_batch_report(
                 kev_file=kev_file,
                 intel_mirror=intel_mirror,
                 ssvc_role=ssvc_role,
+                safety_impact=safety_impact,
+                ssvc_exposure=ssvc_exposure,
                 offline=offline,
                 use_cache=use_cache,
                 precollected_repo=repo_tel,

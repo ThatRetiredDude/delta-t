@@ -618,27 +618,51 @@ console.log(JSON.stringify({
         res = _run_node_harness("""
 globalThis.fetch = async () => new Response("{}", { status: 404 });
 const env = {
-  APP_VERSION: "0.3.0",
+  APP_VERSION: "0.3.4",
   DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
 };
 const ctx = { waitUntil(p) { p.catch(() => {}); } };
 const baseUrl = "https://deltat.dev/api/v1/assess?repo=acme/internal-svc&cwe=CWE-89&cvss=CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H&poc=true&exposure=internet&mission=prod";
 const rCoord = await worker.fetch(new Request(baseUrl + "&ssvc_role=coordinator"), env, ctx);
 const rDeploy = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer"), env, ctx);
+const rDeployHi = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer&safety_impact=critical"), env, ctx);
+const rLegacy = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer-legacy"), env, ctx);
 const rBad = await worker.fetch(new Request(baseUrl + "&ssvc_role=invalid"), env, ctx);
+const rBadSafety = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer&safety_impact=bogus"), env, ctx);
+const rBadExp = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer&ssvc_exposure=bogus"), env, ctx);
 console.log(JSON.stringify({
   coord: await rCoord.json(),
   deploy: await rDeploy.json(),
+  deployHi: await rDeployHi.json(),
+  legacy: await rLegacy.json(),
   badStatus: rBad.status,
+  badSafetyStatus: rBadSafety.status,
+  badExpStatus: rBadExp.status,
 }));
 """)
         self.assertEqual(res["coord"]["ssvc_role"], "coordinator")
         self.assertEqual(res["coord"]["carver_v"]["gov_cisa_ssvc_decision"], "TRACK*")
         self.assertEqual(res["coord"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "cisa_coordinator_2_0_3")
+
         self.assertEqual(res["deploy"]["ssvc_role"], "deployer")
-        self.assertEqual(res["deploy"]["carver_v"]["gov_cisa_ssvc_decision"], "ATTEND")
-        self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "cisa_deployer_2_0_3")
+        self.assertEqual(res["deploy"]["carver_v"]["gov_cisa_ssvc_decision"], "SCHEDULED")
+        self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "certcc_deployer_1_0_0")
+        self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["human_impact_tree_id"], "certcc_human_impact_1_0_0")
+        self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["exposure"], "open")
+        self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["human_impact"], "low")
+
+        self.assertEqual(res["deployHi"]["carver_v"]["gov_cisa_ssvc_decision"], "OUT-OF-CYCLE")
+        self.assertEqual(res["deployHi"]["carver_v"]["ssvc_decision_tree"]["safety_impact"], "critical")
+        self.assertEqual(res["deployHi"]["carver_v"]["ssvc_decision_tree"]["human_impact"], "high")
+
+        self.assertEqual(res["legacy"]["ssvc_role"], "deployer-legacy")
+        self.assertEqual(res["legacy"]["carver_v"]["gov_cisa_ssvc_decision"], "ATTEND")
+        self.assertEqual(res["legacy"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "legacy_deployer_0_3_x_deprecated")
+        self.assertTrue(res["legacy"]["carver_v"]["ssvc_decision_tree"]["deprecated"])
+
         self.assertEqual(res["badStatus"], 400)
+        self.assertEqual(res["badSafetyStatus"], 400)
+        self.assertEqual(res["badExpStatus"], 400)
 
     def test_triage_url_hydration_shareable_link_and_ledger_permalink_anchors(self) -> None:
         res = _run_node_harness("""
