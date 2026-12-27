@@ -195,9 +195,18 @@ def _build_sarif_rule_and_result(
             if cwe_tag not in tags:
                 tags.append(cwe_tag)
 
+    ssvc_d = cv.ssvc_inputs.to_dict()
+    ssvc_role = str(ssvc_d.get("role") or "coordinator")
+    role_label = (
+        "CERT/CC Deployer SSVC v1.0.0"
+        if ssvc_role == "deployer"
+        else "CISA Coordinator SSVC v2.0.3"
+    )
+
     ssvc_tag = "track-star" if cv.ssvc_decision == "TRACK*" else cv.ssvc_decision.lower()
     tags.extend([
         f"ssvc/{ssvc_tag}",
+        f"ssvc-role/{ssvc_role}",
         f"mt/mt-{mt.score}",
         f"ooda/{cv.ooda.status.lower()}",
         f"archetype/{assessment.asset_archetype}",
@@ -220,12 +229,13 @@ def _build_sarif_rule_and_result(
                 },
                 "fullDescription": {
                     "text": (
-                        f"Target-centric CARVER-V/MT and Δt OODA tempo assessment. "
+                        f"Target-centric CARVER-V/MT, Δt OODA tempo, and {role_label} assessment. "
                         f"Recommended 80% containment guardrail: {mt.recommended_80pct_action}"
                     )
                 },
                 "help": {
                     "text": (
+                        f"SSVC Framework: {role_label} ({cv.ssvc_decision})\n"
                         f"Operational Dispatch: {cv.operational_dispatch}\n"
                         f"Target SLA: {cv.bod_22_01_sla}\n"
                         f"80% Guardrail Action: {mt.recommended_80pct_action}"
@@ -253,12 +263,42 @@ def _build_sarif_rule_and_result(
     fingerprint_seed = f"{assessment.repo.full_name}|{rule_id}|{pkg_salt}|{artifact_uri}|{assessment.cwe.cwe_id}"
     partial_fp = hashlib.sha256(fingerprint_seed.encode("utf-8")).hexdigest()[:32]
 
+    msg_prefix = (
+        f"[CERT/CC Deployer SSVC: {cv.ssvc_decision}]"
+        if ssvc_role == "deployer"
+        else f"[CISA SSVC: {cv.ssvc_decision}]"
+    )
     msg_text = (
-        f"[{cv.ssvc_decision}] {assessment.cwe.cwe_id} ({assessment.cwe.name}) on {assessment.repo.full_name} — "
+        f"{msg_prefix} {assessment.cwe.cwe_id} ({assessment.cwe.name}) on {assessment.repo.full_name} — "
         f"{cv.vector_string} | {assessment.mt_overlay} | "
         f"Δt={cv.ooda.delta_t_human} {cv.ooda.tempo_band_human} (ρ={cv.ooda.rho:.2f}x, {cv.ooda.status}) | "
         f"80% Guardrail: {mt.recommended_80pct_action}"
     )
+
+    result_props: Dict[str, Any] = {
+        "carver_v_vector": cv.vector_string,
+        "cvss_plus_mt_vector": assessment.standalone_cvss_with_mt,
+        "mt_overlay": assessment.mt_overlay,
+        "mt_score": mt.score,
+        "mt_evidence_level": mt.evidence_level,
+        "carver_raw_total": cv.raw_total,
+        "carver_normalized_10": cv.normalized_index,
+        "ssvc_role": ssvc_role,
+        "ssvc_decision": cv.ssvc_decision,
+        "cisa_ssvc_decision": cv.ssvc_decision if ssvc_role == "coordinator" else None,
+        "ssvc_decision_tree": ssvc_d,
+        "pre_exploit_tempo_deficit": cv.pre_exploit_tempo_deficit,
+        "operational_dispatch": cv.operational_dispatch,
+        "recommended_sla": cv.bod_22_01_sla,
+        "delta_t": cv.ooda.to_dict(),
+        "telemetry_confidence": assessment.repo.telemetry_confidence,
+    }
+    ev_ref = getattr(mt, "evidence_ref", None)
+    if ev_ref is not None:
+        result_props["mt_evidence_ref"] = ev_ref
+    cfg_applied = getattr(assessment, "config_applied", None)
+    if cfg_applied is not None:
+        result_props["config_applied"] = cfg_applied
 
     return {
         "ruleId": rule_id,
@@ -267,21 +307,7 @@ def _build_sarif_rule_and_result(
         "message": {"text": msg_text},
         "locations": [{"physicalLocation": phys_loc}],
         "partialFingerprints": {"primaryLocationLineHash": partial_fp},
-        "properties": {
-            "carver_v_vector": cv.vector_string,
-            "cvss_plus_mt_vector": assessment.standalone_cvss_with_mt,
-            "mt_overlay": assessment.mt_overlay,
-            "mt_score": mt.score,
-            "carver_raw_total": cv.raw_total,
-            "carver_normalized_10": cv.normalized_index,
-            "cisa_ssvc_decision": cv.ssvc_decision,
-            "ssvc_decision_tree": cv.ssvc_inputs.to_dict(),
-            "pre_exploit_tempo_deficit": cv.pre_exploit_tempo_deficit,
-            "operational_dispatch": cv.operational_dispatch,
-            "recommended_sla": cv.bod_22_01_sla,
-            "delta_t": cv.ooda.to_dict(),
-            "telemetry_confidence": assessment.repo.telemetry_confidence,
-        },
+        "properties": result_props,
     }
 
 

@@ -90,12 +90,13 @@ jobs:
       - name: Install delta-t (zero runtime deps) + dev-only lint/coverage tools
         run: |
           pip install -e .
-          pip install "ruff>=0.8" "coverage>=7.6"
+          pip install "ruff>=0.8" "coverage>=7.6" "jsonschema>=4.20"
       - name: Lint src, tests, and scripts with ruff
         run: ruff check src tests scripts
       - name: Enforce coverage ratchet (>=80%) across src/delta_t
         env:
           DELTA_T_REQUIRE_NODE: "1"
+          DELTA_T_REQUIRE_JSONSCHEMA: "1"
         run: |
           coverage run --source=delta_t -m unittest discover -s tests -q
           coverage report --skip-empty --fail-under=80

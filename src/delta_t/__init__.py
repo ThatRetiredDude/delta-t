@@ -45,6 +45,7 @@ from .model import (
     CERTCC_HUMAN_IMPACT_TABLE,
     CISA_SSVC_TABLE,
     CarverVScore,
+    DEPLOYER_MISSION_IMPACTS,
     MT_EVIDENCE_LEVELS,
     MT_TAU_D_MINUTES,
     MitigationTempo,
@@ -55,6 +56,8 @@ from .model import (
     compute_ooda_metrics,
     evaluate_human_impact,
     evaluate_manual,
+    normalize_mission_impact,
+    normalize_safety_impact,
 )
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
 from .sarif import assessment_to_sarif, assessments_to_sarif
@@ -70,6 +73,7 @@ __all__ = [
     "CERTCC_DEPLOYER_TABLE",
     "CERTCC_HUMAN_IMPACT_TABLE",
     "CISA_SSVC_TABLE",
+    "DEPLOYER_MISSION_IMPACTS",
     "DeltaTConfig",
     "MT_EVIDENCE_LEVELS",
     "SSVC_COORDINATOR_EQUIVALENT",
@@ -114,6 +118,8 @@ __all__ = [
     "load_delta_t_config",
     "load_dotenv",
     "load_kev_index",
+    "normalize_mission_impact",
+    "normalize_safety_impact",
     "normalize_target_hierarchy",
     "parse_advisory_markdown",
     "parse_cvss",

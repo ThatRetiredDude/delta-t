@@ -206,6 +206,7 @@ export function renderTriagePage(origin) {
               <option value="prod" selected>prod</option>
               <option value="internal">internal</option>
               <option value="sandbox">sandbox</option>
+              <option value="auto">auto (CARVER C inferred)</option>
             </select>
           </div>
         </div>
@@ -249,6 +250,17 @@ export function renderTriagePage(origin) {
               <option value="open">open</option>
             </select>
           </div>
+        </div>
+
+        <div>
+          <label class="field-lbl" for="f-mission-impact">Mission Impact (Deployer HI)</label>
+          <select class="ctrl" id="f-mission-impact">
+            <option value="auto" selected>auto (from Mission Tier / CARVER C)</option>
+            <option value="degraded">degraded</option>
+            <option value="mef_support_crippled">mef_support_crippled</option>
+            <option value="mef_failure">mef_failure</option>
+            <option value="mission_failure">mission_failure</option>
+          </select>
         </div>
 
         <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-family:var(--mono);font-size:12px;color:var(--text-2);">
@@ -358,6 +370,7 @@ function updateCliSnippet() {
   const role = document.getElementById('f-role').value;
   const safety = document.getElementById('f-safety').value;
   const ssvcExp = document.getElementById('f-ssvc-exp').value;
+  const missionImpact = document.getElementById('f-mission-impact').value;
   const waf = document.getElementById('f-waf').checked;
   const poc = document.getElementById('f-poc').checked;
   const kev = document.getElementById('f-kev').checked;
@@ -371,6 +384,7 @@ function updateCliSnippet() {
   if (role && role !== 'coordinator') parts.push('--ssvc-role ' + role);
   if (safety && safety !== 'auto') parts.push('--safety-impact ' + safety);
   if (ssvcExp && ssvcExp !== 'auto') parts.push('--ssvc-exposure ' + ssvcExp);
+  if (missionImpact && missionImpact !== 'auto') parts.push('--mission-impact ' + missionImpact);
   if (waf) parts.push('--waf');
   if (poc) parts.push('--poc');
   if (kev) parts.push('--kev');
@@ -387,6 +401,7 @@ function setPreset(repo, cve, vrt, exp, tier, toastMsg) {
   document.getElementById('f-exp').value = exp;
   document.getElementById('f-tier').value = tier;
   document.getElementById('f-data').value = 'standard';
+  document.getElementById('f-mission-impact').value = 'auto';
   document.getElementById('f-waf').checked = false;
   document.getElementById('f-poc').checked = false;
   document.getElementById('f-kev').checked = false;
@@ -407,6 +422,7 @@ function buildShareQuery() {
   const role = document.getElementById('f-role').value;
   const safety = document.getElementById('f-safety').value;
   const ssvcExp = document.getElementById('f-ssvc-exp').value;
+  const missionImpact = document.getElementById('f-mission-impact').value;
   const waf = document.getElementById('f-waf').checked;
   const poc = document.getElementById('f-poc').checked;
   const kev = document.getElementById('f-kev').checked;
@@ -421,6 +437,7 @@ function buildShareQuery() {
   if (role && role !== 'coordinator') qs.set('ssvc_role', role);
   if (safety && safety !== 'auto') qs.set('safety_impact', safety);
   if (ssvcExp && ssvcExp !== 'auto') qs.set('ssvc_exposure', ssvcExp);
+  if (missionImpact && missionImpact !== 'auto') qs.set('mission_impact', missionImpact);
   if (waf) qs.set('waf', 'true');
   if (poc) qs.set('poc', 'true');
   if (kev) qs.set('kev', 'true');
@@ -445,6 +462,7 @@ async function runAssess() {
   const ssvc_role = document.getElementById('f-role').value;
   const safety_impact = document.getElementById('f-safety').value;
   const ssvc_exposure = document.getElementById('f-ssvc-exp').value;
+  const mission_impact = document.getElementById('f-mission-impact').value;
   const waf = document.getElementById('f-waf').checked;
   const poc = document.getElementById('f-poc').checked;
   const kev = document.getElementById('f-kev').checked;
@@ -454,6 +472,7 @@ async function runAssess() {
   const qs = new URLSearchParams({ repo, exposure, mission_tier, data, ssvc_role });
   if (safety_impact && safety_impact !== 'auto') qs.set('safety_impact', safety_impact);
   if (ssvc_exposure && ssvc_exposure !== 'auto') qs.set('ssvc_exposure', ssvc_exposure);
+  if (mission_impact && mission_impact !== 'auto') qs.set('mission_impact', mission_impact);
   if (cve) qs.set('cve', cve);
   if (vrt) qs.set('vrt', vrt);
   if (cwe) qs.set('cwe', cwe);
@@ -465,6 +484,8 @@ async function runAssess() {
   const d = await r.json();
   if (!r.ok) { el.textContent = 'Error: ' + (d.error || r.status); return; }
   const dt = d.delta_t, cv = d.carver_v, ax = cv.axes || {};
+  const ssvcDecision = cv.ssvc_decision || cv.gov_cisa_ssvc_decision || 'TRACK';
+  const ssvcLabel = d.ssvc_role === 'deployer' ? 'CERT/CC Deployer SSVC' : 'CISA SSVC (coordinator)';
   document.getElementById('score-target-badge').textContent = d.target_repo + (cve ? ' · ' + cve : (vrt ? ' · VRT ' + vrt : ''));
   const surv = dt.survival
     ? \`\${(dt.survival.p_exploitation_activity_14d_unmitigated*100).toFixed(1)}% → \${(dt.survival.p_exploitation_activity_14d_guarded*100).toFixed(1)}% (-\${(dt.survival.modeled_14d_exposure_reduction*100).toFixed(1)}% modeled exposure)\`
@@ -488,7 +509,7 @@ async function runAssess() {
     <div class="kpis">
       <div class="kpi"><div class="kpi-lbl">Clock Margin (Δt)</div><div class="kpi-val \${escHtml(dt.status)}">\${escHtml(dt.delta_t_human)}</div><div class="kpi-sub">Band \${escHtml(dt.tempo_band_human)}</div></div>
       <div class="kpi"><div class="kpi-lbl">OODA Ratio (ρ)</div><div class="kpi-val \${escHtml(dt.status)}">\${Number(dt.rho).toFixed(2)}x \${escHtml(dt.status)}</div><div class="kpi-sub">τ_A=\${escHtml(dt.tau_a_human)} vs τ_D=\${escHtml(dt.tau_d_human)}</div></div>
-      <div class="kpi"><div class="kpi-lbl">CISA SSVC (\${escHtml(d.ssvc_role || 'coordinator')})</div><div class="kpi-val \${escHtml(cv.gov_cisa_ssvc_decision)}">\${escHtml(cv.gov_cisa_ssvc_decision)}\${cv.pre_exploit_tempo_deficit ? ' ⚠️' : ''}</div><div class="kpi-sub">CARVER-V \${Number(cv.raw_total)}/30</div></div>
+      <div class="kpi"><div class="kpi-lbl">\${escHtml(ssvcLabel)}</div><div class="kpi-val \${escHtml(ssvcDecision)}">\${escHtml(ssvcDecision)}\${cv.pre_exploit_tempo_deficit ? ' ⚠️' : ''}</div><div class="kpi-sub">CARVER-V \${Number(cv.raw_total)}/30</div></div>
       <div class="kpi"><div class="kpi-lbl">Mitigation Tempo</div><div class="kpi-val" style="color:var(--cyan);">MT:\${Number(d.mitigation_tempo.score)}/5</div><div class="kpi-sub">80% guardrail: \${escHtml(dt.tau_d_human)}</div></div>
     </div>
 
@@ -613,6 +634,7 @@ document.addEventListener('click', (ev) => {
   if (sp.has('ssvc_role')) { document.getElementById('f-role').value = sp.get('ssvc_role') || 'coordinator'; }
   if (sp.has('safety_impact')) { document.getElementById('f-safety').value = sp.get('safety_impact') || 'auto'; }
   if (sp.has('ssvc_exposure')) { document.getElementById('f-ssvc-exp').value = sp.get('ssvc_exposure') || 'auto'; }
+  if (sp.has('mission_impact')) { document.getElementById('f-mission-impact').value = sp.get('mission_impact') || 'auto'; }
   if (sp.has('waf')) { document.getElementById('f-waf').checked = truthy(sp.get('waf')); }
   if (sp.has('poc')) { document.getElementById('f-poc').checked = truthy(sp.get('poc')); }
   if (sp.has('kev')) { document.getElementById('f-kev').checked = truthy(sp.get('kev')); }

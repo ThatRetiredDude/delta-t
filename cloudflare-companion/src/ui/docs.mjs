@@ -137,9 +137,9 @@ delta-t --version</code></pre>
           </div>
           <div class="code-block" style="margin-top:12px;">
             <div class="code-head"><span>macOS, Linux &amp; Windows — uv / pipx / pip (GitHub Release Wheel)</span><button class="copy-btn" type="button" data-copy-target="doc-install-wheel">Copy</button></div>
-            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.1/delta_t-0.4.1-py3-none-any.whl
-# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.1/delta_t-0.4.1-py3-none-any.whl
-# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.1/delta_t-0.4.1-py3-none-any.whl</code></pre>
+            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.2/delta_t-0.4.2-py3-none-any.whl
+# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.2/delta_t-0.4.2-py3-none-any.whl
+# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.2/delta_t-0.4.2-py3-none-any.whl</code></pre>
           </div>
           <div class="code-block" style="margin-top:12px;">
             <div class="code-head"><span>From Source (Contributors / dev Branch)</span><button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button></div>
@@ -168,11 +168,15 @@ delta-t --version</code></pre>
             </div>
             <div class="gloss-item">
               <div class="gloss-term">SSVC (Coordinator v2.0.3 &amp; Deployer v1.0.0)</div>
-              <div class="gloss-def">Official 36-row CISA Coordinator tree (<code>ACT/ATTEND/TRACK*/TRACK</code>) and 72-row CERT/CC Deployer tree (<code>IMMEDIATE/OUT-OF-CYCLE/SCHEDULED/DEFER</code>) with 16-row composite Human Impact.</div>
+              <div class="gloss-def">Official 36-row CISA Coordinator tree (<code>ACT/ATTEND/TRACK*/TRACK</code>) and 72-row CERT/CC Deployer tree (<code>IMMEDIATE/OUT-OF-CYCLE/SCHEDULED/DEFER</code>) with 16-row composite Human Impact (<code>safety_impact × mission_impact</code>). JSON always emits role-neutral <code>carver_v.ssvc_decision</code> plus per-factor <code>input_provenance</code>; <code>gov_cisa_ssvc_decision</code> is Coordinator-only (<code>null</code> for Deployer).</div>
             </div>
             <div class="gloss-item">
-              <div class="gloss-term">14d Activity Prior (η = 80%)</div>
-              <div class="gloss-def">Uses EPSS hazard rate <code>λ_day = -ln(1 - EPSS) / 30</code> as a constant-hazard population exploitation-activity prior over 14 days (unmitigated vs. 80% guardrail at <code>τ_D</code>; not an asset-specific breach probability).</div>
+              <div class="gloss-term">mt_evidence_level (5 Canonical Tiers)</div>
+              <div class="gloss-def">Every assessment reports its Mitigation Tempo provenance using the canonical 5-tier vocabulary: <code>static</code> → <code>configured</code> → <code>tested</code> → <code>operational-measured</code> → <code>effectiveness-verified</code>. Static repo inspection caps at <code>static</code>; <code>effectiveness-verified</code> requires explicit <code>--eta</code> and <code>--mt-evidence-ref</code>. Org overrides in <code>.delta-t.toml</code> apply only via explicit <code>--config</code> (never auto-loaded from untrusted repos).</div>
+            </div>
+            <div class="gloss-item">
+              <div class="gloss-term">14d Activity Prior (η = 80% assumed)</div>
+              <div class="gloss-def">Uses EPSS hazard rate <code>λ_day = -ln(1 - EPSS) / 30</code> as a constant-hazard population exploitation-activity prior over 14 days. <code>η ∈ [0, 1]</code> (default assumed <code>0.80</code>, customizable via <code>--eta</code>) is the fractional post-guardrail hazard reduction factor for <code>t &gt; τ_D</code> (residual hazard <code>(1 − η)λ</code>; not an asset-specific breach probability).</div>
             </div>
             <div class="gloss-item">
               <div class="gloss-term">CBS (Numeric-Only CVSS Base Score)</div>
@@ -247,7 +251,7 @@ delta-t --version</code></pre>
           <h3>Public Endpoints</h3>
           <div>
             <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/health</code><span style="color:var(--muted);">Live D1 counts (ledger, KEVs, EPSS, advisories) &amp; R2 vault lock status</span></div>
-            <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/assess?repo=owner/repo&amp;cve=CVE-...</code><span style="color:var(--muted);">Run live Δt, CARVER-V &amp; CISA SSVC triage (also supports <code>POST</code> JSON)</span></div>
+            <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/assess?repo=owner/repo&amp;cve=CVE-...</code><span style="color:var(--muted);">Run live Δt, CARVER-V &amp; SSVC triage (<code>GET</code> query or <code>POST</code> JSON; supports <code>ssvc_role=coordinator|deployer</code>, <code>ssvc_exposure=auto|small|controlled|open</code>, <code>safety_impact</code>, and <code>mission_impact=auto|degraded|mef_support_crippled|mef_failure|mission_failure</code>; emits <code>schema_version: "carver-v/1.1-draft"</code>, role-neutral <code>carver_v.ssvc_decision</code>, and <code>ssvc_decision_tree.input_provenance</code>)</span></div>
             <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/intel/:id</code><span style="color:var(--muted);">Sub-5ms D1 KEV + EPSS + Advisory lookup for a CVE or GHSA</span></div>
             <div class="endpoint-row"><span class="http-verb verb-post">POST</span><code>/api/v1/intel/batch</code><span style="color:var(--muted);">Batch D1 lookup up to 200 CVEs in one round-trip (used by <code>--intel-mirror</code>)</span></div>
             <div class="endpoint-row"><span class="http-verb verb-get">GET</span><code>/api/v1/ledger/search?q=...&amp;tag=...</code><span style="color:var(--muted);">FTS5 + B-tree search across 428,094 historical CVEs &amp; VRTs</span></div>

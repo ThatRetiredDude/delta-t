@@ -621,7 +621,7 @@ console.log(JSON.stringify({
         res = _run_node_harness("""
 globalThis.fetch = async () => new Response("{}", { status: 404 });
 const env = {
-  APP_VERSION: "0.3.4",
+  APP_VERSION: "0.4.2",
   DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
 };
 const ctx = { waitUntil(p) { p.catch(() => {}); } };
@@ -629,40 +629,68 @@ const baseUrl = "https://deltat.dev/api/v1/assess?repo=acme/internal-svc&cwe=CWE
 const rCoord = await worker.fetch(new Request(baseUrl + "&ssvc_role=coordinator"), env, ctx);
 const rDeploy = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer"), env, ctx);
 const rDeployHi = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer&safety_impact=critical"), env, ctx);
+const rDeployMf = await worker.fetch(new Request(baseUrl + "&kev=true&ssvc_role=deployer&mission_impact=mission_failure"), env, ctx);
 const rLegacy = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer-legacy"), env, ctx);
 const rBad = await worker.fetch(new Request(baseUrl + "&ssvc_role=invalid"), env, ctx);
 const rBadSafety = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer&safety_impact=bogus"), env, ctx);
 const rBadExp = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer&ssvc_exposure=bogus"), env, ctx);
+const rBadMission = await worker.fetch(new Request(baseUrl + "&ssvc_role=deployer&mission_impact=bogus"), env, ctx);
 console.log(JSON.stringify({
   coord: await rCoord.json(),
   deploy: await rDeploy.json(),
   deployHi: await rDeployHi.json(),
+  deployMf: await rDeployMf.json(),
   legacyStatus: rLegacy.status,
   badStatus: rBad.status,
   badSafetyStatus: rBadSafety.status,
   badExpStatus: rBadExp.status,
+  badMissionStatus: rBadMission.status,
 }));
 """)
+        self.assertEqual(res["coord"]["schema_version"], "carver-v/1.1-draft")
         self.assertEqual(res["coord"]["ssvc_role"], "coordinator")
+        self.assertEqual(res["coord"]["carver_v"]["ssvc_decision"], "TRACK*")
         self.assertEqual(res["coord"]["carver_v"]["gov_cisa_ssvc_decision"], "TRACK*")
         self.assertEqual(res["coord"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "cisa_coordinator_2_0_3")
+        self.assertIn("input_provenance", res["coord"]["carver_v"]["ssvc_decision_tree"])
 
+        self.assertEqual(res["deploy"]["schema_version"], "carver-v/1.1-draft")
         self.assertEqual(res["deploy"]["ssvc_role"], "deployer")
-        self.assertEqual(res["deploy"]["carver_v"]["gov_cisa_ssvc_decision"], "SCHEDULED")
+        self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision"], "SCHEDULED")
+        self.assertIsNone(res["deploy"]["carver_v"]["gov_cisa_ssvc_decision"])
         self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "certcc_deployer_1_0_0")
         self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["human_impact_tree_id"], "certcc_human_impact_1_0_0")
         self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["exposure"], "open")
         self.assertEqual(res["deploy"]["carver_v"]["ssvc_decision_tree"]["human_impact"], "low")
+        self.assertEqual(
+            res["deploy"]["carver_v"]["ssvc_decision_tree"]["input_provenance"]["exposure_source"],
+            "system_exposure_flag",
+        )
 
-        self.assertEqual(res["deployHi"]["carver_v"]["gov_cisa_ssvc_decision"], "OUT-OF-CYCLE")
+        self.assertEqual(res["deployHi"]["carver_v"]["ssvc_decision"], "OUT-OF-CYCLE")
+        self.assertIsNone(res["deployHi"]["carver_v"]["gov_cisa_ssvc_decision"])
         self.assertEqual(res["deployHi"]["carver_v"]["ssvc_decision_tree"]["safety_impact"], "critical")
         self.assertEqual(res["deployHi"]["carver_v"]["ssvc_decision_tree"]["human_impact"], "high")
+        self.assertEqual(
+            res["deployHi"]["carver_v"]["ssvc_decision_tree"]["input_provenance"]["safety_impact_source"],
+            "operator_explicit",
+        )
+
+        self.assertEqual(res["deployMf"]["carver_v"]["ssvc_decision"], "IMMEDIATE")
+        self.assertIsNone(res["deployMf"]["carver_v"]["gov_cisa_ssvc_decision"])
+        self.assertEqual(res["deployMf"]["carver_v"]["ssvc_decision_tree"]["mission_impact"], "mission_failure")
+        self.assertEqual(res["deployMf"]["carver_v"]["ssvc_decision_tree"]["human_impact"], "very high")
+        self.assertEqual(
+            res["deployMf"]["carver_v"]["ssvc_decision_tree"]["input_provenance"]["mission_impact_source"],
+            "operator_explicit",
+        )
 
         # Deprecated 0.3.x deployer-legacy role removed in 0.4.0 -> HTTP 400
         self.assertEqual(res["legacyStatus"], 400)
         self.assertEqual(res["badStatus"], 400)
         self.assertEqual(res["badSafetyStatus"], 400)
         self.assertEqual(res["badExpStatus"], 400)
+        self.assertEqual(res["badMissionStatus"], 400)
 
     def test_triage_url_hydration_shareable_link_and_ledger_permalink_anchors(self) -> None:
         res = _run_node_harness("""
@@ -680,7 +708,8 @@ console.log(JSON.stringify({
   ledgerStatus: rLedger.status,
   hasCopyBtn: triageHtml.includes("Copy Shareable Link") && triageHtml.includes("history.replaceState"),
   hasRoleSelect: triageHtml.includes('id="f-role"') && triageHtml.includes('value="deployer"'),
-  hasFullHydration: triageHtml.includes("sp.has('ssvc_role')") && triageHtml.includes("sp.has('waf')") && triageHtml.includes("sp.has('cwe')"),
+  hasMissionImpactSelect: triageHtml.includes('id="f-mission-impact"') && triageHtml.includes('value="mission_failure"'),
+  hasFullHydration: triageHtml.includes("sp.has('ssvc_role')") && triageHtml.includes("sp.has('mission_impact')") && triageHtml.includes("sp.has('waf')") && triageHtml.includes("sp.has('cwe')"),
   hasLedgerPermLink: ledgerHtml.includes("'/cve/' + encodeURIComponent(x.entry_id)"),
 }));
 """)
@@ -688,6 +717,7 @@ console.log(JSON.stringify({
         self.assertEqual(res["ledgerStatus"], 200)
         self.assertTrue(res["hasCopyBtn"])
         self.assertTrue(res["hasRoleSelect"])
+        self.assertTrue(res["hasMissionImpactSelect"])
         self.assertTrue(res["hasFullHydration"])
         self.assertTrue(res["hasLedgerPermLink"])
 

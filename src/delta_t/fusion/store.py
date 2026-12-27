@@ -911,7 +911,11 @@ class FusionLedger:
             old_ver = rec.current_version
             old_cvss = float(old_rep["inputs"]["cvss"]["effective_score"])
             old_carver = int(old_rep["carver_v"]["raw_total"])
-            old_ssvc = str(old_rep["carver_v"]["gov_cisa_ssvc_decision"])
+            old_ssvc = str(
+                old_rep["carver_v"].get("ssvc_decision")
+                or old_rep["carver_v"].get("gov_cisa_ssvc_decision")
+                or ""
+            )
             old_ooda = str(old_rep["delta_t"]["status"])
             old_dt_min = float(old_rep["delta_t"]["delta_t_minutes"])
             old_dt_human = str(old_rep["delta_t"]["delta_t_human"])

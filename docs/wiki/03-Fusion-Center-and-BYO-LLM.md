@@ -17,11 +17,11 @@
 
 ## 3.1 Why Single-Finding Triage Misses Compound Chains
 
-In empirical benchmarking across `747` modern zero-day advisories (`101` repositories), **`68%` (`509 / 747`)** participated in multi-finding exploit chains where individually `Medium` (`P3`, `CVSS 5.3–6.8`, `AT:P`, `SSVC: TRACK`) submissions combined into `High` or `Critical` (`CVSS 9.2–9.9`, `SSVC: ATTEND/ACT`) compromises.
+Single-finding vulnerability queues score each submission in isolation, missing compound exploit chains where individually moderate (`P3`, `AT:P`, `SSVC: TRACK`) flaws combine across the same application surface into a high-impact (`SSVC: ATTEND` / `ACT`) compromise.
 
 Third-party triage desks typically score Submission `#1` (an internal URL-authority SSRF, `AT:P`) in isolation as `Medium`, then days later score Submission `#5` (a cross-origin redirect `Authorization` header leak, `AT:P`) in isolation — missing that Submission `#1` satisfies Submission `#5`'s precondition (`AT:P → AT:N`) on the exact same HTTP client.
 
-The **Δt Fusion Center** (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`) solves this locally with **zero mandatory cloud dependencies**.
+The **Δt Fusion Center** (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`) solves this locally with **zero mandatory cloud dependencies** using a deterministic `$0` CWE/CVSS prefilter paired with a fail-closed BYO-LLM verification sandwich.
 
 ---
 

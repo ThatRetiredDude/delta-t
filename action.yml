@@ -100,9 +100,45 @@ inputs:
     required: false
     default: "false"
   ssvc-role:
-    description: "SSVC stakeholder role: coordinator (CISA v2.0.3) | deployer (CERT/CC 72-row v1.0.0)."
+    description: "SSVC stakeholder role: coordinator (CISA v2.0.3) | deployer (CERT/CC 72-row v1.0.0). Leave empty to inherit from explicit config or default to coordinator."
     required: false
-    default: "coordinator"
+    default: ""
+  ssvc-exposure:
+    description: "Explicit CERT/CC SSVC Deployer System Exposure: auto | small | controlled | open."
+    required: false
+    default: ""
+  safety-impact:
+    description: "CERT/CC SSVC Deployer safety impact: auto | none | negligible | minor | marginal | major | critical | catastrophic."
+    required: false
+    default: ""
+  mission-impact:
+    description: "CERT/CC SSVC Deployer mission impact: auto | degraded | mef_support_crippled | mef_failure | mission_failure."
+    required: false
+    default: ""
+  strict-ssvc:
+    description: "Fail closed in Deployer mode if safety-impact or mission-impact relies on unverified auto defaults ('true' or 'false')."
+    required: false
+    default: ""
+  tau-d-minutes:
+    description: "Override ordinal MT anchor with measured defender containment latency in minutes (>= 1.0)."
+    required: false
+    default: ""
+  mt-evidence-level:
+    description: "Declare Mitigation Tempo evidence tier: static | configured | tested | operational-measured | effectiveness-verified."
+    required: false
+    default: ""
+  mt-evidence-ref:
+    description: "Evidence reference (runbook/ticket/URL/measurement ID) supporting mt-evidence-level or tau-d-minutes."
+    required: false
+    default: ""
+  eta:
+    description: "Optional containment guardrail effectiveness in (0.0, 1.0] (required with mt-evidence-level='effectiveness-verified')."
+    required: false
+    default: ""
+  config:
+    description: "Optional explicit path to a .delta-t.toml config file (never auto-loaded from target repo)."
+    required: false
+    default: ""
   sarif-file:
     description: "Optional path to write SARIF v2.1.0 output."
     required: false
@@ -151,7 +187,7 @@ outputs:
     description: "OODA loop status: INSIDE | CONTESTED | BEHIND."
     value: ${{ steps.run-delta-t.outputs.ooda_status }}
   ssvc-decision:
-    description: "CISA SSVC Coordinator/Federal Decision: ACT | ATTEND | TRACK* | TRACK."
+    description: "SSVC Decision: ACT | ATTEND | TRACK* | TRACK (coordinator) or IMMEDIATE | OUT-OF-CYCLE | SCHEDULED | DEFER (deployer)."
     value: ${{ steps.run-delta-t.outputs.ssvc_decision }}
   raw-total:
     description: "CARVER-V raw sum (6-30)."
@@ -205,6 +241,15 @@ runs:
         INPUT_MT_ONLY: ${{ inputs.mt-only }}
         INPUT_OFFLINE: ${{ inputs.offline }}
         INPUT_SSVC_ROLE: ${{ inputs.ssvc-role }}
+        INPUT_SSVC_EXPOSURE: ${{ inputs.ssvc-exposure }}
+        INPUT_SAFETY_IMPACT: ${{ inputs.safety-impact }}
+        INPUT_MISSION_IMPACT: ${{ inputs.mission-impact }}
+        INPUT_STRICT_SSVC: ${{ inputs.strict-ssvc }}
+        INPUT_TAU_D_MINUTES: ${{ inputs.tau-d-minutes }}
+        INPUT_MT_EVIDENCE_LEVEL: ${{ inputs.mt-evidence-level }}
+        INPUT_MT_EVIDENCE_REF: ${{ inputs.mt-evidence-ref }}
+        INPUT_ETA: ${{ inputs.eta }}
+        INPUT_CONFIG: ${{ inputs.config }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_FAIL_ON_SSVC: ${{ inputs.fail-on-ssvc }}
         INPUT_FAIL_ON_TEMPO: ${{ inputs.fail-on-tempo }}
@@ -337,12 +382,38 @@ runs:
                 print(f"::error::Invalid epss value {epss_raw!r}; expected float in [0.0, 1.0]")
                 sys.exit(1)
 
+        tau_d_raw = opt("INPUT_TAU_D_MINUTES")
+        tau_d_val = None
+        if tau_d_raw is not None:
+            try:
+                tau_d_val = float(tau_d_raw)
+            except ValueError:
+                print(f"::error::Invalid tau-d-minutes value {tau_d_raw!r}; expected float >= 1.0")
+                sys.exit(1)
+
+        eta_raw = opt("INPUT_ETA")
+        eta_val = None
+        if eta_raw is not None:
+            try:
+                eta_val = float(eta_raw)
+            except ValueError:
+                print(f"::error::Invalid eta value {eta_raw!r}; expected float in (0.0, 1.0]")
+                sys.exit(1)
+
         mt_only = bool(opt_bool("INPUT_MT_ONLY"))
         offline = bool(opt_bool("INPUT_OFFLINE"))
-        ssvc_role = (opt("INPUT_SSVC_ROLE") or "coordinator").lower()
-        if ssvc_role not in ("coordinator", "deployer"):
+        strict_ssvc = bool(opt_bool("INPUT_STRICT_SSVC"))
+        ssvc_role_raw = opt("INPUT_SSVC_ROLE")
+        ssvc_role = ssvc_role_raw.lower() if ssvc_role_raw is not None else None
+        if ssvc_role is not None and ssvc_role not in ("coordinator", "deployer"):
             print(f"::error::Invalid ssvc-role value {ssvc_role!r}; expected 'coordinator' or 'deployer'")
             sys.exit(1)
+        ssvc_exposure = opt("INPUT_SSVC_EXPOSURE")
+        safety_impact = opt("INPUT_SAFETY_IMPACT")
+        mission_impact = opt("INPUT_MISSION_IMPACT")
+        mt_evidence_level = opt("INPUT_MT_EVIDENCE_LEVEL")
+        mt_evidence_ref = opt("INPUT_MT_EVIDENCE_REF")
+        config_path = opt("INPUT_CONFIG")
         scanner_report = opt("INPUT_SCANNER_REPORT")
 
         if scanner_report:
@@ -360,10 +431,18 @@ runs:
                     intel_mirror=opt("INPUT_INTEL_MIRROR"),
                     mt_overlay_mode=opt("INPUT_MT_OVERLAY_MODE") or "hybrid",
                     compat_cvss_version=opt("INPUT_CVSS_VERSION") or "3.1",
+                    ssvc_role=ssvc_role,
+                    ssvc_exposure=ssvc_exposure,
+                    safety_impact=safety_impact,
+                    mission_impact=mission_impact,
+                    strict_ssvc=strict_ssvc,
+                    tau_d_minutes=tau_d_val,
+                    mt_evidence_level=mt_evidence_level,
+                    mt_evidence_ref=mt_evidence_ref,
+                    eta=eta_val,
+                    config_path=config_path,
                     offline=offline,
                 )
-                if ssvc_role != "coordinator" or "ssvc_role" in assess_batch_report.__code__.co_varnames:
-                    batch_kwargs["ssvc_role"] = ssvc_role
                 batch_res = assess_batch_report(**batch_kwargs)
             except ValueError as exc:
                 print(f"::error::delta-t batch error: {exc}")
@@ -447,10 +526,18 @@ runs:
                 intel_mirror=opt("INPUT_INTEL_MIRROR"),
                 mt_overlay_mode=opt("INPUT_MT_OVERLAY_MODE") or "hybrid",
                 compat_cvss_version=opt("INPUT_CVSS_VERSION") or "3.1",
+                ssvc_role=ssvc_role,
+                ssvc_exposure=ssvc_exposure,
+                safety_impact=safety_impact,
+                mission_impact=mission_impact,
+                strict_ssvc=strict_ssvc,
+                tau_d_minutes=tau_d_val,
+                mt_evidence_level=mt_evidence_level,
+                mt_evidence_ref=mt_evidence_ref,
+                eta=eta_val,
+                config_path=config_path,
                 offline=offline,
             )
-            if ssvc_role != "coordinator" or "ssvc_role" in assess_vulnerability.__code__.co_varnames:
-                assess_kwargs["ssvc_role"] = ssvc_role
             res = assess_vulnerability(**assess_kwargs)
         except ValueError as exc:
             print(f"::error::delta-t error: {exc}")
@@ -458,13 +545,16 @@ runs:
 
         payload = res.to_dict()
         if mt_only:
-            payload = {
+            mt_payload = {
                 "schema_version": payload["schema_version"],
                 "tool": payload["tool"],
                 "target_repo": payload["target_repo"],
                 "delta_t": payload["delta_t"],
                 "standalone_mitigation_tempo": payload["standalone_mitigation_tempo"],
             }
+            if payload.get("config_applied") is not None:
+                mt_payload["config_applied"] = payload["config_applied"]
+            payload = mt_payload
         json_path = _safe_write_temp(
             runner_temp / "delta-t-report.json",
             json.dumps(payload, indent=2, allow_nan=False) + "\n",

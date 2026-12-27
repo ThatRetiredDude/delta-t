@@ -113,7 +113,6 @@ class TestV034SSVCConformance(unittest.TestCase):
         cvss_rce = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
         cvss_local = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
         cvss_phys = "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
-        cvss_adj = "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
         cvss_v4_safety = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/S:P/AU:Y"
         cvss_v4_no_auto = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:N"
         cvss_low_xss = "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N"
@@ -125,10 +124,10 @@ class TestV034SSVCConformance(unittest.TestCase):
             ("auth-internet conservative default -> open", dict(cwe="CWE-89", cvss=cvss_rce, exposure="auth-internet", mission_tier="prod", in_kev=True, ssvc_role="deployer"), "OUT-OF-CYCLE", {"exposure": "open", "exploitation": "active", "human_impact": "low"}),
             ("auth-internet explicit --ssvc-exposure controlled", dict(cwe="CWE-89", cvss=cvss_rce, exposure="auth-internet", ssvc_exposure="controlled", mission_tier="hvasset", safety_impact="critical", in_kev=True, ssvc_role="deployer"), "OUT-OF-CYCLE", {"exposure": "controlled", "human_impact": "high"}),
             ("airgapped -> small", dict(cwe="CWE-89", cvss=cvss_rce, exposure="airgapped", mission_tier="sandbox", ssvc_role="deployer"), "DEFER", {"exposure": "small", "human_impact": "low"}),
-            # 5-8: CVSS Attack Vector overrides exposure conservatively
-            ("AV:P -> small", dict(cwe="CWE-78", cvss=cvss_phys, exposure="internet", mission_tier="prod", ssvc_role="deployer"), "DEFER", {"exposure": "small"}),
-            ("AV:L -> controlled", dict(cwe="CWE-78", cvss=cvss_local, exposure="internet", mission_tier="prod", ssvc_role="deployer"), "DEFER", {"exposure": "controlled", "automatable": "no"}),
-            ("AV:A -> controlled", dict(cwe="CWE-78", cvss=cvss_adj, exposure="internet", mission_tier="prod", ssvc_role="deployer"), "DEFER", {"exposure": "controlled", "automatable": "no"}),
+            # 5-8: CVSS Attack Vector infers exposure when exposure=auto; explicit exposure=internet is NOT downgraded by AV:L
+            ("exposure=auto + AV:P -> small", dict(cwe="CWE-78", cvss=cvss_phys, exposure="auto", mission_tier="prod", ssvc_role="deployer"), "DEFER", {"exposure": "small"}),
+            ("exposure=auto + AV:L -> controlled", dict(cwe="CWE-78", cvss=cvss_local, exposure="auto", mission_tier="prod", ssvc_role="deployer"), "DEFER", {"exposure": "controlled", "automatable": "no"}),
+            ("explicit exposure=internet + AV:L keeps open", dict(cwe="CWE-78", cvss=cvss_local, exposure="internet", mission_tier="prod", ssvc_role="deployer"), "DEFER", {"exposure": "open", "automatable": "no"}),
             ("internal -> controlled", dict(cwe="CWE-89", cvss=cvss_rce, exposure="internal", mission_tier="hvasset", in_kev=True, ssvc_role="deployer"), "SCHEDULED", {"exposure": "controlled", "mission_impact": "mef_failure", "human_impact": "medium"}),
             # 9-14: Human Impact composite (Safety Impact x Mission Impact)
             ("hvasset alone does NOT become very high (SI=negligible, MI=mef_failure -> HI=medium)", dict(cwe="CWE-89", cvss=cvss_rce, exposure="internet", mission_tier="hvasset", ssvc_role="deployer"), "SCHEDULED", {"safety_impact": "negligible", "mission_impact": "mef_failure", "human_impact": "medium"}),
@@ -189,7 +188,8 @@ class TestV034SSVCConformance(unittest.TestCase):
                     ])
                 self.assertEqual(rc, 2, f"Expected exit 2 for --fail-on {fail_verb}")
                 payload = json.loads(buf_out.getvalue())
-                self.assertEqual(payload["carver_v"]["gov_cisa_ssvc_decision"], "IMMEDIATE")
+                self.assertEqual(payload["carver_v"]["ssvc_decision"], "IMMEDIATE")
+                self.assertIsNone(payload["carver_v"]["gov_cisa_ssvc_decision"])
 
             # Deployer SCHEDULED must NOT trip --fail-on ACT / IMMEDIATE (exit 0)
             buf_out, buf_err = io.StringIO(), io.StringIO()

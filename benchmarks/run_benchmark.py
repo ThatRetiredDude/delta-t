@@ -10,7 +10,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -18,13 +18,17 @@ import statistics
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from delta_t.calculator import assess_vulnerability  # noqa: E402
 from delta_t.repo_intel import collect_repo_telemetry  # noqa: E402
+from run_temporal_split import strip_cvss_exploit_maturity  # noqa: E402
 
 CORPORA_PATH = Path(__file__).resolve().parent / ".cache" / "corpora.json"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -164,7 +168,7 @@ def spearman_corr(xs: Sequence[float], ys: Sequence[float]) -> float:
     ry = _rank_data(ys)
     mx = statistics.mean(rx)
     my = statistics.mean(ry)
-    num = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
+    num = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
     denx = math.sqrt(sum((a - mx) ** 2 for a in rx))
     deny = math.sqrt(sum((b - my) ** 2 for b in ry))
     if denx == 0 or deny == 0:
@@ -187,6 +191,7 @@ def evaluate_split(
 
     records_out: List[Dict[str, Any]] = []
     paired_parity: List[Dict[str, Any]] = []
+    vectors_with_exploit_maturity_stripped = 0
 
     for fam in ("cvss_31", "cvss_40", "cvss_30", "bugcrowd_vrt"):
         for item in split_data.get(fam, []):
@@ -195,11 +200,16 @@ def evaluate_split(
             exp = item.get("exposure", "internet")
             mtier = item.get("mission_tier", "prod")
             dcls = item.get("data_sensitivity", "standard")
+            cvss_vec = item["cvss"]
+            if ablate_intel:
+                cvss_vec, was_stripped = strip_cvss_exploit_maturity(str(cvss_vec))
+                if was_stripped:
+                    vectors_with_exploit_maturity_stripped += 1
 
             res = assess_vulnerability(
                 repo_target=rpath,
                 cwe=item.get("all_cwes") or item["cwe"],
-                cvss=item["cvss"],
+                cvss=cvss_vec,
                 exposure=exp,
                 mission_tier=mtier,
                 data_sensitivity=dcls,
@@ -252,10 +262,15 @@ def evaluate_split(
 
             # Paired CVSS v3.1 <-> v4.0 parity check on real dual-scored advisories
             if fam == "cvss_40" and item.get("paired_cvss_v31"):
+                paired_vec = item["paired_cvss_v31"]
+                if ablate_intel:
+                    paired_vec, paired_stripped = strip_cvss_exploit_maturity(str(paired_vec))
+                    if paired_stripped:
+                        vectors_with_exploit_maturity_stripped += 1
                 res31 = assess_vulnerability(
                     repo_target=rpath,
                     cwe=item.get("all_cwes") or item["cwe"],
-                    cvss=item["paired_cvss_v31"],
+                    cvss=paired_vec,
                     exposure=exp,
                     mission_tier=mtier,
                     data_sensitivity=dcls,
@@ -382,8 +397,10 @@ def evaluate_split(
     summary = {
         "mode": "structural_only_ablated" if ablate_intel else "with_live_threat_intel",
         "ablate_intel": ablate_intel,
+        "cvss_exploit_maturity_stripped": ablate_intel,
+        "vectors_with_exploit_maturity_stripped": vectors_with_exploit_maturity_stripped,
         "inputs_provided_to_scorer": (
-            ["cwe", "cvss", "repo_profile", "exposure", "mission_tier", "data_sensitivity"]
+            ["cwe", "cvss_structural_no_exploit_maturity", "repo_profile", "exposure", "mission_tier", "data_sensitivity"]
             if ablate_intel
             else ["cwe", "cvss", "repo_profile", "exposure", "mission_tier", "data_sensitivity", "in_kev", "has_poc", "epss"]
         ),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.4.1 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.4.2 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CERTCC_DEPLOYER_TABLE,
@@ -41,6 +41,13 @@ const SAFETY_IMPACT_ALIASES = {
   catastrophic: "catastrophic",
 };
 
+const DEPLOYER_MISSION_IMPACTS = new Set([
+  "degraded",
+  "mef_support_crippled",
+  "mef_failure",
+  "mission_failure",
+]);
+
 const MT_TAU_D = { 5: 15, 4: 240, 3: 2880, 2: 14400, 1: 43200 };
 const MT_LABELS = {
   5: "AUTONOMOUS (<15m WAF / feature-flag / IAM guardrail)",
@@ -59,6 +66,15 @@ const ADV_LADDER = [
 
 function ownGet(obj, key) {
   return obj && Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+export function lookupHumanImpactEdge(safetyImpact, missionImpact) {
+  const key = `${safetyImpact}|${missionImpact}`;
+  const hi = ownGet(CERTCC_HUMAN_IMPACT_TABLE, key);
+  if (hi === undefined) {
+    throw new Error(`Unknown CERT/CC Human Impact composite: (${safetyImpact}, ${missionImpact})`);
+  }
+  return hi;
 }
 
 function resolveVrtEdge(raw) {
@@ -813,9 +829,9 @@ async function inspectGithubRepoLight(repoRaw, env) {
 async function runEdgeAssessment(params, env) {
   const repoTarget = params.repo || "vercel/next.js";
   const rawMission = params.mission_tier || params.mission || "prod";
-  const exposure = ["internet", "auth-internet", "internal", "airgapped"].includes(params.exposure) ? params.exposure : "internet";
-  const missionTier = ["hvasset", "prod", "internal", "sandbox"].includes(rawMission) ? rawMission : "prod";
-  const dataSens = ["secrets-pii", "regulated", "standard", "public"].includes(params.data) ? params.data : "standard";
+  const exposure = ["auto", "internet", "auth-internet", "internal", "airgapped"].includes(params.exposure) ? params.exposure : "internet";
+  const missionTier = ["auto", "hvasset", "prod", "internal", "sandbox"].includes(rawMission) ? rawMission : "prod";
+  const dataSens = ["auto", "secrets-pii", "regulated", "standard", "public"].includes(params.data) ? params.data : "standard";
   const rawRole = params.ssvc_role === undefined || params.ssvc_role === null || String(params.ssvc_role).trim() === ""
     ? "coordinator"
     : String(params.ssvc_role).trim().toLowerCase();
@@ -835,6 +851,12 @@ async function runEdgeAssessment(params, env) {
     : String(params.ssvc_exposure).trim().toLowerCase();
   if (!["auto", "small", "controlled", "open"].includes(rawSsvcExposure)) {
     throw new Error("Invalid ssvc_exposure (expected auto|small|controlled|open)");
+  }
+  const rawMissionImpact = params.mission_impact === undefined || params.mission_impact === null || String(params.mission_impact).trim() === ""
+    ? "auto"
+    : String(params.mission_impact).trim().toLowerCase().replace(/\s+/g, "_");
+  if (rawMissionImpact !== "auto" && !DEPLOYER_MISSION_IMPACTS.has(rawMissionImpact)) {
+    throw new Error("Invalid mission_impact (expected auto|degraded|mef_support_crippled|mef_failure|mission_failure)");
   }
   const vrtPreset = resolveVrtEdge(params.vrt);
 
@@ -984,47 +1006,141 @@ async function runEdgeAssessment(params, env) {
     mt = clamp(mt);
   }
 
-  const ssvcExp = inKev || cvss.E === "A" || (typeof epss === "number" && epss >= 0.7)
-    ? "active"
-    : (hasPoc || cvss.E === "P" || (typeof epss === "number" && epss >= 0.15) ? "poc" : "none");
-  const ssvcAuto = cvss.AU === "Y" ? "yes" : (cvss.AU === "N" ? "no" : (A >= 4 && V >= 4 && Rz >= 4 ? "yes" : "no"));
-  const ssvcTech = (cvss.C === "H" && cvss.I === "H") || cvss.subsequent_high || R >= 5 || (E >= 5 && R >= 4) ? "total" : "partial";
-  const ssvcMiss = missionTier === "sandbox" && !cvss.safety_impact
-    ? "low"
-    : (missionTier === "hvasset" || cvss.safety_impact || C >= 5 ? "high" : (C >= 3 ? "medium" : "low"));
+  let ssvcExp;
+  let exploitationSource;
+  if (inKev) {
+    ssvcExp = "active";
+    exploitationSource = "cisa_kev";
+  } else if (cvss.E === "A") {
+    ssvcExp = "active";
+    exploitationSource = "cvss_exploit_maturity";
+  } else if (typeof epss === "number" && epss >= 0.7) {
+    ssvcExp = "active";
+    exploitationSource = "epss_inferred";
+  } else if (hasPoc) {
+    ssvcExp = "poc";
+    exploitationSource = "confirmed_poc";
+  } else if (cvss.E === "P") {
+    ssvcExp = "poc";
+    exploitationSource = "cvss_exploit_maturity";
+  } else if (typeof epss === "number" && epss >= 0.15) {
+    ssvcExp = "poc";
+    exploitationSource = "epss_inferred";
+  } else {
+    ssvcExp = "none";
+    exploitationSource = "default_none";
+  }
+
+  let ssvcAuto;
+  let automatableSource;
+  if (cvss.AU === "Y" || cvss.AU === "N") {
+    ssvcAuto = cvss.AU === "Y" ? "yes" : "no";
+    automatableSource = "cvss4_au";
+  } else {
+    ssvcAuto = (A >= 4 && V >= 4 && Rz >= 4) ? "yes" : "no";
+    automatableSource = "carver_inferred";
+  }
+
+  const cvssTechTotal = (cvss.metrics_known && cvss.C === "H" && cvss.I === "H") || Boolean(cvss.subsequent_high);
+  let ssvcTech;
+  let technicalImpactSource;
+  if (cvssTechTotal) {
+    ssvcTech = "total";
+    technicalImpactSource = "cvss_cia_inferred";
+  } else if (R >= 5 || (E >= 5 && R >= 4)) {
+    ssvcTech = "total";
+    technicalImpactSource = "carver_inferred";
+  } else {
+    ssvcTech = "partial";
+    technicalImpactSource = cvss.metrics_known ? "cvss_cia_inferred" : "carver_inferred";
+  }
+
+  let ssvcMiss;
+  let missionWellbeingSource;
+  if (missionTier === "sandbox" && !cvss.safety_impact) {
+    ssvcMiss = "low";
+    missionWellbeingSource = "mission_tier_inferred";
+  } else if (missionTier === "hvasset") {
+    ssvcMiss = "high";
+    missionWellbeingSource = "mission_tier_inferred";
+  } else if (cvss.safety_impact) {
+    ssvcMiss = "high";
+    missionWellbeingSource = "cvss4_safety_inferred";
+  } else if (C >= 5) {
+    ssvcMiss = "high";
+    missionWellbeingSource = "carver_c_inferred";
+  } else if (C >= 3) {
+    ssvcMiss = "medium";
+    missionWellbeingSource = "carver_c_inferred";
+  } else {
+    ssvcMiss = "low";
+    missionWellbeingSource = "carver_c_inferred";
+  }
 
   // Authentic CERT/CC Deployer v1.0.0 inputs (System Exposure + 16-row Human Impact composite)
   let deployerExp;
+  let exposureSource;
   if (rawSsvcExposure !== "auto") {
     deployerExp = rawSsvcExposure;
-  } else if (exposure === "airgapped" || (cvss.metrics_known && cvss.AV === "P")) {
-    deployerExp = "small";
-  } else if (exposure === "internal" || (cvss.metrics_known && (cvss.AV === "L" || cvss.AV === "A"))) {
-    deployerExp = "controlled";
+    exposureSource = "operator_explicit";
+  } else if (exposure !== "auto") {
+    if (exposure === "airgapped") deployerExp = "small";
+    else if (exposure === "internal") deployerExp = "controlled";
+    else deployerExp = "open"; // internet | auth-internet (never silently downgraded by CVSS AV:L/AV:A)
+    exposureSource = "system_exposure_flag";
+  } else if (cvss.metrics_known && cvss.AV) {
+    if (cvss.AV === "P") deployerExp = "small";
+    else if (cvss.AV === "L" || cvss.AV === "A") deployerExp = "controlled";
+    else deployerExp = "open";
+    exposureSource = "cvss_av_inferred";
   } else {
     deployerExp = "open";
+    exposureSource = "default_open";
   }
 
   let deployerSafety;
+  let safetyImpactSource;
   if (rawSafety !== "auto") {
     deployerSafety = ownGet(SAFETY_IMPACT_ALIASES, rawSafety);
+    safetyImpactSource = "operator_explicit";
   } else if (cvss.safety_impact) {
     deployerSafety = "critical";
+    safetyImpactSource = "cvss4_safety_assumed_critical";
   } else {
     deployerSafety = "negligible";
+    safetyImpactSource = "default_negligible_unverified";
   }
 
-  const deployerMission = missionTier === "hvasset"
-    ? "mef_failure"
-    : (missionTier === "prod" ? "mef_support_crippled" : "degraded");
-  const deployerHi = ownGet(CERTCC_HUMAN_IMPACT_TABLE, `${deployerSafety}|${deployerMission}`) || "low";
+  let deployerMission;
+  let missionImpactSource;
+  if (rawMissionImpact !== "auto") {
+    deployerMission = rawMissionImpact;
+    missionImpactSource = "operator_explicit";
+  } else if (missionTier === "hvasset") {
+    deployerMission = "mef_failure";
+    missionImpactSource = "mission_tier_inferred";
+  } else if (missionTier === "prod") {
+    deployerMission = "mef_support_crippled";
+    missionImpactSource = "mission_tier_inferred";
+  } else if (missionTier === "sandbox" || missionTier === "internal") {
+    deployerMission = "degraded";
+    missionImpactSource = "mission_tier_inferred";
+  } else {
+    deployerMission = C >= 5 ? "mef_failure" : (C >= 3 ? "mef_support_crippled" : "degraded");
+    missionImpactSource = "carver_c_inferred";
+  }
+  const deployerHi = lookupHumanImpactEdge(deployerSafety, deployerMission);
 
   let ssvc;
   let ssvcTreeId;
   let ssvcTree;
   if (ssvcRole === "deployer") {
     ssvcTreeId = "certcc_deployer_1_0_0";
-    ssvc = ownGet(CERTCC_DEPLOYER_TABLE, `${ssvcExp}|${deployerExp}|${ssvcAuto}|${deployerHi}`) || "DEFER";
+    const depKey = `${ssvcExp}|${deployerExp}|${ssvcAuto}|${deployerHi}`;
+    ssvc = ownGet(CERTCC_DEPLOYER_TABLE, depKey);
+    if (ssvc === undefined) {
+      throw new Error(`Unknown CERT/CC Deployer SSVC combination: ${depKey}`);
+    }
     ssvcTree = {
       role: ssvcRole,
       tree_id: ssvcTreeId,
@@ -1037,10 +1153,22 @@ async function runEdgeAssessment(params, env) {
       human_impact_tree_id: "certcc_human_impact_1_0_0",
       decision: ssvc,
       coordinator_equivalent: ownGet(SSVC_COORDINATOR_EQUIVALENT, ssvc) || "TRACK",
+      input_provenance: {
+        exploitation_source: exploitationSource,
+        exposure_source: exposureSource,
+        automatable_source: automatableSource,
+        safety_impact_source: safetyImpactSource,
+        mission_impact_source: missionImpactSource,
+        human_impact_source: "certcc_human_impact_1_0_0",
+      },
     };
   } else {
     ssvcTreeId = "cisa_coordinator_2_0_3";
-    ssvc = ownGet(CISA_SSVC_TABLE, `${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`) || "TRACK";
+    const coordKey = `${ssvcExp}|${ssvcAuto}|${ssvcTech}|${ssvcMiss}`;
+    ssvc = ownGet(CISA_SSVC_TABLE, coordKey);
+    if (ssvc === undefined) {
+      throw new Error(`Unknown CISA Coordinator SSVC combination: ${coordKey}`);
+    }
     ssvcTree = {
       role: ssvcRole,
       tree_id: ssvcTreeId,
@@ -1049,6 +1177,12 @@ async function runEdgeAssessment(params, env) {
       technical_impact: ssvcTech,
       mission_wellbeing: ssvcMiss,
       decision: ssvc,
+      input_provenance: {
+        exploitation_source: exploitationSource,
+        automatable_source: automatableSource,
+        technical_impact_source: technicalImpactSource,
+        mission_wellbeing_source: missionWellbeingSource,
+      },
     };
   }
 
@@ -1074,8 +1208,8 @@ async function runEdgeAssessment(params, env) {
   const carverVec = `CARVER-V:1.0/C:${C}/A:${A}/R:${R}/V:${V}/E:${E}/Rz:${Rz}/MT:${mt}`;
 
   return {
-    schema_version: "carver-v/1.0-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.1" },
+    schema_version: "carver-v/1.1-draft",
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.2" },
     target_repo: repo.full_name,
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
@@ -1098,7 +1232,8 @@ async function runEdgeAssessment(params, env) {
       raw_total: rawTotal,
       normalized_10: norm10,
       axes: { C, A, R, V, E, Rz, MT: mt },
-      gov_cisa_ssvc_decision: ssvc,
+      ssvc_decision: ssvc,
+      gov_cisa_ssvc_decision: ssvcRole === "coordinator" ? ssvc : null,
       ssvc_decision_tree: ssvcTree,
       pre_exploit_tempo_deficit: preExploitDeficit,
       readiness_advisory: readinessAdvisory,
@@ -1107,6 +1242,7 @@ async function runEdgeAssessment(params, env) {
 }
 
 function recordTelemetry(ctx, env, source, res) {
+  const ssvcVal = res.carver_v.ssvc_decision || res.carver_v.gov_cisa_ssvc_decision || "TRACK";
   ctx.waitUntil((async () => {
     try {
       if (env.TELEMETRY && typeof env.TELEMETRY.writeDataPoint === "function") {
@@ -1116,7 +1252,7 @@ function recordTelemetry(ctx, env, source, res) {
             res.cwe.id,
             res.cvss.version,
             res.delta_t.status,
-            res.carver_v.gov_cisa_ssvc_decision,
+            ssvcVal,
           ],
           doubles: [
             res.cvss.base_score,
@@ -1125,7 +1261,7 @@ function recordTelemetry(ctx, env, source, res) {
             res.delta_t.delta_t_minutes,
             res.delta_t.rho,
           ],
-          indexes: [res.carver_v.gov_cisa_ssvc_decision],
+          indexes: [ssvcVal],
         });
       }
       await env.DB.prepare(
@@ -1136,7 +1272,7 @@ function recordTelemetry(ctx, env, source, res) {
         res.cvss.version,
         res.mitigation_tempo.score,
         res.delta_t.status,
-        res.carver_v.gov_cisa_ssvc_decision,
+        ssvcVal,
         new Date().toISOString()
       ).run();
     } catch (err) {
@@ -1226,7 +1362,7 @@ async function syncThreatFeedsToD1AndVault(env) {
 }
 
 function renderSvgBadge(res) {
-  const ssvc = res.carver_v.gov_cisa_ssvc_decision;
+  const ssvc = res.carver_v.ssvc_decision || res.carver_v.gov_cisa_ssvc_decision || "TRACK";
   const st = res.delta_t.status;
   const rightText = `${res.delta_t.delta_t_human} ${st} · SSVC ${ssvc} · MT:${res.mitigation_tempo.score}`;
   const rightEsc = escapeXml(rightText);
@@ -1429,11 +1565,11 @@ async function resolvePermalinkEntry(entryId, env) {
     ransomware: isRansom ? 1 : 0,
     carver_prod: prodRes.carver_v.raw_total,
     vector_prod: prodRes.carver_v.vector,
-    ssvc_prod: prodRes.carver_v.gov_cisa_ssvc_decision,
+    ssvc_prod: prodRes.carver_v.ssvc_decision,
     ooda_prod: prodRes.delta_t.status,
     dt_prod_human: prodRes.delta_t.delta_t_human,
     carver_hva: hvaRes.carver_v.raw_total,
-    ssvc_hva: hvaRes.carver_v.gov_cisa_ssvc_decision,
+    ssvc_hva: hvaRes.carver_v.ssvc_decision,
     ooda_hva: hvaRes.delta_t.status,
     dt_hva_human: hvaRes.delta_t.delta_t_human,
     title: kev?.vulnerability_name || adv?.summary || entryId,
@@ -1596,7 +1732,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.4.1",
+          version: env.APP_VERSION || "0.4.2",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,
@@ -1892,7 +2028,7 @@ export default {
           cvss: { version: cvssVer, base_score: cvssBase },
           mitigation_tempo: { score: mtNum },
           delta_t: { status: oodaStatus, delta_t_minutes: dtMin, rho: rhoVal },
-          carver_v: { raw_total: carverRaw, gov_cisa_ssvc_decision: ssvcDecision },
+          carver_v: { raw_total: carverRaw, ssvc_decision: ssvcDecision, gov_cisa_ssvc_decision: ssvcDecision },
         });
         return Response.json({ accepted: true }, { status: 202, headers: publicCors });
       }

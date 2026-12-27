@@ -62,12 +62,12 @@ export function renderLedgerPage(origin) {
     <div class="eyebrow">Empirical Proof · 1999–2026</div>
     <h1 class="section-title" style="margin-bottom:8px;">All-Time Historical Findings Ledger</h1>
     <p class="section-lead" style="margin-bottom:18px;">
-      Every non-rejected CVE from 1999 to 2026 (CVSS v4.0, v3.1, v3.0, and 1999–2016 CVSS v2.0 via honest numeric <code>CBS</code>) plus all 254 official Bugcrowd VRT classes — pre-scored across two postures: <strong>Standard Prod (<code>MT:4</code>)</strong> vs. <strong>Federal HVA / Legacy Monolith (<code>MT:2</code>)</strong>.
+      Every non-rejected CVE from 1999 to 2026 (CVSS v4.0, v3.1, v3.0, and 1999–2016 CVSS v2.0 via honest numeric <code>CBS</code>) plus all 254 official Bugcrowd VRT classes — pre-scored across two postures: <strong>Standard Prod (<code>MT:4</code>)</strong> vs. <strong>Federal HVA / Legacy Monolith (<code>MT:2</code>)</strong>. The <em>Silent Killers</em> (<code>551</code>) and <em>Paper Tigers</em> (<code>8,146</code>) buckets are current-snapshot threat-intel-assisted ledger groupings reflecting current KEV/EPSS feeds (not absolute proofs of non-exploitation).
     </p>
     <div class="ledger-stats">
       <div class="lstat"><div class="lstat-num" id="stat-total">428,094</div><div class="lstat-lbl">Unique CVEs &amp; VRTs (856,188 dual assessments)</div></div>
-      <div class="lstat"><div class="lstat-num BEHIND">551</div><div class="lstat-lbl">Silent Killers (CVSS &lt; 7.0 → ACT/ATTEND)</div></div>
-      <div class="lstat"><div class="lstat-num INSIDE">8,146</div><div class="lstat-lbl">Paper Tigers (CVSS ≥ 9.0 → TRACK)</div></div>
+      <div class="lstat"><div class="lstat-num BEHIND">551</div><div class="lstat-lbl">Silent Killers (snapshot threat-intel grouping: CVSS &lt; 7.0 → ACT/ATTEND)</div></div>
+      <div class="lstat"><div class="lstat-num INSIDE">8,146</div><div class="lstat-lbl">Paper Tigers (snapshot threat-intel grouping: CVSS ≥ 9.0 → TRACK)</div></div>
       <div class="lstat"><div class="lstat-num" style="color:var(--cyan);">0 crashes</div><div class="lstat-lbl">Across 451,790 full-census runs (2017–2026)</div></div>
     </div>
   </div>
@@ -83,8 +83,8 @@ export function renderLedgerPage(origin) {
 
       <div class="tabs" id="ledger-tabs" role="tablist" aria-label="Historical ledger categories">
         <button class="tab-btn active" type="button" data-tag="infamy">🏛️ Hall of Infamy (43)</button>
-        <button class="tab-btn" type="button" data-tag="silent_killer">🗡️ Silent Killers: CVSS &lt; 7 → ACT/ATTEND (551)</button>
-        <button class="tab-btn" type="button" data-tag="paper_tiger">🐅 Paper Tigers: CVSS ≥ 9 → TRACK (8,146)</button>
+        <button class="tab-btn" type="button" data-tag="silent_killer">🗡️ Silent Killers: CVSS &lt; 7 → ACT/ATTEND (551 snapshot)</button>
+        <button class="tab-btn" type="button" data-tag="paper_tiger">🐅 Paper Tigers: CVSS ≥ 9 → TRACK (8,146 snapshot)</button>
         <button class="tab-btn" type="button" data-tag="kev_ransomware">💀 Ransomware KEVs (310)</button>
         <button class="tab-btn" type="button" data-tag="vrt">🎯 Bugcrowd VRT (254)</button>
         <button class="tab-btn" type="button" data-tag="">📜 All History 1999–2026 (428k)</button>
@@ -144,7 +144,7 @@ export function renderLedgerPage(origin) {
         <span class="badge-mini badge-green">Zero Crashes</span>
       </div>
       <p style="font-size:13.5px;color:var(--muted);margin-bottom:14px;">
-        <strong>CISA KEV Recall</strong> measures how many actively exploited vulnerabilities are elevated to <code>ACT</code>/<code>ATTEND</code> (compare against raw <code>CVSS ≥ 9</code>). <strong>Noise Compression</strong> measures high-CVSS / low-EPSS alerts cleanly compressed to <code>TRACK</code>. <strong>VRT Spearman</strong> measures monotonic rank correlation against Bugcrowd's <code>P1–P5</code> priority taxonomy.
+        <strong>With-Intel Census Splits:</strong> These operational census runs include live KEV/EPSS enrichment (for prospective structural-only splits without threat-intel inputs, see <code>benchmarks/README.md</code>). <strong>Noise Compression</strong> measures high-CVSS / low-EPSS current-snapshot entries mapped to <code>TRACK</code>. <strong>VRT Spearman</strong> measures monotonic rank correlation against Bugcrowd's <code>P1–P5</code> priority taxonomy.
       </p>
       <div class="table-wrap">
         <table class="data-tbl" id="bench-tbl">

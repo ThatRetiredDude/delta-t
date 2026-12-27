@@ -274,6 +274,13 @@ SAFETY_IMPACT_ALIASES: Dict[str, str] = {
     "catastrophic": "catastrophic",
 }
 
+DEPLOYER_MISSION_IMPACTS: Tuple[str, ...] = (
+    "degraded",
+    "mef_support_crippled",
+    "mef_failure",
+    "mission_failure",
+)
+
 
 def normalize_safety_impact(raw: Optional[str]) -> str:
     key = (raw or "none").strip().lower()
@@ -284,10 +291,24 @@ def normalize_safety_impact(raw: Optional[str]) -> str:
     return SAFETY_IMPACT_ALIASES[key]
 
 
+def normalize_mission_impact(raw: str) -> str:
+    """Normalize CERT/CC Deployer Mission Impact (accepting underscores or spaces)."""
+    if not isinstance(raw, str):
+        raise ValueError(
+            f"Invalid mission_impact {raw!r}; expected one of {', '.join(DEPLOYER_MISSION_IMPACTS)}"
+        )
+    key = "_".join(raw.strip().lower().split())
+    if key not in DEPLOYER_MISSION_IMPACTS:
+        raise ValueError(
+            f"Invalid mission_impact {raw!r}; expected one of {', '.join(DEPLOYER_MISSION_IMPACTS)}"
+        )
+    return key
+
+
 def evaluate_human_impact(safety_impact: str, mission_impact: str) -> str:
     """Evaluate official 16-row CERT/CC Human Impact composite table (ssvc:HI:2.0.2)."""
     si = normalize_safety_impact(safety_impact)
-    mi = (mission_impact or "").strip().lower()
+    mi = normalize_mission_impact(mission_impact)
     key = (si, mi)
     if key not in CERTCC_HUMAN_IMPACT_TABLE:
         raise ValueError(f"Invalid CERT/CC Human Impact inputs: {key!r}")
@@ -308,6 +329,7 @@ class SSVCInputs:
     safety_impact: Optional[str] = None     # "negligible" | "marginal" | "critical" | "catastrophic"
     mission_impact: Optional[str] = None    # "degraded" | "mef_support_crippled" | "mef_failure" | "mission_failure"
     human_impact: Optional[str] = None      # "low" | "medium" | "high" | "very high" (computed if omitted)
+    input_provenance: Optional[Dict[str, str]] = None
 
     def _resolved_deployer_fields(self) -> Tuple[str, str, str, str]:
         exp_sys = (self.exposure or "open").strip().lower()
@@ -315,7 +337,7 @@ class SSVCInputs:
             raise ValueError(f"Invalid SSVC Deployer exposure {exp_sys!r}; expected small|controlled|open")
         si = normalize_safety_impact(self.safety_impact or "negligible")
         if self.mission_impact:
-            mi = self.mission_impact.strip().lower()
+            mi = normalize_mission_impact(self.mission_impact)
         else:
             # Explicit conservative fallback if caller constructs SSVCInputs directly without mission_impact
             mi = {"low": "degraded", "medium": "mef_support_crippled", "high": "mef_failure"}.get(
@@ -349,7 +371,7 @@ class SSVCInputs:
         dec = self.evaluate()
         if self.role == "deployer":
             exp_sys, si, mi, hi = self._resolved_deployer_fields()
-            return {
+            out: Dict[str, Any] = {
                 "role": self.role,
                 "tree_id": tree_id,
                 "exploitation": self.exploitation,
@@ -362,15 +384,19 @@ class SSVCInputs:
                 "decision": dec,
                 "coordinator_equivalent": SSVC_COORDINATOR_EQUIVALENT[dec],
             }
-        return {
-            "role": self.role,
-            "tree_id": tree_id,
-            "exploitation": self.exploitation,
-            "automatable": self.automatable,
-            "technical_impact": self.technical_impact,
-            "mission_wellbeing": self.mission_wellbeing,
-            "decision": dec,
-        }
+        else:
+            out = {
+                "role": self.role,
+                "tree_id": tree_id,
+                "exploitation": self.exploitation,
+                "automatable": self.automatable,
+                "technical_impact": self.technical_impact,
+                "mission_wellbeing": self.mission_wellbeing,
+                "decision": dec,
+            }
+        if self.input_provenance is not None:
+            out["input_provenance"] = dict(self.input_provenance)
+        return out
 
 
 @dataclass(frozen=True)
@@ -653,6 +679,7 @@ class MitigationTempo:
     matched_guardrails: Tuple[str, ...] = ()
     eta: float = 0.80
     evidence_level: str = "static"   # static | configured | tested | operational-measured | effectiveness-verified
+    evidence_ref: Optional[str] = None
 
     def __post_init__(self) -> None:
         if not (1 <= self.score <= 5):

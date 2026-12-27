@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -15,9 +16,37 @@ from delta_t import calculator, cli, cwe, model, vrt
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 README_PATH = REPO_ROOT / "README.md"
+SPEC_PATH = REPO_ROOT / "SPEC.md"
+SCHEMA_PATH = REPO_ROOT / "schemas" / "carver-v-1.0.schema.json"
 BENCH_README_PATH = REPO_ROOT / "benchmarks" / "README.md"
 WRANGLER_PATH = REPO_ROOT / "cloudflare-companion" / "wrangler.jsonc"
+UI_DIR = REPO_ROOT / "cloudflare-companion" / "src" / "ui"
+WIKI_DIR = REPO_ROOT / "docs" / "wiki"
 GITIGNORE_PATH = REPO_ROOT / ".gitignore"
+
+CANONICAL_MT_EVIDENCE_LEVELS = (
+    "static",
+    "configured",
+    "tested",
+    "operational-measured",
+    "effectiveness-verified",
+)
+STALE_MT_EVIDENCE_LEVELS = (
+    "inferred_default",
+    "static_primitive",
+    "configured_verified",
+    "operational_measured",
+    "effectiveness_measured",
+)
+RETIRED_UI_CLAIMS = (
+    "99.26%",
+    "99.97%",
+    "38.95%",
+    "Misses 61%",
+    "509 / 747",
+    "62,359",
+    "[Δt_p10",
+)
 
 # Snapshot SHA-256 of the 207 hand-authored CWE axis priors (deliberate edits must update this hash in review)
 EXPECTED_CWE_PROFILES_SHA256 = "15f5c087685eefc31c47588cb4ccfb938e31243008a73989c69d2a89adb446ee"
@@ -181,10 +210,60 @@ class TestV033HonestyAndInvariants(unittest.TestCase):
 
     def test_wrangler_public_config_has_no_private_tail_consumer_and_local_override_gitignored(self) -> None:
         wrangler_txt = WRANGLER_PATH.read_text(encoding="utf-8")
-        self.assertNotIn("license-watcher", wrangler_txt)
         self.assertNotIn("tail_consumers", wrangler_txt)
+        self.assertIsNone(re.search(r'"tail_consumers"\s*:', wrangler_txt))
+        stripped = "\n".join(
+            ln for ln in wrangler_txt.splitlines() if not ln.lstrip().startswith("//")
+        )
+        parsed = json.loads(stripped)
+        self.assertNotIn("tail_consumers", parsed)
         gitignore_txt = GITIGNORE_PATH.read_text(encoding="utf-8")
         self.assertIn("cloudflare-companion/wrangler.local.jsonc", gitignore_txt)
+
+    def test_canonical_mt_evidence_level_vocabulary_lock(self) -> None:
+        self.assertEqual(model.MT_EVIDENCE_LEVELS, CANONICAL_MT_EVIDENCE_LEVELS)
+
+        schema_txt = SCHEMA_PATH.read_text(encoding="utf-8")
+        schema = json.loads(schema_txt)
+        schema_enum = schema["properties"]["standalone_mitigation_tempo"]["properties"]["evidence_level"]["enum"]
+        self.assertEqual(tuple(schema_enum), CANONICAL_MT_EVIDENCE_LEVELS)
+
+        required_all_5_paths = (
+            SPEC_PATH,
+            README_PATH,
+            SCHEMA_PATH,
+            WIKI_DIR / "02-Math-and-CARVER-V-Engine.md",
+            WIKI_DIR / "05-CLI-Env-and-Rule-Index.md",
+            UI_DIR / "docs.mjs",
+        )
+        for path in required_all_5_paths:
+            txt = path.read_text(encoding="utf-8")
+            for level in CANONICAL_MT_EVIDENCE_LEVELS:
+                self.assertIn(level, txt, f"{path.relative_to(REPO_ROOT)} missing canonical mt_evidence_level {level!r}")
+
+        scan_paths = [
+            SPEC_PATH,
+            README_PATH,
+            SCHEMA_PATH,
+            *sorted(WIKI_DIR.glob("*.md")),
+            *sorted(UI_DIR.glob("*.mjs")),
+        ]
+        for path in scan_paths:
+            txt = path.read_text(encoding="utf-8")
+            for stale in STALE_MT_EVIDENCE_LEVELS:
+                self.assertNotIn(stale, txt, f"{path.relative_to(REPO_ROOT)} contains stale mt_evidence_level {stale!r}")
+
+    def test_ui_sources_have_no_retired_claims_or_unverified_figures(self) -> None:
+        ui_files = sorted(UI_DIR.glob("*.mjs"))
+        self.assertGreaterEqual(len(ui_files), 5)
+        for path in ui_files:
+            txt = path.read_text(encoding="utf-8")
+            for forbidden in RETIRED_UI_CLAIMS:
+                self.assertNotIn(forbidden, txt, f"{path.relative_to(REPO_ROOT)} contains retired/unverified claim {forbidden!r}")
+
+        fusion_wiki = (WIKI_DIR / "03-Fusion-Center-and-BYO-LLM.md").read_text(encoding="utf-8")
+        self.assertNotIn("509 / 747", fusion_wiki)
+        self.assertNotIn("68%", fusion_wiki)
 
 
 if __name__ == "__main__":
