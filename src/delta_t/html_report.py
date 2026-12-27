@@ -17,7 +17,7 @@ import math
 import os
 from pathlib import Path
 import sys
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Sequence, Tuple, Union
 
 from ._version import __version__
 from .batch import BatchAssessment

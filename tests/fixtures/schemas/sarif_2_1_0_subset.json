@@ -1,0 +1,13 @@
+{
+  "_comment": "Vendored structural conformance subset of OASIS SARIF v2.1.0 (not a full $ref JSON Schema validator).",
+  "spec": "OASIS SARIF v2.1.0",
+  "required_top_level": ["$schema", "version", "runs"],
+  "expected_schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "expected_version": "2.1.0",
+  "valid_levels": ["none", "note", "warning", "error"],
+  "valid_precisions": ["very-high", "high", "medium", "low"],
+  "required_driver_fields": ["name", "version", "informationUri", "rules"],
+  "required_rule_fields": ["id", "name", "shortDescription", "fullDescription", "help", "defaultConfiguration", "properties"],
+  "required_result_fields": ["ruleId", "ruleIndex", "level", "message", "locations", "partialFingerprints", "properties"],
+  "rule_name_regex": "^[A-Za-z_][A-Za-z0-9_]*$"
+}

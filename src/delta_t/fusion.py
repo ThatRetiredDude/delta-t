@@ -25,15 +25,14 @@ import socket
 import sqlite3
 import stat
 import sys
-import tempfile
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from ._version import __version__
 from .batch import parse_scanner_report
-from .calculator import AutoAssessment, assess_vulnerability
+from .calculator import assess_vulnerability
 from .cvss import ParsedCVSS, parse_cvss
 from .cwe import CWEProfile, _extract_cwe_numbers, get_cwe_profile
 from .html_report import validate_no_symlink_ancestors
@@ -251,6 +250,9 @@ def _validate_http_url(url: str, *, purpose: str = "endpoint") -> str:
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Fail-closed redirect blocker preventing cross-host API key / header leakage on 3xx (FUS-03)."""
 
+    # Python 3.10's HTTPRedirectHandler omits http_error_308; wire it explicitly for uniform 3xx handling.
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
         if fp is not None:
             try:
@@ -266,19 +268,33 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
 
 
-def _fusion_http_open(req: urllib.request.Request, *, timeout: int) -> Any:
-    """Open an HTTP(S) request without FileHandler/FTPHandler and with redirects strictly disabled (FUS-03/04)."""
-    _validate_http_url(req.full_url, purpose="HTTP request")
-    if getattr(urllib.request.urlopen, "__module__", "") != "urllib.request":
-        # Preserve unit-test mocks patching urllib.request.urlopen directly while still enforcing URL validation
-        return urllib.request.urlopen(req, timeout=timeout)
+def _build_fusion_opener() -> urllib.request.OpenerDirector:
+    """Construct a hardened OpenerDirector with File/FTP handlers removed and redirects blocked (FUS-03/04)."""
     opener = urllib.request.OpenerDirector()
     opener.add_handler(urllib.request.HTTPHandler())
     opener.add_handler(urllib.request.HTTPSHandler())
     opener.add_handler(_NoRedirectHandler())
     opener.add_handler(urllib.request.HTTPErrorProcessor())
     opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
-    return opener.open(req, timeout=timeout)
+    return opener
+
+
+_DEFAULT_HTTP_OPENER: Any = _build_fusion_opener()
+
+
+def _fusion_http_open(req: urllib.request.Request, *, timeout: int, opener: Optional[Any] = None) -> Any:
+    """Open an HTTP(S) request without FileHandler/FTPHandler and with redirects strictly disabled (FUS-03/04).
+
+    Callers and tests may inject a custom `opener` (an `OpenerDirector` with `.open(req, timeout=...)`
+    or a callable `(req, timeout=...)`) instead of patching global `urllib.request.urlopen`.
+    """
+    _validate_http_url(req.full_url, purpose="HTTP request")
+    active_opener = opener if opener is not None else _DEFAULT_HTTP_OPENER
+    if isinstance(active_opener, urllib.request.OpenerDirector):
+        return active_opener.open(req, timeout=timeout)
+    if callable(active_opener):
+        return active_opener(req, timeout=timeout)
+    return active_opener.open(req, timeout=timeout)
 
 
 def _read_bounded_http_body(resp: Any, max_bytes: int = _MAX_HTTP_RESPONSE_BYTES) -> bytes:
@@ -1638,6 +1654,7 @@ def verify_chain_with_llm(
     temperature: Optional[float] = None,
     min_confidence: Optional[float] = None,
     timeout_sec: Optional[int] = None,
+    http_opener: Optional[Any] = None,
 ) -> Tuple[bool, CandidateChain, Optional[str]]:
     """Pass 2 (FAIL-CLOSED): Mandatory BYO-API AI chain handoff verifier via stdlib `urllib.request`.
 
@@ -1822,7 +1839,7 @@ def verify_chain_with_llm(
                 headers=headers,
                 method="POST",
             )
-            with _fusion_http_open(req, timeout=eff_timeout) as resp:
+            with _fusion_http_open(req, timeout=eff_timeout, opener=http_opener) as resp:
                 body = json.loads(_read_bounded_http_body(resp).decode("utf-8"))
                 blocks = body.get("content") or []
                 text_parts = [
@@ -1856,7 +1873,7 @@ def verify_chain_with_llm(
                 headers=headers,
                 method="POST",
             )
-            with _fusion_http_open(req, timeout=eff_timeout) as resp:
+            with _fusion_http_open(req, timeout=eff_timeout, opener=http_opener) as resp:
                 body = json.loads(_read_bounded_http_body(resp).decode("utf-8"))
                 if isinstance(body.get("output_text"), str) and body["output_text"].strip():
                     raw_reply = body["output_text"]
@@ -1904,7 +1921,7 @@ def verify_chain_with_llm(
                 headers=headers,
                 method="POST",
             )
-            with _fusion_http_open(req, timeout=eff_timeout) as resp:
+            with _fusion_http_open(req, timeout=eff_timeout, opener=http_opener) as resp:
                 body = json.loads(_read_bounded_http_body(resp).decode("utf-8"))
                 choices = body.get("choices") or []
                 if choices:
@@ -1939,7 +1956,7 @@ def verify_chain_with_llm(
                 headers=headers,
                 method="POST",
             )
-            with _fusion_http_open(req, timeout=eff_timeout) as resp:
+            with _fusion_http_open(req, timeout=eff_timeout, opener=http_opener) as resp:
                 body = json.loads(_read_bounded_http_body(resp).decode("utf-8"))
                 cands = body.get("candidates") or []
                 if cands:
@@ -2190,7 +2207,12 @@ def render_red_escalation_banner(events: Sequence[EscalationEvent], *, use_color
     return "\n".join(lines)
 
 
-def send_escalation_webhook(webhook_url: str, events: Sequence[EscalationEvent], timeout_sec: int = 5) -> Optional[str]:
+def send_escalation_webhook(
+    webhook_url: str,
+    events: Sequence[EscalationEvent],
+    timeout_sec: int = 5,
+    http_opener: Optional[Any] = None,
+) -> Optional[str]:
     """Deliver bold-red escalation notification payload to Slack/Discord/Teams/generic JSON webhook."""
     escalated = [e for e in events if e.escalated]
     if not escalated:
@@ -2233,7 +2255,7 @@ def send_escalation_webhook(webhook_url: str, events: Sequence[EscalationEvent],
             headers={"Content-Type": "application/json", "User-Agent": f"delta-t/{__version__}"},
             method="POST",
         )
-        with _fusion_http_open(req, timeout=timeout_sec) as resp:
+        with _fusion_http_open(req, timeout=timeout_sec, opener=http_opener) as resp:
             _read_bounded_http_body(resp, max_bytes=64 * 1024)
             return None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
@@ -2421,6 +2443,7 @@ class FusionLedger:
         package: Optional[str] = None,
         kev_ransomware: Optional[bool] = None,
         epss_percentile: Optional[float] = None,
+        http_opener: Optional[Any] = None,
     ) -> IngestResult:
         """Evaluate & persist an immutable v1 report, auto-triggering LLM-verified chain fusion every N submissions."""
         if ssvc_role not in ("coordinator", "deployer", "deployer-legacy"):
@@ -2609,6 +2632,7 @@ class FusionLedger:
                 report_dir=report_dir,
                 notify_webhook=notify_webhook,
                 offline=offline,
+                http_opener=http_opener,
             )
 
         return IngestResult(
@@ -2657,6 +2681,7 @@ class FusionLedger:
         interactive: bool = False,
         report_dir: Optional[Union[str, Path]] = None,
         notify_webhook: Optional[str] = None,
+        http_opener: Optional[Any] = None,
     ) -> ScannerIngestResult:
         """Ingest a Trivy/Grype/OSV/SARIF/SBOM scanner report into the Fusion Center in 1 repo pass, deduplicated."""
         if ssvc_role not in ("coordinator", "deployer", "deployer-legacy"):
@@ -2789,6 +2814,7 @@ class FusionLedger:
                 report_dir=report_dir,
                 notify_webhook=notify_webhook,
                 offline=offline,
+                http_opener=http_opener,
             )
 
         return ScannerIngestResult(
@@ -2880,6 +2906,7 @@ class FusionLedger:
         report_dir: Optional[Union[str, Path]] = None,
         notify_webhook: Optional[str] = None,
         offline: bool = False,
+        http_opener: Optional[Any] = None,
     ) -> FusionRunResult:
         """Execute LLM-gated Two-Pass Chain Fusion across a scope, rewriting affected reports to v2+ and firing alerts."""
         load_dotenv(env_file)
@@ -2923,6 +2950,7 @@ class FusionLedger:
                     report_dir=report_dir,
                     notify_webhook=None,
                     offline=offline,
+                    http_opener=http_opener,
                 )
                 agg.submissions_inspected += sub_res.submissions_inspected
                 agg.candidate_chains_found += sub_res.candidate_chains_found
@@ -2930,7 +2958,7 @@ class FusionLedger:
                 agg.revisions_written.extend(sub_res.revisions_written)
                 agg.notes.extend(sub_res.notes)
             if eff_webhook and agg.escalations and not offline:
-                err = send_escalation_webhook(eff_webhook, agg.escalations)
+                err = send_escalation_webhook(eff_webhook, agg.escalations, http_opener=http_opener)
                 if err:
                     agg.notes.append(err)
             return agg
@@ -2991,6 +3019,7 @@ class FusionLedger:
                 max_tokens=llm_max_tokens,
                 temperature=llm_temperature,
                 timeout_sec=llm_timeout,
+                http_opener=http_opener,
             )
             if note:
                 result.notes.append(note)
@@ -3262,7 +3291,7 @@ class FusionLedger:
         self._lock_db_permissions()
 
         if eff_webhook and result.escalations and not offline:
-            err = send_escalation_webhook(eff_webhook, result.escalations)
+            err = send_escalation_webhook(eff_webhook, result.escalations, http_opener=http_opener)
             if err:
                 result.notes.append(err)
 

@@ -137,9 +137,9 @@ delta-t --version</code></pre>
           </div>
           <div class="code-block" style="margin-top:12px;">
             <div class="code-head"><span>macOS, Linux &amp; Windows — uv / pipx / pip (GitHub Release Wheel)</span><button class="copy-btn" type="button" data-copy-target="doc-install-wheel">Copy</button></div>
-            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.4/delta_t-0.3.4-py3-none-any.whl
-# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.4/delta_t-0.3.4-py3-none-any.whl
-# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.4/delta_t-0.3.4-py3-none-any.whl</code></pre>
+            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl
+# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl
+# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl</code></pre>
           </div>
           <div class="code-block" style="margin-top:12px;">
             <div class="code-head"><span>From Source (Contributors / dev Branch)</span><button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button></div>

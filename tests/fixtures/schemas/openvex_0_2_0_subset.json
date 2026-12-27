@@ -1,0 +1,17 @@
+{
+  "_comment": "Vendored structural conformance subset of OpenVEX v0.2.0 (not a full $ref JSON Schema validator).",
+  "spec": "OpenVEX v0.2.0",
+  "required_top_level": ["@context", "@id", "author", "timestamp", "version", "statements"],
+  "expected_context": "https://openvex.dev/ns/v0.2.0",
+  "valid_statuses": ["not_affected", "affected", "fixed", "under_investigation"],
+  "valid_justifications": [
+    "component_not_present",
+    "vulnerable_code_not_present",
+    "vulnerable_code_not_in_execute_path",
+    "vulnerable_code_cannot_be_controlled_by_adversary",
+    "inline_mitigations_already_exist"
+  ],
+  "required_statement_fields": ["vulnerability", "timestamp", "products", "status"],
+  "rfc3339_utc_regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+  "purl_prefix": "pkg:"
+}

@@ -1,0 +1,277 @@
+# SPDX-License-Identifier: Apache-2.0
+"""v0.3.5 50-Case Python <-> Cloudflare Edge JS Golden-Vector Parity Suite.
+
+Verifies that `src/delta_t/calculator.py` + `model.py` + `cvss.py` and
+`cloudflare-companion/src/worker.mjs` + `engine_data.mjs` produce identical
+CVSS scores, CARVER-V axes, SSVC decisions (Coordinator v2.0.3, Deployer v1.0.0,
+Human Impact v1.0.0, deployer-legacy), and Δt / ρ / EPSS constant-hazard outputs
+across 50 diverse deterministic test cases.
+
+Fails loudly (never skips silently) when DELTA_T_REQUIRE_NODE=1 is set in CI.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from delta_t import assess_vulnerability
+from delta_t.model import MT_TAU_D_MINUTES, compute_ooda_metrics
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WORKER_PATH = REPO_ROOT / "cloudflare-companion" / "src" / "worker.mjs"
+
+
+def _build_50_golden_cases() -> list[dict]:
+    """50 deterministic scenarios exercising CVSS 3.0/3.1/4.0/CBS, CWEs, VRTs, EPSS, KEV, exposure, mission, SSVC roles."""
+    v31_rce = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    v31_crit_sc = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"
+    v31_xss = "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N"
+    v31_dos = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+    v31_local = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+    v31_phys = "CVSS:3.1/AV:P/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+    v31_adj = "CVSS:3.1/AV:A/AC:H/PR:H/UI:R/S:C/C:L/I:H/A:L"
+    v31_zero = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
+    v30_rce = "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    v40_rce = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    v40_pivot = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H"
+    v40_auy = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y"
+    v40_aun = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:N"
+    v40_safety = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/S:P/AU:Y"
+    v40_low_atp = "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:A/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+    v40_zero = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
+    v40_ea = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:A"
+    v40_ep = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:P"
+
+    cases = [
+        # 1-10: Core CVSS versions + CWEs (coordinator)
+        {"id": 1, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 2, "cwe": "CWE-78", "cvss": v31_crit_sc, "exposure": "internet", "mission_tier": "hvasset", "data": "secrets-pii", "in_kev": True, "mt": 5},
+        {"id": 3, "cwe": "CWE-79", "cvss": v31_xss, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 4, "cwe": "CWE-400", "cvss": v31_dos, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 5, "cwe": "CWE-269", "cvss": v31_local, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 3},
+        {"id": 6, "cwe": "CWE-287", "cvss": v31_phys, "exposure": "internet", "mission_tier": "hvasset", "data": "secrets-pii", "mt": 2},
+        {"id": 7, "cwe": "CWE-306", "cvss": v31_adj, "exposure": "internal", "mission_tier": "internal", "data": "standard", "mt": 3},
+        {"id": 8, "cwe": "CWE-693", "cvss": v31_zero, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 9, "cwe": "CWE-89", "cvss": v30_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "has_poc": True, "mt": 3},
+        {"id": 10, "cwe": "CWE-502", "cvss": "8.8", "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 3},
+        # 11-20: CVSS 4.0 features (AU, E, S:P, AT:P, zero, pivot)
+        {"id": 11, "cwe": "CWE-94", "cvss": v40_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 12, "cwe": "CWE-918", "cvss": v40_pivot, "exposure": "internet", "mission_tier": "hvasset", "data": "secrets-pii", "in_kev": True, "kev_ransomware": True, "mt": 2},
+        {"id": 13, "cwe": "CWE-89", "cvss": v40_auy, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 14, "cwe": "CWE-89", "cvss": v40_aun, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 15, "cwe": "CWE-78", "cvss": v40_safety, "exposure": "internet", "mission_tier": "sandbox", "data": "public", "mt": 3},
+        {"id": 16, "cwe": "CWE-200", "cvss": v40_low_atp, "exposure": "internet", "mission_tier": "prod", "data": "standard", "has_poc": True, "mt": 4},
+        {"id": 17, "cwe": "CWE-693", "cvss": v40_zero, "exposure": "internet", "mission_tier": "sandbox", "data": "public", "mt": 5},
+        {"id": 18, "cwe": "CWE-89", "cvss": v40_ea, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 19, "cwe": "CWE-89", "cvss": v40_ep, "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 20, "cwe": "CWE-787", "cvss": v31_rce, "exposure": "internet", "mission_tier": "hvasset", "data": "standard", "in_kev": True, "mt": 1},
+        # 21-30: EPSS survival boundaries & KEV/PoC/ransomware combinations
+        {"id": 21, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "epss": 0.0, "mt": 4},
+        {"id": 22, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "epss": 0.002, "mt": 4},
+        {"id": 23, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "epss": 0.05, "mt": 4},
+        {"id": 24, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "epss": 0.20, "mt": 4},
+        {"id": 25, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "epss": 0.55, "mt": 3},
+        {"id": 26, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "epss": 0.85, "mt": 5},
+        {"id": 27, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "epss": 1.0, "mt": 4},
+        {"id": 28, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "airgapped", "mission_tier": "hvasset", "data": "secrets-pii", "in_kev": True, "epss": 0.92, "mt": 2},
+        {"id": 29, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "auth-internet", "mission_tier": "prod", "data": "regulated", "has_poc": True, "epss": 0.35, "mt": 3},
+        {"id": 30, "cwe": "CWE-99999", "cvss": v31_rce, "exposure": "internal", "mission_tier": "internal", "data": "standard", "mt": 3},
+        # 31-42: Authentic CERT/CC Deployer v1.0.0 (72-row) + Human Impact v1.0.0 (16-row)
+        {"id": 31, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "data": "standard", "ssvc_role": "deployer", "mt": 4},
+        {"id": 32, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "auth-internet", "mission_tier": "prod", "data": "standard", "in_kev": True, "ssvc_role": "deployer", "mt": 4},
+        {"id": 33, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "auth-internet", "ssvc_exposure": "controlled", "mission_tier": "hvasset", "safety_impact": "critical", "in_kev": True, "ssvc_role": "deployer", "mt": 3},
+        {"id": 34, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "airgapped", "mission_tier": "sandbox", "data": "public", "ssvc_role": "deployer", "mt": 3},
+        {"id": 35, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "hvasset", "data": "secrets-pii", "ssvc_role": "deployer", "mt": 4},
+        {"id": 36, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "hvasset", "safety_impact": "marginal", "has_poc": True, "ssvc_role": "deployer", "mt": 4},
+        {"id": 37, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "hvasset", "safety_impact": "critical", "has_poc": True, "ssvc_role": "deployer", "mt": 4},
+        {"id": 38, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "hvasset", "safety_impact": "critical", "in_kev": True, "ssvc_role": "deployer", "mt": 5},
+        {"id": 39, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "sandbox", "safety_impact": "catastrophic", "ssvc_role": "deployer", "mt": 3},
+        {"id": 40, "cwe": "CWE-89", "cvss": v40_aun, "exposure": "internet", "mission_tier": "prod", "safety_impact": "catastrophic", "in_kev": True, "ssvc_role": "deployer", "mt": 2},
+        {"id": 41, "cwe": "CWE-78", "cvss": v40_safety, "exposure": "internet", "mission_tier": "prod", "in_kev": True, "ssvc_role": "deployer", "mt": 4},
+        {"id": 42, "cwe": "CWE-78", "cvss": v31_local, "exposure": "internet", "mission_tier": "prod", "ssvc_role": "deployer", "mt": 3},
+        # 43-44: Deprecated 0.3.x deployer-legacy parity
+        {"id": 43, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "has_poc": True, "ssvc_role": "deployer-legacy", "mt": 4},
+        {"id": 44, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "hvasset", "has_poc": True, "ssvc_role": "deployer-legacy", "mt": 3},
+        # 45-50: Bugcrowd VRT presets (P1..P5 + named VRT class)
+        {"id": 45, "vrt": "P1", "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 46, "vrt": "P2", "exposure": "internet", "mission_tier": "hvasset", "data": "secrets-pii", "mt": 3},
+        {"id": 47, "vrt": "P3", "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
+        {"id": 48, "vrt": "P4", "exposure": "internal", "mission_tier": "internal", "data": "standard", "mt": 4},
+        {"id": 49, "vrt": "P5", "exposure": "internet", "mission_tier": "sandbox", "data": "public", "mt": 5},
+        {"id": 50, "vrt": "sqli", "exposure": "internet", "mission_tier": "hvasset", "safety_impact": "critical", "in_kev": True, "ssvc_role": "deployer", "mt": 4},
+    ]
+    assert len(cases) == 50
+    return cases
+
+
+class TestPythonJsGoldenParity(unittest.TestCase):
+    def setUp(self) -> None:
+        if not shutil.which("node"):
+            if os.environ.get("DELTA_T_REQUIRE_NODE") == "1":
+                self.fail("node is required when DELTA_T_REQUIRE_NODE=1")
+            self.skipTest("node not installed")
+
+    def test_50_golden_vectors_exact_python_vs_edge_worker_parity(self) -> None:
+        cases = _build_50_golden_cases()
+        js_script = f"""
+import crypto from "node:crypto";
+globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+import worker from {json.dumps(WORKER_PATH.as_uri())};
+globalThis.fetch = async () => new Response("{{}}", {{ status: 404 }});
+const env = {{
+  APP_VERSION: "0.3.5",
+  DB: {{ prepare: () => ({{ bind() {{ return this; }}, first: async () => null, all: async () => ({{ results: [] }}), run: async () => ({{}}) }}) }},
+}};
+const ctx = {{ waitUntil(p) {{ p.catch(() => {{}}); }} }};
+const cases = {json.dumps(cases)};
+const out = [];
+for (const c of cases) {{
+  const payload = {{
+    repo: "local/parity-target",
+    exposure: c.exposure || "internet",
+    mission_tier: c.mission_tier || "prod",
+    data: c.data || "standard",
+    ssvc_role: c.ssvc_role || "coordinator",
+    mt: c.mt,
+  }};
+  if (c.cwe) payload.cwe = c.cwe;
+  if (c.cvss) payload.cvss = c.cvss;
+  if (c.vrt) payload.vrt = c.vrt;
+  if (c.in_kev !== undefined) payload.in_kev = c.in_kev;
+  if (c.kev_ransomware !== undefined) payload.kev_ransomware = c.kev_ransomware;
+  if (c.has_poc !== undefined) payload.has_poc = c.has_poc;
+  if (c.epss !== undefined) payload.epss = c.epss;
+  if (c.safety_impact) payload.safety_impact = c.safety_impact;
+  if (c.ssvc_exposure) payload.ssvc_exposure = c.ssvc_exposure;
+
+  const req = new Request("https://deltat.dev/api/v1/assess", {{
+    method: "POST",
+    headers: {{ "Content-Type": "application/json" }},
+    body: JSON.stringify(payload),
+  }});
+  const resp = await worker.fetch(req, env, ctx);
+  const body = await resp.json();
+  out.push({{ id: c.id, status: resp.status, body }});
+}}
+console.log(JSON.stringify(out));
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", js_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        js_results = {row["id"]: row for row in json.loads(proc.stdout.strip().splitlines()[-1])}
+
+        with tempfile.TemporaryDirectory() as td:
+            # Empty local repo -> visibility='unknown', zero crown jewels, zero forks (matches mocked 404 edge repo)
+            for c in cases:
+                cid = c["id"]
+                with self.subTest(case_id=cid, cwe=c.get("cwe"), vrt=c.get("vrt"), role=c.get("ssvc_role", "coordinator")):
+                    js_row = js_results[cid]
+                    self.assertEqual(js_row["status"], 200, f"Case {cid} failed in worker: {js_row}")
+                    js = js_row["body"]
+
+                    py_res = assess_vulnerability(
+                        repo_target=td,
+                        cwe=c.get("cwe"),
+                        cvss=c.get("cvss"),
+                        vrt=c.get("vrt"),
+                        exposure=c.get("exposure", "internet"),
+                        mission_tier=c.get("mission_tier", "prod"),
+                        data_sensitivity=c.get("data", "standard"),
+                        in_kev=c.get("in_kev"),
+                        kev_ransomware=c.get("kev_ransomware"),
+                        has_poc=c.get("has_poc"),
+                        epss=c.get("epss"),
+                        ssvc_role=c.get("ssvc_role", "coordinator"),
+                        safety_impact=c.get("safety_impact", "auto"),
+                        ssvc_exposure=c.get("ssvc_exposure", "auto"),
+                        offline=True,
+                    )
+                    py = py_res.to_dict()
+
+                    # 1. Exact CVSS version & effective/base score parity
+                    self.assertEqual(js["cvss"]["version"], py["inputs"]["cvss"]["version"])
+                    py_cvss_score = (
+                        py["inputs"]["cvss"]["effective_score"]
+                        if py["inputs"]["cvss"]["version"] == "4.0"
+                        else py["inputs"]["cvss"]["base_score"]
+                    )
+                    self.assertEqual(js["cvss"]["base_score"], py_cvss_score)
+
+                    # 2. Exact CARVER-V 6-axis parity (C, A, R, V, E, Rz)
+                    py_ax_full = py["carver_v"]["axes"]
+                    py_ax = {
+                        "C": py_ax_full["C_criticality"],
+                        "A": py_ax_full["A_accessibility"],
+                        "R": py_ax_full["R_recuperability"],
+                        "V": py_ax_full["V_vulnerability"],
+                        "E": py_ax_full["E_effect"],
+                        "Rz": py_ax_full["Rz_recognizability"],
+                    }
+                    js_ax = js["carver_v"]["axes"]
+                    for axis in ("C", "A", "R", "V", "E", "Rz"):
+                        self.assertEqual(
+                            js_ax[axis],
+                            py_ax[axis],
+                            f"Case {cid} axis {axis} drift: JS={js_ax} vs PY={py_ax}",
+                        )
+
+                    # 3. Exact SSVC decision & tree parity
+                    self.assertEqual(js["carver_v"]["gov_cisa_ssvc_decision"], py["carver_v"]["gov_cisa_ssvc_decision"])
+                    py_tree = py["carver_v"]["ssvc_decision_tree"]
+                    js_tree = js["carver_v"]["ssvc_decision_tree"]
+                    self.assertEqual(js_tree["tree_id"], py_tree["tree_id"])
+                    self.assertEqual(js_tree["decision"], py_tree["decision"])
+                    self.assertEqual(js_tree["exploitation"], py_tree["exploitation"])
+                    self.assertEqual(js_tree["automatable"], py_tree["automatable"])
+                    if c.get("ssvc_role") == "deployer":
+                        for k in ("exposure", "safety_impact", "mission_impact", "human_impact", "coordinator_equivalent"):
+                            self.assertEqual(js_tree[k], py_tree[k], f"Case {cid} Deployer tree[{k!r}] drift")
+
+                    # 4. Exact OODA Δt / ρ / τ_A / τ_D / status / EPSS survival parity at the same explicit MT
+                    mt_val = c["mt"]
+                    py_ooda = compute_ooda_metrics(
+                        mt_score=mt_val,
+                        tau_d_minutes=MT_TAU_D_MINUTES[mt_val],
+                        accessibility=py_ax["A"],
+                        vulnerability=py_ax["V"],
+                        recognizability=py_ax["Rz"],
+                        in_kev=bool(py_res.extra_factors.get("in_kev")),
+                        kev_ransomware=bool(py_res.extra_factors.get("kev_ransomware")),
+                        has_poc=bool(py_res.extra_factors.get("has_poc")),
+                        epss=py_res.extra_factors.get("epss"),
+                        telemetry_confidence="medium",
+                    ).to_dict()
+                    js_ooda = js["delta_t"]
+                    self.assertEqual(js_ooda["tau_d_minutes"], py_ooda["tau_d_minutes"])
+                    self.assertEqual(js_ooda["tau_a_minutes"], py_ooda["tau_a_minutes"])
+                    self.assertEqual(js_ooda["delta_t_minutes"], py_ooda["delta_t_minutes"])
+                    self.assertEqual(js_ooda["rho"], py_ooda["rho"])
+                    self.assertEqual(js_ooda["status"], py_ooda["status"])
+                    self.assertEqual(js_ooda["adversary_tempo_index"], py_ooda["adversary_tempo_index"])
+                    if py_ooda.get("survival") is not None:
+                        self.assertIsNotNone(js_ooda.get("survival"))
+                        for sk in (
+                            "lambda_per_day",
+                            "p_exploitation_activity_14d_unmitigated",
+                            "p_exploitation_activity_14d_guarded",
+                            "modeled_14d_exposure_reduction",
+                        ):
+                            self.assertEqual(
+                                js_ooda["survival"][sk],
+                                py_ooda["survival"][sk],
+                                f"Case {cid} survival[{sk!r}] drift: JS={js_ooda['survival']} vs PY={py_ooda['survival']}",
+                            )
+
+
+if __name__ == "__main__":
+    unittest.main()

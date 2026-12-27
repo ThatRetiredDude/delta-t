@@ -19,10 +19,9 @@ Model Provenance & Assumptions (explicitly disclosed):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import math
-import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from .cvss import strip_mt_token
 

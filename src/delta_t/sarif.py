@@ -19,9 +19,9 @@ _NUMERIC_CWE_RE = re.compile(r"^CWE-(\d+)$", re.I)
 
 
 def _sarif_level(ssvc_decision: str) -> str:
-    if ssvc_decision in ("ACT", "ATTEND"):
+    if ssvc_decision in ("ACT", "ATTEND", "IMMEDIATE", "OUT-OF-CYCLE"):
         return "error"
-    if ssvc_decision == "TRACK*":
+    if ssvc_decision in ("TRACK*", "SCHEDULED"):
         return "warning"
     return "note"
 

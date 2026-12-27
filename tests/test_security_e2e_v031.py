@@ -13,7 +13,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from delta_t import fusion, html_report, intel
 
@@ -178,6 +177,8 @@ class TestPythonCoreV031Security(unittest.TestCase):
 class TestEdgeCompanionV031Security(unittest.TestCase):
     def setUp(self) -> None:
         if not shutil.which("node"):
+            if os.environ.get("DELTA_T_REQUIRE_NODE") == "1":
+                self.fail("node is required when DELTA_T_REQUIRE_NODE=1")
             self.skipTest("node not installed")
 
     def test_e2e_web01_prototype_keys_and_unbounded_mt_epss_rejected(self) -> None:
