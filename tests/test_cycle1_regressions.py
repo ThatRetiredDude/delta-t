@@ -8,7 +8,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -127,8 +126,12 @@ class TestSpecAuditRegressions(unittest.TestCase):
 
     def test_sa04_and_sa09_action_and_ci_workflow_security(self) -> None:
         action_text = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
+        run_action = REPO_ROOT / "scripts" / "run_action.py"
+        run_action_text = run_action.read_text(encoding="utf-8")
         self.assertIn("RUNNER_TEMP", action_text)
-        self.assertIn("EOF_{uuid.uuid4().hex}", action_text)
+        self.assertIn("RUNNER_TEMP", run_action_text)
+        self.assertIn("EOF_{uuid.uuid4().hex}", run_action_text)
+        self.assertIn('python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"', action_text)
         self.assertIn("!cancelled()", action_text)
         self.assertIn("--paginate", action_text)
         self.assertIn('(.body // \\"\\")', action_text)
@@ -143,11 +146,7 @@ class TestSpecAuditRegressions(unittest.TestCase):
         self.assertNotIn('--cwe "${{', ci_text)
         self.assertNotIn('--cvss "${{', ci_text)
 
-        # Execute the embedded Python block of action.yml to verify fail-closed fail-on-ssvc & heredoc GITHUB_OUTPUT
-        m = re.search(r"python3 - <<'PYEOF'\n(.*?)\n\s*PYEOF", action_text, re.S)
-        self.assertIsNotNone(m)
-        script = "\n".join(line[8:] if line.startswith("        ") else line for line in m.group(1).splitlines())
-
+        # Execute the isolated action runner to verify fail-closed fail-on-ssvc & heredoc GITHUB_OUTPUT
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             gh_out = tmp_path / "gh_output.txt"
@@ -155,6 +154,8 @@ class TestSpecAuditRegressions(unittest.TestCase):
             env = {
                 **os.environ,
                 "PYTHONPATH": str(REPO_ROOT / "src"),
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
                 "RUNNER_TEMP": str(runner_temp),
                 "GITHUB_OUTPUT": str(gh_out),
                 "INPUT_TARGET_REPO": tmp,
@@ -168,13 +169,27 @@ class TestSpecAuditRegressions(unittest.TestCase):
                 "INPUT_FAIL_ON_SSVC": "BOGUS_LEVEL",
             }
             # Invalid fail-on-ssvc MUST fail closed with exit 1
-            proc_bad = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
+            proc_bad = subprocess.run(
+                [sys.executable, "-S", str(run_action)],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             self.assertEqual(proc_bad.returncode, 1)
             self.assertIn("Invalid fail-on-ssvc", proc_bad.stdout)
 
             # Valid run with lowercase fail-on-ssvc="track" normalizes and triggers exit 2, writes to RUNNER_TEMP, trims JSON on mt-only
             env["INPUT_FAIL_ON_SSVC"] = "track"
-            proc_ok = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
+            proc_ok = subprocess.run(
+                [sys.executable, "-S", str(run_action)],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             self.assertEqual(proc_ok.returncode, 2)
             out_txt = gh_out.read_text(encoding="utf-8")
             self.assertRegex(out_txt, r"mt_overlay<<EOF_[0-9a-f]{32}\nCVSS:4\.0/CBS:8\.8/MT:\d\nEOF_[0-9a-f]{32}")

@@ -7,12 +7,10 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import socketserver
 import subprocess
 import sys
 import tempfile
-import textwrap
 import threading
 import time
 import unittest
@@ -190,9 +188,9 @@ class TestTrackCSecurityCore(unittest.TestCase):
 
     def test_core05_action_yml_symlink_safe_unlink_and_sarif_confinement(self) -> None:
         action_text = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
-        m_py = re.search(r"python3 - <<'PYEOF'\n(.*?)\n\s*PYEOF", action_text, re.S)
-        self.assertIsNotNone(m_py)
-        action_py = textwrap.dedent(m_py.group(1))
+        self.assertIn('python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"', action_text)
+        run_action = REPO_ROOT / "scripts" / "run_action.py"
+        self.assertTrue(run_action.is_file())
 
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
@@ -211,6 +209,8 @@ class TestTrackCSecurityCore(unittest.TestCase):
             env_base = {
                 **os.environ,
                 "PYTHONPATH": str(REPO_ROOT / "src"),
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
                 "RUNNER_TEMP": str(rtemp),
                 "GITHUB_WORKSPACE": str(ws),
                 "INPUT_TARGET_REPO": str(ws),
@@ -220,7 +220,7 @@ class TestTrackCSecurityCore(unittest.TestCase):
                 "INPUT_SARIF_FILE": "results/out.sarif",
             }
             cp_ok = subprocess.run(
-                [sys.executable, "-c", action_py],
+                [sys.executable, "-S", str(run_action)],
                 env=env_base,
                 capture_output=True,
                 text=True,
@@ -235,10 +235,12 @@ class TestTrackCSecurityCore(unittest.TestCase):
 
             # 2. Relative path traversal escaping GITHUB_WORKSPACE must fail closed (exit 1)
             cp_esc = subprocess.run(
-                [sys.executable, "-c", action_py],
+                [sys.executable, "-S", str(run_action)],
                 env={**env_base, "INPUT_SARIF_FILE": "../escaped.sarif"},
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             self.assertEqual(cp_esc.returncode, 1)
             self.assertFalse((tdp / "escaped.sarif").exists())
@@ -246,10 +248,12 @@ class TestTrackCSecurityCore(unittest.TestCase):
             # 3. Absolute path outside GITHUB_WORKSPACE must fail closed
             outside_sarif = tdp / "abs_outside.sarif"
             cp_abs = subprocess.run(
-                [sys.executable, "-c", action_py],
+                [sys.executable, "-S", str(run_action)],
                 env={**env_base, "INPUT_SARIF_FILE": str(outside_sarif)},
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             self.assertEqual(cp_abs.returncode, 1)
             self.assertFalse(outside_sarif.exists())

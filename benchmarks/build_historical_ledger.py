@@ -575,7 +575,6 @@ def main() -> int:
     ap.add_argument("--sql-out", type=str, default="")
     args = ap.parse_args()
 
-    t_start = time.perf_counter()
     paths = fetch_all_time_feeds()
     entries = index_all_time_entries(paths)
 

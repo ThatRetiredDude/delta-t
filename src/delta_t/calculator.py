@@ -151,6 +151,7 @@ class AutoAssessment:
                 "est_80pct_minutes": mt.est_80pct_minutes,
                 "eta": mt.eta,
                 "evidence_level": mt.evidence_level,
+                "evidence_provenance": mt.evidence_provenance,
                 "evidence_ref": mt.evidence_ref,
                 "overlay_mode": self.mt_overlay_mode,
                 "cvss_plus_mt_vector": self.standalone_cvss_with_mt,
@@ -983,6 +984,9 @@ def assess_vulnerability(
                 "invariant",
             )
 
+    resolved_evidence_provenance = (
+        "static_analysis" if resolved_evidence == "static" else "operator_asserted"
+    )
     tau_d_minutes_eff: float = resolved_tau_d
     guardrail_type = {
         5: "autonomous-guardrail",
@@ -1243,6 +1247,7 @@ def assess_vulnerability(
         eta=eff_eta,
         evidence_level=resolved_evidence,
         evidence_ref=eff_evidence_ref,
+        evidence_provenance=resolved_evidence_provenance,
     )
     carver_score = CarverVScore(
         criticality=c_score,

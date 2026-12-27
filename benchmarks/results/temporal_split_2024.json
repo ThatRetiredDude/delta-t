@@ -1,8 +1,19 @@
 {
   "benchmark_name": "delta_t_retrospective_time_cohort_structural_only",
-  "generated_at_utc": "2026-12-27T12:57:52Z",
+  "generated_at_utc": "2026-12-27T15:20:33Z",
   "cutoff_date": "2024-01-01",
   "snapshot_date": "2026-12-23",
+  "years_requested": [
+    2024,
+    2025,
+    2026
+  ],
+  "years_loaded": [
+    2024,
+    2025,
+    2026
+  ],
+  "years_missing": [],
   "years_evaluated": [
     2024,
     2025,
@@ -12,7 +23,7 @@
     "evaluation_type": "retrospective_time_cohort_using_current_nvd_metadata",
     "day_0_immutable_nvd_snapshot": false,
     "current_nvd_revision_disclosure": "NVD 2.0 feeds represent a point-in-time snapshot (not day-0 publication snapshots); CVSS vectors and CWE assignments may reflect post-disclosure analyst revisions.",
-    "feed_partition_disclosure": "Yearly NVD 2.0 feeds (nvdcve-2.0-YYYY.json.gz) are partitioned by CVE-ID year; the evaluated cohort covers CVE IDs from years_evaluated published within [cutoff_date, snapshot_date].",
+    "feed_partition_disclosure": "Yearly NVD 2.0 feeds (nvdcve-2.0-YYYY.json.gz) are partitioned by CVE-ID year; the evaluated cohort covers CVE IDs from years_loaded (out of years_requested) published within [cutoff_date, snapshot_date].",
     "in_kev_supplied_to_scorer": false,
     "has_poc_supplied_to_scorer": false,
     "epss_supplied_to_scorer": false,
@@ -34,8 +45,8 @@
     "workload": "Single-process offline assess_vulnerability() with precollected MT4_CI_SERVICE RepoTelemetry",
     "evaluated_cves": 192879,
     "errors": 0,
-    "elapsed_seconds": 19.08,
-    "assessments_per_sec_single_core": 10111.4
+    "elapsed_seconds": 18.76,
+    "assessments_per_sec_single_core": 10283.0
   },
   "population": {
     "total_cves_published_ge_cutoff_with_cvss": 193457,
@@ -1250,7 +1261,8 @@
           }
         }
       }
-    }
+    },
+    "strictly_disjoint_omitted_reason": null
   },
   "source_files": {
     "cisa_kev.json": {

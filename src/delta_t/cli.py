@@ -24,7 +24,7 @@ from .fusion import (
     render_red_escalation_banner,
 )
 from .html_report import render_batch_html, render_ledger_html, write_text_file_safe
-from .model import SSVC_DECISION_RANK, evaluate_manual
+from .model import SSVC_DECISION_RANK, evaluate_manual, evaluate_tempo_gate_status
 from .sarif import assessment_to_sarif, assessments_to_sarif
 
 _SSVC_RANK = dict(SSVC_DECISION_RANK)
@@ -69,6 +69,12 @@ def _format_config_applied_summary(cfg_applied: Optional[dict]) -> Optional[tupl
     else:
         ov_str = "no active overrides"
     return src_path, ov_str
+
+
+def _format_mt_evidence_provenance(provenance: str) -> str:
+    if provenance == "operator_asserted":
+        return "operator-asserted; not independently verified by delta-t"
+    return "static-analysis"
 
 
 def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
@@ -138,7 +144,10 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
         )
 
     ev_ref = getattr(mt, "evidence_ref", None)
-    ev_line = f"{mt.evidence_level} (ref={_sanitize_terminal_text(ev_ref)})" if ev_ref else mt.evidence_level
+    ev_prov = _format_mt_evidence_provenance(getattr(mt, "evidence_provenance", "static_analysis"))
+    ev_line = f"{mt.evidence_level} ({ev_prov})"
+    if ev_ref:
+        ev_line += f" (ref={_sanitize_terminal_text(ev_ref)})"
     lines.extend([
         "------------------------------------------------------------------------------",
         " [STANDALONE MITIGATION TEMPO OVERLAY] (Drop-in for CVSS/EPSS/SSVC pipelines):",
@@ -237,7 +246,8 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
         rows.append("")
 
     ev_ref = getattr(mt, "evidence_ref", None)
-    ev_suffix = f" · evidence=`{mt.evidence_level}`" + (
+    ev_prov = _format_mt_evidence_provenance(getattr(mt, "evidence_provenance", "static_analysis"))
+    ev_suffix = f" · evidence=`{mt.evidence_level}` ({ev_prov})" + (
         f" (`{_escape_markdown_cell(ev_ref)}`)" if ev_ref else ""
     )
     rows.extend([
@@ -804,6 +814,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Exit with code 2 if OODA tempo status is BEHIND (or CONTESTED/BEHIND) — 2D tempo gate.",
     )
+    p_assess.add_argument(
+        "--allow-static-tempo-gate",
+        action="store_true",
+        default=False,
+        help="Opt-in: allow unverified static-only repo evidence (MT:4-5) to satisfy --fail-on-tempo without operator confirmation (--waf / --tau-d-minutes / --config).",
+    )
 
     # 2. `batch`
     p_batch = sub.add_parser(
@@ -858,6 +874,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--no-banner", action="store_true", help="Suppress ASCII startup banner in text output.")
     p_batch.add_argument("--fail-on", choices=_FAIL_ON_CHOICES, default=None)
     p_batch.add_argument("--fail-on-tempo", choices=["BEHIND", "CONTESTED"], default=None)
+    p_batch.add_argument(
+        "--allow-static-tempo-gate",
+        action="store_true",
+        default=False,
+        help="Opt-in: allow unverified static-only repo evidence (MT:4-5) to satisfy --fail-on-tempo without operator confirmation (--waf / --tau-d-minutes / --config).",
+    )
 
     # 2. `manual`
     p_man = sub.add_parser("manual", help="Score an explicit CARVER-V + MT vector directly (1-5 per axis).")
@@ -1145,7 +1167,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             if cur >= thresh:
                 return 2
         if args.fail_on_tempo and assessment.carver_v.ooda is not None:
-            if _TEMPO_RANK[assessment.carver_v.ooda.status] >= _TEMPO_RANK[args.fail_on_tempo]:
+            eff_status, was_capped = evaluate_tempo_gate_status(
+                assessment.carver_v.ooda,
+                assessment.carver_v.mitigation_tempo.evidence_level,
+                allow_static=args.allow_static_tempo_gate,
+            )
+            if _TEMPO_RANK[eff_status] >= _TEMPO_RANK[args.fail_on_tempo]:
+                if was_capped:
+                    print(
+                        "delta-t note: static-only MT evidence was capped at MT:3 (48h) for --fail-on-tempo "
+                        "(use --waf, --tau-d-minutes, --config, or --allow-static-tempo-gate to opt in).",
+                        file=sys.stderr,
+                    )
                 return 2
         return 0
 
@@ -1220,10 +1253,27 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 2
         if args.fail_on_tempo:
             t_thresh = _TEMPO_RANK[args.fail_on_tempo]
-            if any(
-                a.carver_v.ooda is not None and _TEMPO_RANK[a.carver_v.ooda.status] >= t_thresh
-                for a in batch_res.assessments
-            ):
+            failed_tempo = False
+            any_capped = False
+            for a in batch_res.assessments:
+                if a.carver_v.ooda is None:
+                    continue
+                eff_status, was_capped = evaluate_tempo_gate_status(
+                    a.carver_v.ooda,
+                    a.carver_v.mitigation_tempo.evidence_level,
+                    allow_static=args.allow_static_tempo_gate,
+                )
+                if _TEMPO_RANK[eff_status] >= t_thresh:
+                    failed_tempo = True
+                    if was_capped:
+                        any_capped = True
+            if failed_tempo:
+                if any_capped:
+                    print(
+                        "delta-t note: static-only MT evidence was capped at MT:3 (48h) for --fail-on-tempo "
+                        "(use --waf, --tau-d-minutes, --config, or --allow-static-tempo-gate to opt in).",
+                        file=sys.stderr,
+                    )
                 return 2
         return 0
 
@@ -1261,6 +1311,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "est_80pct_minutes": mt.est_80pct_minutes,
                     "eta": mt.eta,
                     "evidence_level": mt.evidence_level,
+                    "evidence_provenance": mt.evidence_provenance,
                     "evidence_ref": getattr(mt, "evidence_ref", None),
                     "overlay_mode": "hybrid",
                     "cvss_plus_mt_vector": None,

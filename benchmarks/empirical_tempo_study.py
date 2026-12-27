@@ -350,17 +350,26 @@ def evaluate_disclosure_time_correlation(records: Sequence[Dict[str, Any]]) -> D
     }
 
 
-def _verify_against_manifest(source_files: Dict[str, Dict[str, Any]], manifest_path: Path = MANIFEST_PATH) -> None:
+def _verify_against_manifest(
+    source_files: Dict[str, Dict[str, Any]],
+    manifest_path: Path = MANIFEST_PATH,
+) -> None:
     if not manifest_path.is_file():
-        raise SystemExit(f"Missing corpus manifest: {manifest_path}")
+        raise FileNotFoundError(f"Missing corpus manifest: {manifest_path}")
+    if not source_files:
+        raise ValueError("Cannot verify --reproduce against manifest: no source files were loaded.")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     expected_feeds = manifest.get("census_feeds") or {}
     for fname, meta in source_files.items():
-        exp_sha = (expected_feeds.get(fname) or {}).get("sha256")
-        actual_sha = meta.get("sha256")
-        if exp_sha and actual_sha != exp_sha:
-            raise SystemExit(
-                f"Feed drift detected for --reproduce on {fname}: actual sha256={actual_sha} != manifest sha256={exp_sha}"
+        exp_sha = str((expected_feeds.get(fname) or {}).get("sha256") or "").strip()
+        actual_sha = str(meta.get("sha256") or "").strip()
+        if not exp_sha:
+            raise ValueError(
+                f"Unrecorded source file for --reproduce: {fname!r} has no SHA-256 entry in {manifest_path}"
+            )
+        if not actual_sha or actual_sha != exp_sha:
+            raise RuntimeError(
+                f"Feed drift detected for --reproduce on {fname}: actual sha256={actual_sha!r} != manifest sha256={exp_sha!r}"
             )
 
 
@@ -369,6 +378,7 @@ def run_study(
     out_path: Optional[Path] = OUT_PATH,
     write_output: bool = True,
     reproduce: bool = False,
+    manifest_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     fdir = Path(feeds_dir) if feeds_dir is not None else FEEDS_DIR
     kev_path = fdir / "cisa_kev.json"
@@ -396,7 +406,10 @@ def run_study(
     source_files.update(nvd_read_files)
 
     if reproduce:
-        _verify_against_manifest(source_files)
+        _verify_against_manifest(
+            source_files,
+            manifest_path=manifest_path if manifest_path is not None else MANIFEST_PATH,
+        )
 
     records: List[Dict[str, Any]] = []
     for cid, kv in sorted(kev_map.items()):

@@ -1,9 +1,9 @@
-# Δt / CARVER-V/MT Specification (`v1.1-draft`, pre-release `0.4.2`)
+# Δt / CARVER-V/MT Specification (`v1.1-draft`, pre-release `0.4.3`)
 
 **Status:** Pre-Beta Draft Specification (`carver-v/1.1-draft`)
 **Author:** ThatRetiredDude
 **License:** Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
-**Reference Implementation:** `delta-t` (`0.4.2`, zero-dependency Python stdlib)
+**Reference Implementation:** `delta-t` (`0.4.3`, zero-dependency Python stdlib)
 **JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json) (`schema_version = "carver-v/1.1-draft"`)
 
 ---
@@ -85,7 +85,7 @@ All operational tempo math operates in **minutes** mapped onto hand-authored ord
 ### 4.1 Defender Time Constant ($\tau_D$), 5-Tier Evidence Hierarchy & Explicit Org Calibration
 Mitigation Tempo (`MT`, `1`–`5`) maps deterministically to the estimated time to deploy an **$\eta = 0.80$ (80%) assumed containment guardrail** (default ordinal anchor ladder, customizable per organization via explicit `--config <path>` `.delta-t.toml` `[tempo]` or `--tau-d-minutes`, subject to the hard floor `1.0 <= tau_d_minutes <= 525600.0`):
 
-> **Configuration Security Rule (No Untrusted Auto-Discovery):** Implementations MUST **NEVER** auto-load `.delta-t.toml` from a scanned target repository. Configuration overrides apply **only** when explicitly passed via `--config <path>` (or `config_path` in the Python API), explicit CLI / API / GitHub Action arguments ALWAYS override values from `--config`, and any active overrides MUST be surfaced transparently in `config_applied` (`{"source_path": ..., "overrides": {...}}`).
+> **Configuration Security Rule (No Untrusted Auto-Discovery & Descriptor-Safe Loading):** Implementations MUST **NEVER** auto-load `.delta-t.toml` from a scanned target repository. Configuration overrides apply **only** when explicitly passed via `--config <path>` (or `config_path` in the Python API) and MUST be loaded via descriptor-based `os.open(..., O_RDONLY | O_NOFOLLOW)` + `os.fstat(fd)` regular-file and bounded-size (`<= 64 KiB`) verification (`load_delta_t_config()`) to eliminate symlink/TOCTOU/FIFO attacks. Explicit CLI / API / GitHub Action arguments ALWAYS override values from `--config`, and any active overrides MUST be surfaced transparently in `config_applied` (`{"source_path": ..., "overrides": {...}}`). In CI, the reusable GitHub Action (`action.yml`) isolates execution in `scripts/run_action.py` invoked via `python3 -S` (stripping `""`/`.` from `sys.path` before stdlib/package imports to prevent CWD module shadowing from untrusted PR checkouts) and refuses `config` paths resolving inside the scanned target repository unless `trust-repo-config: "true"` is explicitly set.
 
 | `MT` | Tier | Default $\tau_D$ (minutes) | Operational Meaning |
 | :---: | :--- | :---: | :--- |
@@ -95,12 +95,14 @@ Mitigation Tempo (`MT`, `1`–`5`) maps deterministically to the estimated time 
 | **`2`** | Heavy | `14,400` (10d) | Multi-service dependency bump or coordinated schema migration |
 | **`1`** | Architectural | `43,200` (30d+) | Protocol, firmware, or hardware redesign |
 
-Because static code inspection cannot prove production containment effectiveness, every assessment reports an explicit canonical 5-tier **`mt_evidence_level`** (`standalone_mitigation_tempo.evidence_level`, paired with optional `standalone_mitigation_tempo.evidence_ref` via `--mt-evidence-ref` and echoed in `inputs.extra_factors.mt_evidence_level`):
-1. `static` — Static repository / AST / workflow inspection or default ordinal anchors. Pure static inspection (even with CI workflows, generic unit tests, and matched guardrail primitives) MUST cap at `static`.
-2. `configured` — Operator explicitly confirmed a guardrail on the affected path (`--waf`) or supplied an unreferenced timing override (`--tau-d-minutes` / `tau_d_ladder` without `--mt-evidence-ref`).
-3. `tested` — Operator declared that containment guardrail deployment/failover has been actively tested (`--mt-evidence-level tested`).
-4. `operational-measured` — Operator supplied empirically measured org deployment latency (`--tau-d-minutes >= 1.0` or explicit `--config` `[tempo].tau_d_ladder` / `tau_d_minutes`) backed by an evidence reference (`--mt-evidence-ref` / `mt_evidence_ref`).
-5. `effectiveness-verified` — Operator supplied measured deployment latency, an explicit containment efficacy parameter (`--eta` or `[tempo].eta`, NOT the default `0.80` fallback), **and** a non-empty evidence reference (`--mt-evidence-ref` / `mt_evidence_ref`). Implementations MUST fail closed (`ValueError`) if `effectiveness-verified` is requested without both explicit `eta` and `mt_evidence_ref`.
+Because static code inspection cannot prove production containment effectiveness, every assessment reports both an explicit canonical 5-tier **`mt_evidence_level`** (`standalone_mitigation_tempo.evidence_level`, paired with optional `standalone_mitigation_tempo.evidence_ref` via `--mt-evidence-ref` and echoed in `inputs.extra_factors.mt_evidence_level`) **and** an explicit **`evidence_provenance`** field (`standalone_mitigation_tempo.evidence_provenance`: `"static_analysis"` | `"operator_asserted"`):
+1. `static` (`evidence_provenance = "static_analysis"`) — Static repository / AST / workflow inspection or default ordinal anchors. Pure static inspection (even with CI workflows, generic unit tests, and matched guardrail primitives) MUST cap at `static`.
+2. `configured` (`evidence_provenance = "operator_asserted"`) — Operator explicitly confirmed a guardrail on the affected path (`--waf`) or supplied an unreferenced timing override (`--tau-d-minutes` / `tau_d_ladder` without `--mt-evidence-ref`).
+3. `tested` (`evidence_provenance = "operator_asserted"`) — Operator declared that containment guardrail deployment/failover has been actively tested (`--mt-evidence-level tested`).
+4. `operational-measured` (`evidence_provenance = "operator_asserted"`) — Operator supplied empirically measured org deployment latency (`--tau-d-minutes >= 1.0` or explicit `--config` `[tempo].tau_d_ladder` / `tau_d_minutes`) backed by an evidence reference (`--mt-evidence-ref` / `mt_evidence_ref`).
+5. `effectiveness-verified` (`evidence_provenance = "operator_asserted"`) — Operator supplied measured deployment latency, an explicit containment efficacy parameter (`--eta` or `[tempo].eta`, NOT the default `0.80` fallback), **and** a non-empty evidence reference (`--mt-evidence-ref` / `mt_evidence_ref`). Implementations MUST fail closed (`ValueError`) if `effectiveness-verified` is requested without both explicit `eta` and `mt_evidence_ref`.
+
+> **Operator-Asserted Evidence Disclosure:** All four elevated `mt_evidence_level` tiers (`configured`, `tested`, `operational-measured`, `effectiveness-verified`) carry `evidence_provenance = "operator_asserted"`. `delta-t` structurally validates required fields (`--tau-d-minutes`, `--eta`, `--mt-evidence-ref`) and surfaces them transparently in text/Markdown/JSON outputs, but **does not independently verify** external deployment telemetry or production guardrail efficacy unless backed by external verification tooling.
 
 ### 4.2 Adversary Time Constant ($\tau_A$)
 Adversary tempo $T_A = (A + V + R_z) / 3 \in [1.0, 5.0]$ (bounded when physical/air-gapped $A = 1$ caps $T_A \le 2.0$, or $\le 3.0$ under confirmed active exploitation; local $A = 2$ caps $T_A \le 2.8$, or $\le 3.5$ if active) is interpolated log-linearly across the matching minute ladder:
@@ -157,7 +159,7 @@ Every axis is scored `1–5` (raw sum $\Sigma \in [6, 30]$, normalized index $10
 7. **Low-EPSS Dampening:** `EPSS < 0.01` without active KEV/PoC/Exploit Maturity dampens `V` by `-1`.
 8. **Zero- & Low-Impact CVSS Fidelity:** When explicit CVSS metrics confirm zero technical impact (`base_score == 0.0` with no safety impact, e.g., informational / Bugcrowd `P5` vectors), `R`, `V` (unless active KEV/PoC), and `E` clamp to `1` rather than inheriting high CWE floors. When explicit CVSS metrics have strictly Low/None CIA impact (`C/I/A != H`, no high subsequent impact, no safety impact, and not actively exploited in CISA KEV / `E:A`), CWE-derived baseline `R` and `E` are bounded (`R <= 2` when `C:N`, `R <= 3` when `C:L`, baseline `E <= 3` prior to mission/registry/scope elevation).
 9. **Manifest & AST Dependency Reachability Pruning:** On local checkouts, if an affected dependency is confined exclusively to `devDependencies` / optional dev-test groups or test-only imports, `A` and `E` cap at `<= 2` (`A-DEV-DEP-ONLY`, `E-DEV-DEP-ONLY`). If declared in runtime dependencies for a scanned language ecosystem (`pypi`, `npm`, `cargo`, `go`) with zero live runtime imports, `A` is dampened by `-1` and capped at `<= 3` (`A-PKG-UNIMPORTED`).
-10. **SSVC-Primary Precedence & Pre-Exploit Tempo Readiness Advisory:** SSVC is the **single primary remediation action** (`priority_tier`, `operational_dispatch`, `recommended_sla`). When `SSVC` is `TRACK`/`TRACK*` on a reachable non-sandbox asset ($A \ge 4, C \ge 3$) whose defender tempo is severely overrun ($\rho \le 0.25\times$, `BEHIND`), `pre_exploit_tempo_deficit = true` emits a separate secondary `readiness_advisory` without contradicting the primary SSVC patch timeline. Opt-in `--fail-on-tempo BEHIND|CONTESTED` gates enforce OODA tempo policies independently when desired.
+10. **SSVC-Primary Precedence, Pre-Exploit Tempo Readiness Advisory & Static Tempo Gate Safety Floor:** SSVC is the **single primary remediation action** (`priority_tier`, `operational_dispatch`, `recommended_sla`). When `SSVC` is `TRACK`/`TRACK*` on a reachable non-sandbox asset ($A \ge 4, C \ge 3$) whose defender tempo is severely overrun ($\rho \le 0.25\times$, `BEHIND`), `pre_exploit_tempo_deficit = true` emits a separate secondary `readiness_advisory` without contradicting the primary SSVC patch timeline. Opt-in `--fail-on-tempo BEHIND|CONTESTED` gates enforce OODA tempo policies independently and apply a default **`MT:3` (`2,880m` / `48h`) safety floor** whenever `mt_evidence_level == "static"` so unverified static repo files cannot silently bypass CI tempo gates (unless explicitly opted in via `--allow-static-tempo-gate` or operator-confirmed via `--waf` / `--tau-d-minutes` / `--config`; see §6.4).
 
 ---
 
@@ -210,6 +212,9 @@ Both Coordinator and Deployer verbs are accepted by `--fail-on` using the exact 
 | `1` | `DEFER` | `TRACK` | `--fail-on TRACK` or `--fail-on DEFER` triggers at rank ≥ 1 |
 
 Operational SLAs strictly respect $\tau_D$ ceilings (`MT:5 < 15m`, `MT:4 < 4h`, `MT:3 < 24-72h`, `ATTEND`/`OUT-OF-CYCLE` + `MT:1` uses interim isolation `< 72h` + architectural redesign `> 30d`), and SSVC is paired with `MT` in a 2D `operational_dispatch` directive.
+
+**`--fail-on-tempo` Static-Evidence Safety Floor (`MT:3` / `48h`) & `--allow-static-tempo-gate`:**
+When `--fail-on-tempo BEHIND|CONTESTED` is evaluated across `delta-t assess`, `delta-t batch`, or `action.yml` (`scripts/run_action.py`), if `standalone_mitigation_tempo.evidence_level == "static"` (`evidence_provenance == "static_analysis"`), implementations MUST clamp the effective defender latency used by the gate to at least **`MT:3` (`2,880` minutes / `48h`)** (`gate_tau_d = max(tau_d_minutes, 2880.0)`) and recompute $\rho = \tau_A / \text{gate\_tau\_d}$ before comparing against the gate threshold. This prevents an untrusted PR from dropping trivial static files (CI workflow YAML + minimal unit test + undeployed WAF config) to raise static `MT` to `4`–`5` (`240m`/`15m`) and bypass a CI tempo gate. Normal displayed `MT` and `ooda.status` remain unchanged; teams satisfy `--fail-on-tempo` legitimately via operator-confirmed evidence (`--waf`, `--tau-d-minutes`, or explicit `--config`), or may explicitly opt into trusting static-only `MT:4`–`5` in CI gates via `--allow-static-tempo-gate` (GitHub Action input `allow-static-tempo-gate: "true"`).
 
 ---
 

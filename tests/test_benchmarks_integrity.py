@@ -317,10 +317,13 @@ class TestTemporalCohortLabelsAndHorizons(unittest.TestCase):
                 corpora_path=corpora_p,
             )
 
-            # 1A: Honest retrospective classification
+            # 1A: Honest retrospective classification & year tracking
             self.assertEqual(res["benchmark_name"], "delta_t_retrospective_time_cohort_structural_only")
             self.assertFalse(res["leakage_controls"]["day_0_immutable_nvd_snapshot"])
             self.assertEqual(res["snapshot_date"], "2024-08-01")
+            self.assertEqual(res["years_requested"], [2024])
+            self.assertEqual(res["years_loaded"], [2024])
+            self.assertEqual(res["years_missing"], [])
             self.assertEqual(res["years_evaluated"], [2024])
 
             # 1B: Pre-pub & same-day KEV excluded; post-snapshot excluded; only post-pub KEVs are positives
@@ -350,6 +353,7 @@ class TestTemporalCohortLabelsAndHorizons(unittest.TestCase):
             self.assertTrue(ov["corpora_loaded"])
             self.assertEqual(ov["calibration_overlap_count"], 1)
             self.assertEqual(ov["calibration_overlap_cves"], ["CVE-2024-0004"])
+            self.assertIsNone(ov["strictly_disjoint_omitted_reason"])
             self.assertEqual(ov["strictly_disjoint_cohort"]["population"]["evaluated_cves"], 3)
             self.assertEqual(ov["strictly_disjoint_cohort"]["population"]["strictly_post_publication_kevs"], 1)
 
@@ -555,6 +559,217 @@ class TestRunBenchmarkAblationStripsExploitMaturity(unittest.TestCase):
             self.assertEqual(res_abl["vectors_with_exploit_maturity_stripped"], 1)
             # Stripping /E:A plus ablating in_kev/has_poc/epss must leave SSVC at TRACK (0% KEV recall)
             self.assertEqual(res_abl["kev_evaluation"]["delta_t_act_attend_recall"], 0.0)
+
+
+class TestBenchmarksStrictIntegrityAndManifestGuards(unittest.TestCase):
+    """ChatGPT Findings 4 & 5: Missing corpora honesty, strict manifest verification, and missing feed guards."""
+
+    def _write_minimal_synthetic_cache(self, cache: Path, *, snapshot_released: str = "2024-08-01T00:00:00Z") -> None:
+        cache.mkdir(parents=True, exist_ok=True)
+        kev_blob = {
+            "catalogVersion": snapshot_released[:10].replace("-", "."),
+            "dateReleased": snapshot_released,
+            "vulnerabilities": [
+                {"cveID": "CVE-2024-0010", "dateAdded": "2024-03-01", "cwes": ["CWE-89"]},
+            ],
+        }
+        (cache / "cisa_kev.json").write_text(json.dumps(kev_blob), encoding="utf-8")
+        nvd_2024 = {
+            "vulnerabilities": [
+                {
+                    "cve": {
+                        "id": "CVE-2024-0010",
+                        "published": "2024-02-01T00:00:00.000",
+                        "vulnStatus": "Analyzed",
+                        "metrics": {
+                            "cvssMetricV31": [{
+                                "cvssData": {"vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}
+                            }]
+                        },
+                        "weaknesses": [{"description": [{"value": "CWE-89"}]}],
+                    }
+                },
+                {
+                    "cve": {
+                        "id": "CVE-2024-0011",
+                        "published": "2024-02-05T00:00:00.000",
+                        "vulnStatus": "Analyzed",
+                        "metrics": {
+                            "cvssMetricV31": [{
+                                "cvssData": {"vectorString": "CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N"}
+                            }]
+                        },
+                        "weaknesses": [{"description": [{"value": "CWE-79"}]}],
+                    }
+                },
+            ]
+        }
+        with gzip.open(cache / "nvdcve-2.0-2024.json.gz", "wt", encoding="utf-8") as fh:
+            json.dump(nvd_2024, fh)
+
+    def test_missing_corpora_omits_strictly_disjoint_cohort_without_fabricating_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "feeds"
+            self._write_minimal_synthetic_cache(cache)
+            missing_corpora = Path(td) / "nonexistent_corpora.json"
+
+            res = run_temporal_split.run_temporal_split(
+                cutoff="2024-01-01",
+                feed_cache=cache,
+                corpora_path=missing_corpora,
+            )
+            ov = res["calibration_overlap"]
+            self.assertFalse(ov["corpora_loaded"])
+            self.assertIsNone(ov["strictly_disjoint_cohort"])
+            self.assertIsInstance(ov["strictly_disjoint_omitted_reason"], str)
+            self.assertTrue(len(ov["strictly_disjoint_omitted_reason"]) > 10)
+            self.assertIn("corpora.json", ov["strictly_disjoint_omitted_reason"])
+            self.assertIsNone(ov["calibration_overlap_count"])
+            self.assertIsNone(ov["calibration_overlap_post_pub_kev_count"])
+            self.assertEqual(ov["calibration_overlap_cves"], [])
+
+    def test_verify_against_manifest_rejects_unrecorded_files_and_mismatches_in_both_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            manifest_path = Path(td) / "corpus_manifest.json"
+            kev_sha = hashlib.sha256(b"kev").hexdigest()
+            nvd24_sha = hashlib.sha256(b"nvd24").hexdigest()
+            nvd_kev_sha = hashlib.sha256(b"nvd_has_kev").hexdigest()
+            corpora_sha = hashlib.sha256(b"corpora").hexdigest()
+
+            manifest = {
+                "manifest_version": 2,
+                "corpora_json": {"sha256": corpora_sha, "size_bytes": 7},
+                "census_feeds": {
+                    "cisa_kev.json": {"sha256": kev_sha, "size_bytes": 3},
+                    "nvdcve-2.0-2024.json.gz": {"sha256": nvd24_sha, "size_bytes": 5},
+                    "nvd_has_kev.json": {"sha256": nvd_kev_sha, "size_bytes": 11},
+                },
+            }
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+            # 1. Exact matches pass for both scripts
+            run_temporal_split._verify_against_manifest(
+                {
+                    "cisa_kev.json": {"sha256": kev_sha},
+                    "nvdcve-2.0-2024.json.gz": {"sha256": nvd24_sha},
+                    "corpora.json": {"sha256": corpora_sha},
+                },
+                manifest_path=manifest_path,
+            )
+            empirical_tempo_study._verify_against_manifest(
+                {
+                    "cisa_kev.json": {"sha256": kev_sha},
+                    "nvd_has_kev.json": {"sha256": nvd_kev_sha},
+                },
+                manifest_path=manifest_path,
+            )
+
+            # 2. Unrecorded loaded file MUST fail loudly (never silently skipped!)
+            with self.assertRaises((ValueError, RuntimeError)):
+                run_temporal_split._verify_against_manifest(
+                    {
+                        "cisa_kev.json": {"sha256": kev_sha},
+                        "nvdcve-2.0-2023.json.gz": {"sha256": hashlib.sha256(b"unrecorded").hexdigest()},
+                    },
+                    manifest_path=manifest_path,
+                )
+            with self.assertRaises((ValueError, RuntimeError)):
+                empirical_tempo_study._verify_against_manifest(
+                    {
+                        "cisa_kev.json": {"sha256": kev_sha},
+                        "nvdcve-2.0-2023.json.gz": {"sha256": hashlib.sha256(b"unrecorded").hexdigest()},
+                    },
+                    manifest_path=manifest_path,
+                )
+
+            # 3. SHA-256 mismatch MUST fail loudly
+            with self.assertRaises((ValueError, RuntimeError)):
+                run_temporal_split._verify_against_manifest(
+                    {
+                        "cisa_kev.json": {"sha256": "0" * 64},
+                        "nvdcve-2.0-2024.json.gz": {"sha256": nvd24_sha},
+                    },
+                    manifest_path=manifest_path,
+                )
+            with self.assertRaises((ValueError, RuntimeError)):
+                empirical_tempo_study._verify_against_manifest(
+                    {
+                        "cisa_kev.json": {"sha256": kev_sha},
+                        "nvd_has_kev.json": {"sha256": "f" * 64},
+                    },
+                    manifest_path=manifest_path,
+                )
+
+            # 4. Missing manifest file raises FileNotFoundError
+            with self.assertRaises(FileNotFoundError):
+                run_temporal_split._verify_against_manifest(
+                    {"cisa_kev.json": {"sha256": kev_sha}},
+                    manifest_path=Path(td) / "missing_manifest.json",
+                )
+            with self.assertRaises(FileNotFoundError):
+                empirical_tempo_study._verify_against_manifest(
+                    {"cisa_kev.json": {"sha256": kev_sha}},
+                    manifest_path=Path(td) / "missing_manifest.json",
+                )
+
+    def test_missing_yearly_nvd_feed_fails_by_default_and_under_reproduce_and_tracks_missing_when_allowed(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "feeds"
+            # Snapshot is in 2025, cutoff is 2024-01-01 -> requests [2024, 2025], but only 2024 feed exists!
+            self._write_minimal_synthetic_cache(cache, snapshot_released="2025-06-01T00:00:00Z")
+            missing_corpora = Path(td) / "no_corpora.json"
+
+            # Default run MUST raise FileNotFoundError
+            with self.assertRaises(FileNotFoundError) as ctx_default:
+                run_temporal_split.run_temporal_split(
+                    cutoff="2024-01-01",
+                    feed_cache=cache,
+                    corpora_path=missing_corpora,
+                )
+            self.assertIn("nvdcve-2.0-2025.json.gz", str(ctx_default.exception))
+
+            # --reproduce MUST ALWAYS raise FileNotFoundError even if allow_missing_feeds=True is forced
+            manifest_path = Path(td) / "manifest.json"
+            manifest_path.write_text(
+                json.dumps({
+                    "manifest_version": 2,
+                    "census_feeds": {
+                        "cisa_kev.json": {
+                            "sha256": hashlib.sha256((cache / "cisa_kev.json").read_bytes()).hexdigest()
+                        },
+                        "nvdcve-2.0-2024.json.gz": {
+                            "sha256": hashlib.sha256((cache / "nvdcve-2.0-2024.json.gz").read_bytes()).hexdigest()
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(FileNotFoundError):
+                run_temporal_split.run_temporal_split(
+                    cutoff="2024-01-01",
+                    feed_cache=cache,
+                    corpora_path=missing_corpora,
+                    reproduce=True,
+                    allow_missing_feeds=True,
+                    manifest_path=manifest_path,
+                )
+
+            # Exploratory opt-in allow_missing_feeds=True (non-reproduce) succeeds and records years accurately
+            res = run_temporal_split.run_temporal_split(
+                cutoff="2024-01-01",
+                feed_cache=cache,
+                corpora_path=missing_corpora,
+                reproduce=False,
+                allow_missing_feeds=True,
+            )
+            self.assertEqual(res["years_requested"], [2024, 2025])
+            self.assertEqual(res["years_loaded"], [2024])
+            self.assertEqual(res["years_missing"], [2025])
+            self.assertEqual(res["years_evaluated"], [2024])
+            self.assertNotEqual(res["years_loaded"], res["years_requested"])
+            self.assertEqual(res["harness"]["evaluated_cves"], 2)
 
 
 if __name__ == "__main__":

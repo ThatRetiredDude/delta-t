@@ -621,7 +621,7 @@ console.log(JSON.stringify({
         res = _run_node_harness("""
 globalThis.fetch = async () => new Response("{}", { status: 404 });
 const env = {
-  APP_VERSION: "0.4.2",
+  APP_VERSION: "0.4.3",
   DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }) },
 };
 const ctx = { waitUntil(p) { p.catch(() => {}); } };
