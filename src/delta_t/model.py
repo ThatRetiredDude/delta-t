@@ -1,12 +1,20 @@
 """Core Δt (delta-t) + CARVER-V / Mitigation Tempo (MT) model, clock math, and CISA SSVC decision tree.
 
-Implements the unified operational time algorithm:
-  - τ_D (Defender time constant, minutes to 80% containment guardrail from MT 1..5)
-  - τ_A (Adversary time constant, log-interpolated minutes to exploit from A, V, Rz + KEV/PoC)
-  - Δt  = τ_A − τ_D (Clock margin in minutes; positive = guardrail lands before exploit)
-  - ρ   = τ_A / τ_D (Dimensionless OODA dominance ratio; ρ >= 1.5 = inside adversary loop)
-  - λ_A = -ln(1 - EPSS) / 43200 min (Exact survival hazard rate when EPSS is available)
-  - η   = 0.80 (Containment guardrail efficiency -> closed-form 14d BOD 22-01 risk reduction)
+Model Provenance & Assumptions (explicitly disclosed):
+  - τ_D (Defender time constant) maps Mitigation Tempo MT 1..5 via hand-authored ordinal anchors
+    in MT_TAU_D_MINUTES (15m, 4h, 48h, 10d, 30d), NOT empirically fitted org deployment distributions.
+  - τ_A (Adversary time constant) maps T_A = mean(A, V, Rz) via log-linear interpolation across
+    hand-authored anchors in _ADVERSARY_LADDER (30d..1h) plus KEV/Ransomware/PoC caps (15m/30m/120m).
+    Across all discrete (A, V, Rz) and override states, the model produces 18 distinct τ_A values
+    and 86 distinct Δt values — an ordinal operational tempo index rendered in time units, not
+    stopwatch-precision exploitation prediction.
+  - tempo_band_min/max (deprecated 0.3.x aliases: delta_t_p10/p90) are deterministic telemetry-
+    completeness sensitivity spreads (±25% / ±40% / ±60%), NOT statistically calibrated percentiles.
+  - p_exploitation_activity_14d_* (deprecated 0.3.x aliases: p_breach_14d_*) converts FIRST.org
+    EPSS via constant-hazard λ_A = -ln(1 - EPSS) / 30d. EPSS estimates population-level observed
+    exploitation activity, NOT asset-specific successful breach probability.
+  - Precedence: SSVC is the single primary remediation action; pre_exploit_tempo_deficit is a
+    secondary Readiness Advisory (never contradicting the primary SSVC SLA).
 """
 
 from __future__ import annotations
@@ -34,6 +42,11 @@ _ADVERSARY_LADDER: Tuple[Tuple[float, float], ...] = (
     (4.0, 240.0),    # 4h
     (5.0, 60.0),     # 1h (active KEV compresses further to 30m)
 )
+
+# Named adversary velocity override caps (minutes), pinned by regression tests
+_KEV_RANSOMWARE_CAP_MIN: float = 15.0
+_KEV_ACTIVE_CAP_MIN: float = 30.0
+_POC_CAP_MIN: float = 120.0
 
 MT_LABELS: Dict[int, str] = {
     5: "AUTONOMOUS (<15m zero-human-gate guardrail / feature-flag / WAF / IAM clamp)",
@@ -167,22 +180,23 @@ class SSVCInputs:
 
 @dataclass(frozen=True)
 class OODATempoMetrics:
-    """Unified clock-time & survival-analysis OODA metrics (τ_D, τ_A, Δt, ρ, λ_A, η)."""
+    """Unified ordinal tempo & constant-hazard EPSS OODA metrics (τ_D, τ_A, Δt, ρ, λ_A, η)."""
 
     tau_d_minutes: float
     tau_a_minutes: float
     delta_t_minutes: float                 # Δt = τ_A - τ_D
     rho: float                             # ρ  = τ_A / τ_D
     log10_rho: float                       # log10(ρ)
-    eta: float                             # Guardrail efficiency (default 0.80)
+    eta: float                             # Guardrail efficiency assumption (default 0.80)
     status: str                            # INSIDE | CONTESTED | BEHIND
     summary: str
-    # Uncertainty bounds & threat-velocity flags (0.3.0)
-    delta_t_p10_minutes: float = 0.0       # Pessimistic (fast attacker / slow defender)
-    delta_t_p90_minutes: float = 0.0       # Optimistic (slow attacker / fast defender)
+    # Deterministic telemetry-completeness sensitivity bounds (0.3.x aliases: delta_t_p10/p90)
+    delta_t_p10_minutes: float = 0.0       # Pessimistic sensitivity bound (fast attacker / slow defender)
+    delta_t_p90_minutes: float = 0.0       # Optimistic sensitivity bound (slow attacker / fast defender)
     telemetry_confidence: str = "high"     # high | medium | low
     kev_ransomware: bool = False
-    # Survival-analysis fields (populated when EPSS is available)
+    adversary_tempo_index: float = 0.0     # Underlying ordinal T_A = mean(A, V, Rz) in [1.0, 5.0]
+    # Constant-hazard EPSS exploitation-activity fields (0.3.x aliases: p_breach_*)
     lambda_per_day: Optional[float] = None
     p_breach_14d_unmitigated: Optional[float] = None
     p_breach_pre_guardrail: Optional[float] = None
@@ -190,20 +204,56 @@ class OODATempoMetrics:
     relative_14d_risk_reduction: Optional[float] = None
 
     @property
+    def tempo_band_min_minutes(self) -> float:
+        return self.delta_t_p10_minutes
+
+    @property
+    def tempo_band_max_minutes(self) -> float:
+        return self.delta_t_p90_minutes
+
+    @property
+    def tempo_band_min_human(self) -> str:
+        return format_duration_signed(self.delta_t_p10_minutes)
+
+    @property
+    def tempo_band_max_human(self) -> str:
+        return format_duration_signed(self.delta_t_p90_minutes)
+
+    @property
+    def tempo_band_human(self) -> str:
+        return f"[{self.tempo_band_min_human} .. {self.tempo_band_max_human}]"
+
+    @property
+    def p_exploitation_activity_14d_unmitigated(self) -> Optional[float]:
+        return self.p_breach_14d_unmitigated
+
+    @property
+    def p_exploitation_activity_pre_guardrail(self) -> Optional[float]:
+        return self.p_breach_pre_guardrail
+
+    @property
+    def p_exploitation_activity_14d_guarded(self) -> Optional[float]:
+        return self.p_breach_14d_guarded
+
+    @property
+    def modeled_14d_exposure_reduction(self) -> Optional[float]:
+        return self.relative_14d_risk_reduction
+
+    @property
     def delta_t_human(self) -> str:
         return format_duration_signed(self.delta_t_minutes)
 
     @property
     def delta_t_p10_human(self) -> str:
-        return format_duration_signed(self.delta_t_p10_minutes)
+        return self.tempo_band_min_human
 
     @property
     def delta_t_p90_human(self) -> str:
-        return format_duration_signed(self.delta_t_p90_minutes)
+        return self.tempo_band_max_human
 
     @property
     def delta_t_ci_human(self) -> str:
-        return f"[{self.delta_t_p10_human} .. {self.delta_t_p90_human}]"
+        return self.tempo_band_human
 
     @property
     def tau_d_human(self) -> str:
@@ -214,16 +264,23 @@ class OODATempoMetrics:
         return format_duration(self.tau_a_minutes)
 
     def to_dict(self) -> Dict[str, Any]:
+        band_min = round(self.tempo_band_min_minutes, 1)
+        band_max = round(self.tempo_band_max_minutes, 1)
         out: Dict[str, Any] = {
             "tau_d_minutes": round(self.tau_d_minutes, 1),
             "tau_d_human": self.tau_d_human,
             "tau_a_minutes": round(self.tau_a_minutes, 1),
             "tau_a_human": self.tau_a_human,
+            "adversary_tempo_index": round(self.adversary_tempo_index, 2),
             "delta_t_minutes": round(self.delta_t_minutes, 1),
             "delta_t_human": self.delta_t_human,
-            "delta_t_p10_minutes": round(self.delta_t_p10_minutes, 1),
-            "delta_t_p90_minutes": round(self.delta_t_p90_minutes, 1),
-            "delta_t_ci_human": self.delta_t_ci_human,
+            "tempo_band_min_minutes": band_min,
+            "tempo_band_max_minutes": band_max,
+            "tempo_band_human": self.tempo_band_human,
+            # Deprecated 0.3.x compatibility aliases (removed in 0.4.0)
+            "delta_t_p10_minutes": band_min,
+            "delta_t_p90_minutes": band_max,
+            "delta_t_ci_human": self.tempo_band_human,
             "telemetry_confidence": self.telemetry_confidence,
             "kev_ransomware": self.kev_ransomware,
             "rho": round(self.rho, 3),
@@ -233,12 +290,22 @@ class OODATempoMetrics:
             "summary": self.summary,
         }
         if self.p_breach_14d_unmitigated is not None:
+            p_unmit = round(self.p_breach_14d_unmitigated, 5)
+            p_pre = round(self.p_breach_pre_guardrail or 0.0, 5)
+            p_guard = round(self.p_breach_14d_guarded or 0.0, 5)
+            rel_red = round(self.relative_14d_risk_reduction or 0.0, 4)
             out["survival"] = {
                 "lambda_per_day": round(self.lambda_per_day, 6) if self.lambda_per_day is not None else None,
-                "p_breach_14d_unmitigated": round(self.p_breach_14d_unmitigated, 5),
-                "p_breach_pre_guardrail": round(self.p_breach_pre_guardrail or 0.0, 5),
-                "p_breach_14d_guarded": round(self.p_breach_14d_guarded or 0.0, 5),
-                "relative_14d_risk_reduction": round(self.relative_14d_risk_reduction or 0.0, 4),
+                "p_exploitation_activity_14d_unmitigated": p_unmit,
+                "p_exploitation_activity_pre_guardrail": p_pre,
+                "p_exploitation_activity_14d_guarded": p_guard,
+                "modeled_14d_exposure_reduction": rel_red,
+                "assumption_note": "Constant-hazard FIRST EPSS population-level exploitation-activity prior; not an asset-specific breach probability.",
+                # Deprecated 0.3.x compatibility aliases (removed in 0.4.0)
+                "p_breach_14d_unmitigated": p_unmit,
+                "p_breach_pre_guardrail": p_pre,
+                "p_breach_14d_guarded": p_guard,
+                "relative_14d_risk_reduction": rel_red,
             }
         return out
 
@@ -298,13 +365,13 @@ def _interp_adversary_tau_a(
             break
 
     if kev_ransomware and accessibility >= 4:
-        tau_a = min(tau_a, 15.0)
+        tau_a = min(tau_a, _KEV_RANSOMWARE_CAP_MIN)
     elif kev_ransomware and accessibility == 3:
-        tau_a = min(tau_a, 30.0)
+        tau_a = min(tau_a, _KEV_ACTIVE_CAP_MIN)
     elif (in_kev or exploit_maturity == "A") and accessibility >= 4:
-        tau_a = min(tau_a, 30.0)
+        tau_a = min(tau_a, _KEV_ACTIVE_CAP_MIN)
     elif (has_poc or exploit_maturity == "P") and accessibility >= 4:
-        tau_a = min(tau_a, 120.0)
+        tau_a = min(tau_a, _POC_CAP_MIN)
 
     return round(tau_a, 1)
 
@@ -402,6 +469,7 @@ def compute_ooda_metrics(
             p_guarded = 1.0 - math.exp(-lambda_per_min * eff_min)
             rel_red = ((p_14d - p_guarded) / p_14d) if p_14d > 0 else 0.0
 
+    t_a_index = round((accessibility + vulnerability + recognizability) / 3.0, 2)
     return OODATempoMetrics(
         tau_d_minutes=tau_d,
         tau_a_minutes=tau_a,
@@ -415,6 +483,7 @@ def compute_ooda_metrics(
         delta_t_p90_minutes=delta_t_p90,
         telemetry_confidence=conf_norm if conf_norm in _CONFIDENCE_SPREAD else "medium",
         kev_ransomware=bool(kev_ransomware),
+        adversary_tempo_index=t_a_index,
         lambda_per_day=lambda_per_day,
         p_breach_14d_unmitigated=p_14d,
         p_breach_pre_guardrail=p_pre,
@@ -539,6 +608,17 @@ class CarverVScore:
         )
 
     @property
+    def readiness_advisory(self) -> Optional[str]:
+        """Secondary readiness advisory (never overrides primary SSVC remediation action)."""
+        if not self.pre_exploit_tempo_deficit:
+            return None
+        return (
+            "READINESS ADVISORY — PRE-EXPLOIT TEMPO DEFICIT (ρ<=0.25x on reachable MT:1-2 asset): "
+            "Primary SSVC action still governs patch scheduling; consider staging an 80% guardrail "
+            "or CI automation proactively before a public PoC emerges."
+        )
+
+    @property
     def priority_tier(self) -> str:
         ssvc = self.ssvc_decision
         if ssvc == "ACT":
@@ -546,16 +626,12 @@ class CarverVScore:
         if ssvc == "ATTEND":
             return "TIER-2: RAPID 80% GUARDRAIL (ATTEND)"
         if ssvc == "TRACK*":
-            if self.pre_exploit_tempo_deficit:
-                return "TIER-3!: SPRINT PATCH + PRE-EXPLOIT TEMPO DEFICIT (TRACK*)"
             return "TIER-3: SCHEDULED SPRINT PATCH (TRACK*)"
-        if self.pre_exploit_tempo_deficit:
-            return "TIER-4!: PRE-EXPLOIT TEMPO DEFICIT — STAGE GUARDRAIL (TRACK)"
         return "TIER-4: BACKLOG / BATCH HARDENING (TRACK)"
 
     @property
     def operational_dispatch(self) -> str:
-        """2D Threat x Mitigation Tempo dispatch action (SSVC x MT)."""
+        """Primary remediation dispatch driven unambiguously by SSVC x MT (secondary readiness surfaced via readiness_advisory)."""
         ssvc = self.ssvc_decision
         mt = self.mitigation_tempo.score
         if ssvc == "ACT":
@@ -577,11 +653,7 @@ class CarverVScore:
         if ssvc == "TRACK*":
             if mt == 5:
                 return "OPPORTUNISTIC 15m GUARDRAIL RECOMMENDED; FULL PATCH NEXT SPRINT (<14d)"
-            if self.pre_exploit_tempo_deficit:
-                return "PRE-EXPLOIT TEMPO DEFICIT: STAGE COMPENSATING GUARDRAIL NOW; SCHEDULE FIX IN CURRENT SPRINT (<14d)"
             return "SCHEDULE FIX IN CURRENT SPRINT (<14d)"
-        if self.pre_exploit_tempo_deficit:
-            return "PRE-EXPLOIT TEMPO DEFICIT (ρ<=0.25x): STAGE 80% GUARDRAIL / AUTOMATE CI BEFORE POC DROPS; PATCH <30d"
         return "QUEUE IN STANDARD HARDENING BACKLOG (<30-90d)"
 
     @property

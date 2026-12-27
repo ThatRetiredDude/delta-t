@@ -27,13 +27,13 @@ delta-t --version
 **macOS, Linux & Windows (`uv` / `pipx` / `pip` from GitHub Release — no `git` required):**
 ```bash
 # Isolated install with uv (creates native `delta-t` / `delta-t.exe` shim):
-uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl
+uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.3/delta_t-0.3.3-py3-none-any.whl
 
 # Or with pipx:
-pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl
+pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.3/delta_t-0.3.3-py3-none-any.whl
 
 # Or directly with pip:
-python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl
+python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.3/delta_t-0.3.3-py3-none-any.whl
 ```
 
 **From Source (Contributors / `dev` Branch):**
@@ -75,7 +75,7 @@ What you get back immediately:
 
 ## 1.3 Bugcrowd VRT & Raw CWE + CVSS Triage (0-Day / Pentest Mode)
 
-Before a CVE even exists, third-party bug-bounty triagers and AppSec engineers can score brand-new submissions using **CVSS v4.0 / v3.1 / v3.0** vectors, numeric **CVSS Base Scores (`CBS`)**, and/or **Bugcrowd VRT** IDs (`P1`–`P5` or any of the `254` VRT taxonomy leaves/aliases like `idor`, `sqli`, `ssrf`, `rce`, `cswsh`, `open_redirect`):
+Before a CVE even exists, third-party bug-bounty triagers and AppSec engineers can score brand-new submissions using **CVSS v4.0 / v3.1 / v3.0** vectors, numeric **CVSS Base Scores (`CBS`)**, and/or **Bugcrowd VRT** IDs (`32` built-in CLI presets: `P1`–`P5` tiers plus `27` specific classes/aliases like `idor`, `sqli`, `ssrf`, `rce`, `cswsh`, `open_redirect`):
 
 ```bash
 # Score a pre-CVE pentest or bug-bounty finding with CVSS v4.0 + CWE:

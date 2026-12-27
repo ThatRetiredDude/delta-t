@@ -381,15 +381,15 @@ export function renderHomePage(origin) {
     <div class="trust-strip" id="trust-strip">
       <div class="stat-tile">
         <div class="stat-num" id="stat-ledger">428,094</div>
-        <div class="stat-lbl">Historical CVEs &amp; VRTs scored (1999–2026)</div>
+        <div class="stat-lbl">Historical CVEs &amp; VRTs indexed (1999–2026)</div>
       </div>
       <div class="stat-tile">
-        <div class="stat-num INSIDE">99.26%</div>
-        <div class="stat-lbl">Network CISA KEV recall (vs 38.95% for CVSS ≥ 9)</div>
+        <div class="stat-num INSIDE">36/36</div>
+        <div class="stat-lbl">Exact CISA SSVC v2.0.3 &amp; FIRST CVSS v4.0 parity</div>
       </div>
       <div class="stat-tile">
-        <div class="stat-num" style="color:var(--cyan);">99.97%</div>
-        <div class="stat-lbl">High-CVSS / low-EPSS noise compressed</div>
+        <div class="stat-num" style="color:var(--cyan);">207 / 32</div>
+        <div class="stat-lbl">CWE profiles &amp; built-in Bugcrowd VRT CLI presets</div>
       </div>
       <div class="stat-tile">
         <div class="stat-num" style="color:var(--amber);">0 deps</div>
@@ -421,10 +421,10 @@ export function renderHomePage(origin) {
       <div class="card vs-card" style="border-color:rgba(56,189,248,0.4);">
         <div class="card-title"><span>Warfighter Tempo (Δt + CARVER-V + CISA SSVC)</span></div>
         <ul class="vs-list">
-          <li><span class="vs-icon INSIDE">✓</span><span><strong>Catches 99.26% of network KEVs:</strong> Combines live CISA KEV, FIRST.org EPSS hazard rates (<code>λ_day</code>), and CWE weaponization speed to model real attacker clocks (<code>τ_A</code>).</span></li>
-          <li><span class="vs-icon INSIDE">✓</span><span><strong>99.97% noise compression:</strong> Automatically prunes <code>devDependencies</code> and unimported packages via AST inspection and compresses theoretical Paper Tigers to <code>TRACK</code>.</span></li>
-          <li><span class="vs-icon INSIDE">✓</span><span><strong>Inspects your actual guardrails:</strong> Verifies real CI test runners, AST tests, WAF/Ingress/IAM/feature flags (with anti-gaming checks) to compute your Mitigation Tempo (<code>MT:1–5</code>).</span></li>
-          <li><span class="vs-icon INSIDE">✓</span><span><strong>Ships an 80% containment action now:</strong> Quantifies the exact 14-day breach risk drop of deploying a fast guardrail today instead of waiting for a 100% patch.</span></li>
+          <li><span class="vs-icon INSIDE">✓</span><span><strong>Integrates live exploitation signals:</strong> Combines CISA KEV, FIRST.org EPSS hazard rates (<code>λ_day</code>), and CWE weaponization priors into an auditable ordinal attacker clock (<code>τ_A</code>).</span></li>
+          <li><span class="vs-icon INSIDE">✓</span><span><strong>Prunes dead noise deterministically:</strong> Strips test-only <code>devDependencies</code> and unimported packages via AST inspection and maps low-EPSS theoretical flaws to <code>TRACK</code>.</span></li>
+          <li><span class="vs-icon INSIDE">✓</span><span><strong>Inspects your actual guardrails:</strong> Verifies real CI test runners, AST tests, WAF/Ingress/IAM/feature flags (with anti-gaming checks) to estimate Mitigation Tempo (<code>MT:1–5</code>).</span></li>
+          <li><span class="vs-icon INSIDE">✓</span><span><strong>Surfaces an 80% containment option now:</strong> Models the 14-day EPSS exploitation-activity exposure drop of deploying a fast guardrail today instead of waiting for a full refactor.</span></li>
         </ul>
       </div>
     </div>

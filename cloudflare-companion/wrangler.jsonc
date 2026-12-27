@@ -12,9 +12,6 @@
   ],
   "compatibility_date": "2026-12-25",
   "compatibility_flags": ["nodejs_compat"],
-  "tail_consumers": [
-    { "service": "license-watcher" }
-  ],
   "observability": {
     "enabled": true,
     "logs": {
@@ -31,7 +28,7 @@
     "crons": ["0 */6 * * *"]
   },
   "vars": {
-    "APP_VERSION": "0.3.2",
+    "APP_VERSION": "0.3.3",
     "REPO_URL": "https://github.com/ThatRetiredDude/delta-t"
   },
   "d1_databases": [

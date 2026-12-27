@@ -1,0 +1,60 @@
+{
+  "manifest_version": 1,
+  "generated_at_utc": "2026-12-27T01:23:51Z",
+  "seed": 20261225,
+  "corpora_json": {
+    "path": "benchmarks/.cache/corpora.json",
+    "size_bytes": 2273018,
+    "sha256": "ddc79c715a1af13f2aba6c7d4f6727278a862a6e0871217badc05da2884ab24d"
+  },
+  "raw_snapshots": {
+    "cisa_kev.json": {
+      "size_bytes": 2012516,
+      "sha256": "a3f9e35384b410faf0a31248ec922163be10495022af76ba2086c2890a20ca4b"
+    },
+    "epss_map.json": {
+      "size_bytes": 239430,
+      "sha256": "3c1cc837eb8f2ba8bca54e9561a4c61e11605f3bec3fe400efbb5b70a12c0d3e"
+    },
+    "ghsa_v40.json": {
+      "size_bytes": 433551,
+      "sha256": "5e260e1de872b2a99eb29cd7ddb161ef216fade6f157dae26f9c7b463f5943d6"
+    },
+    "nvd_2017_a.json": {
+      "size_bytes": 8971811,
+      "sha256": "cbf92627e17166aa956535bdf900dfab1e1be4b575fa96fb94f69fc47eb17cc9"
+    },
+    "nvd_2018_a.json": {
+      "size_bytes": 7786032,
+      "sha256": "76b6d375cd0f9c6b4819f5cbf5561e642e63e630364cc4189940ea6da3cc406c"
+    },
+    "nvd_2023_a.json": {
+      "size_bytes": 10179193,
+      "sha256": "25d03d8380a4900a9910bbf7be8030a18375824f8eee4205ab9a6312a662d861"
+    },
+    "nvd_2024_a.json": {
+      "size_bytes": 10988298,
+      "sha256": "040f39da1384576546346c50c6ee227a99393fb9627d82b1c9fb53854293e124"
+    },
+    "nvd_has_kev_0.json": {
+      "size_bytes": 20322161,
+      "sha256": "3888c5a28ae686c47b3aeb73b810e31e19027aebc8b9c63fa1ce167a96abd16d"
+    },
+    "vrt_cvss3.json": {
+      "size_bytes": 46722,
+      "sha256": "4bd5d01670fd3564d2c576bea7e1bfc8c433624017c9897b425f2355229906a0"
+    },
+    "vrt_cvss4.json": {
+      "size_bytes": 88962,
+      "sha256": "2419a5c228fb42a5ca7ac2bf80ab535f93111d9e9f69723df74708382a481d70"
+    },
+    "vrt_cwe.json": {
+      "size_bytes": 28482,
+      "sha256": "3de912588d845cd57e49dca40e3273b13290c3775b1d6e69b6787efb342ff364"
+    },
+    "vrt_taxonomy.json": {
+      "size_bytes": 105483,
+      "sha256": "de0ef852121210635be0f1571160d78253e51136fedd0cc92d5635804682a821"
+    }
+  }
+}

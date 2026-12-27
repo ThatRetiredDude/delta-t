@@ -168,6 +168,7 @@ class AutoAssessment:
                 "gov_cisa_ssvc_decision": cv.ssvc_decision,
                 "ssvc_decision_tree": cv.ssvc_inputs.to_dict(),
                 "pre_exploit_tempo_deficit": cv.pre_exploit_tempo_deficit,
+                "readiness_advisory": cv.readiness_advisory,
                 "operational_dispatch": cv.operational_dispatch,
                 "recommended_sla": cv.bod_22_01_sla,
                 "ooda_tempo_status": cv.ooda_advantage,

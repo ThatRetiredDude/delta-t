@@ -94,20 +94,21 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
         f" Repo Telemetry       : {traffic_line} ({tel.traffic_source})",
         f" Weakness & CVSS      : {res.cwe.cwe_id} ({res.cwe.name}) | {cvss_desc}{adv_str}",
         "------------------------------------------------------------------------------",
-        " [Δt — DEFENDER vs. ATTACKER TIME MARGIN (Δt = τ_A − τ_D)]:",
-        f"   Clock Margin (Δt)   : {cv.ooda.delta_t_human}  {cv.ooda.delta_t_ci_human}  (τ_A={cv.ooda.tau_a_human} vs. τ_D={cv.ooda.tau_d_human})",
+        " [Δt — DEFENDER vs. ATTACKER TIME MARGIN (Δt = τ_A − τ_D, ordinal anchors)]:",
+        f"   Clock Margin (Δt)   : {cv.ooda.delta_t_human}  sensitivity band {cv.ooda.tempo_band_human}  (τ_A={cv.ooda.tau_a_human} vs. τ_D={cv.ooda.tau_d_human})",
+        f"   Ordinal Inputs      : T_A={cv.ooda.adversary_tempo_index:.2f}/5 (mean of A={cv.accessibility}, V={cv.vulnerability}, Rz={cv.recognizability}) vs. MT:{mt.score}/5",
         f"   OODA Ratio (ρ)      : {cv.ooda.rho:.2f}x  (log10 ρ = {cv.ooda.log10_rho:+.2f}) — {cv.ooda.status}",
         f"   OODA Loop Status    : {cv.ooda.summary}",
     ]
-    if cv.ooda.p_breach_14d_unmitigated is not None:
+    if cv.ooda.p_exploitation_activity_14d_unmitigated is not None:
         lam_str = f"{cv.ooda.lambda_per_day:.4f}/d" if cv.ooda.lambda_per_day is not None else "∞ (EPSS=1.0)"
-        red_pct = (cv.ooda.relative_14d_risk_reduction or 0.0) * 100.0
+        red_pct = (cv.ooda.modeled_14d_exposure_reduction or 0.0) * 100.0
         red_str = f"-{red_pct:.1f}%" if red_pct >= 0.05 else "0.0%"
         lines.append(
-            f"   Survival (λ_A, η={cv.ooda.eta:.0%}) : λ_A={lam_str} | "
-            f"14d Breach: {(cv.ooda.p_breach_14d_unmitigated or 0)*100:.2f}% -> "
-            f"{(cv.ooda.p_breach_14d_guarded or 0)*100:.2f}% guarded "
-            f"({red_str} risk)"
+            f"   EPSS Prior (λ_A, η={cv.ooda.eta:.0%}) : λ_A={lam_str} | "
+            f"14d Exploit Activity (pop. prior): {(cv.ooda.p_exploitation_activity_14d_unmitigated or 0)*100:.2f}% -> "
+            f"{(cv.ooda.p_exploitation_activity_14d_guarded or 0)*100:.2f}% modeled guarded "
+            f"({red_str} exposure)"
         )
 
     lines.extend([
@@ -136,6 +137,10 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
             f"   Priority Tier       : {cv.priority_tier}",
             f"   Operational Dispatch: {cv.operational_dispatch}",
             f"   Target Tempo SLA    : {cv.bod_22_01_sla}",
+        ])
+        if cv.readiness_advisory:
+            lines.append(f"   Readiness Advisory  : {cv.readiness_advisory}")
+        lines.extend([
             "------------------------------------------------------------------------------",
             " [AUDITABLE AXIS BREAKDOWN]:",
         ])
@@ -187,11 +192,13 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
             f"| **Operational Dispatch** | {_escape_markdown_cell(cv.operational_dispatch)} |",
             f"| **Target SLA** | {_escape_markdown_cell(cv.bod_22_01_sla)} |",
         ])
-        if cv.ooda.p_breach_14d_unmitigated is not None:
-            red_pct = (cv.ooda.relative_14d_risk_reduction or 0.0) * 100.0
+        if cv.readiness_advisory:
+            rows.append(f"| **Readiness Advisory** | {_escape_markdown_cell(cv.readiness_advisory)} |")
+        if cv.ooda.p_exploitation_activity_14d_unmitigated is not None:
+            red_pct = (cv.ooda.modeled_14d_exposure_reduction or 0.0) * 100.0
             red_str = f"-{red_pct:.1f}%" if red_pct >= 0.05 else "0.0%"
             rows.append(
-                f"| **14d Exposure Risk (EPSS)** | `{(cv.ooda.p_breach_14d_unmitigated or 0)*100:.2f}%` unmitigated → `{(cv.ooda.p_breach_14d_guarded or 0)*100:.2f}%` with 80% guardrail (`{red_str}`) |"
+                f"| **14d Exploit Activity (EPSS pop. prior)** | `{(cv.ooda.p_exploitation_activity_14d_unmitigated or 0)*100:.2f}%` unmitigated → `{(cv.ooda.p_exploitation_activity_14d_guarded or 0)*100:.2f}%` modeled guarded (`{red_str}`) |"
             )
         rows.extend([
             "",

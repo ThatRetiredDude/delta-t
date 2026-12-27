@@ -1,0 +1,214 @@
+{
+  "benchmark_name": "delta_t_prospective_temporal_split_structural_only",
+  "generated_at_utc": "2026-12-27T01:24:29Z",
+  "cutoff_date": "2024-01-01",
+  "years_evaluated": [
+    2024,
+    2025,
+    2026
+  ],
+  "leakage_controls": {
+    "in_kev_supplied_to_scorer": false,
+    "has_poc_supplied_to_scorer": false,
+    "epss_supplied_to_scorer": false,
+    "cwe_priors_provenance": "Hand-authored 207-CWE domain priors (not statistically fitted to NVD/KEV corpus).",
+    "calibration_disclosure": "Zero/low-CIA clamp rules (R/V/E-CVSS-ZERO/LOW) were calibrated on the 280-case split (seed=20261225).",
+    "brier_score_omitted_reason": "CARVER-V and CVSS are ordinal/ranking scores, not calibrated probabilities."
+  },
+  "harness": {
+    "python_version": "3.15.2",
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "cpu_count": 8,
+    "workload": "Single-process offline assess_vulnerability() with precollected MT4_CI_SERVICE RepoTelemetry",
+    "evaluated_cves": 193457,
+    "errors": 0,
+    "elapsed_seconds": 16.71,
+    "assessments_per_sec_single_core": 11576.5
+  },
+  "population": {
+    "cves_published_ge_cutoff_with_cvss": 193457,
+    "subsequent_cisa_kevs": 643,
+    "base_rate_pct": 0.3324,
+    "structural_ssvc_act_or_attend_without_intel": 181,
+    "cvss_ge_9_count": 20201,
+    "cvss_ge_9_kev_hits": 296
+  },
+  "ranking_pr_auc": {
+    "delta_t_structural_carver": 0.00964,
+    "delta_t_structural_tempo": 0.0056,
+    "baseline_cvss_base": 0.01582
+  },
+  "equal_alert_volume_comparison": {
+    "top_1_pct": {
+      "delta_t_structural_carver": {
+        "alert_volume_k": 1935,
+        "alert_rate_pct": 1.0,
+        "tp": 37,
+        "fp": 1898,
+        "fn": 606,
+        "precision_pct": 1.912,
+        "recall_pct": 5.75,
+        "f1_pct": 2.87,
+        "fpr_pct": 0.98,
+        "fnr_pct": 94.25
+      },
+      "delta_t_structural_tempo": {
+        "alert_volume_k": 1935,
+        "alert_rate_pct": 1.0,
+        "tp": 7,
+        "fp": 1928,
+        "fn": 636,
+        "precision_pct": 0.362,
+        "recall_pct": 1.09,
+        "f1_pct": 0.543,
+        "fpr_pct": 1.0,
+        "fnr_pct": 98.91
+      },
+      "baseline_cvss_base": {
+        "alert_volume_k": 1935,
+        "alert_rate_pct": 1.0,
+        "tp": 66,
+        "fp": 1869,
+        "fn": 577,
+        "precision_pct": 3.411,
+        "recall_pct": 10.26,
+        "f1_pct": 5.12,
+        "fpr_pct": 0.97,
+        "fnr_pct": 89.74
+      }
+    },
+    "top_5_pct": {
+      "delta_t_structural_carver": {
+        "alert_volume_k": 9673,
+        "alert_rate_pct": 5.0,
+        "tp": 120,
+        "fp": 9553,
+        "fn": 523,
+        "precision_pct": 1.241,
+        "recall_pct": 18.66,
+        "f1_pct": 2.326,
+        "fpr_pct": 4.95,
+        "fnr_pct": 81.34
+      },
+      "delta_t_structural_tempo": {
+        "alert_volume_k": 9673,
+        "alert_rate_pct": 5.0,
+        "tp": 42,
+        "fp": 9631,
+        "fn": 601,
+        "precision_pct": 0.434,
+        "recall_pct": 6.53,
+        "f1_pct": 0.814,
+        "fpr_pct": 4.99,
+        "fnr_pct": 93.47
+      },
+      "baseline_cvss_base": {
+        "alert_volume_k": 9673,
+        "alert_rate_pct": 5.0,
+        "tp": 167,
+        "fp": 9506,
+        "fn": 476,
+        "precision_pct": 1.726,
+        "recall_pct": 25.97,
+        "f1_pct": 3.238,
+        "fpr_pct": 4.93,
+        "fnr_pct": 74.03
+      }
+    },
+    "top_10_pct": {
+      "delta_t_structural_carver": {
+        "alert_volume_k": 19346,
+        "alert_rate_pct": 10.0,
+        "tp": 231,
+        "fp": 19115,
+        "fn": 412,
+        "precision_pct": 1.194,
+        "recall_pct": 35.93,
+        "f1_pct": 2.311,
+        "fpr_pct": 9.91,
+        "fnr_pct": 64.07
+      },
+      "delta_t_structural_tempo": {
+        "alert_volume_k": 19346,
+        "alert_rate_pct": 10.0,
+        "tp": 85,
+        "fp": 19261,
+        "fn": 558,
+        "precision_pct": 0.439,
+        "recall_pct": 13.22,
+        "f1_pct": 0.85,
+        "fpr_pct": 9.99,
+        "fnr_pct": 86.78
+      },
+      "baseline_cvss_base": {
+        "alert_volume_k": 19346,
+        "alert_rate_pct": 10.0,
+        "tp": 282,
+        "fp": 19064,
+        "fn": 361,
+        "precision_pct": 1.458,
+        "recall_pct": 43.86,
+        "f1_pct": 2.822,
+        "fpr_pct": 9.89,
+        "fnr_pct": 56.14
+      }
+    },
+    "matched_cvss_ge_9_volume": {
+      "delta_t_structural_carver": {
+        "alert_volume_k": 20201,
+        "alert_rate_pct": 10.44,
+        "tp": 233,
+        "fp": 19968,
+        "fn": 410,
+        "precision_pct": 1.153,
+        "recall_pct": 36.24,
+        "f1_pct": 2.236,
+        "fpr_pct": 10.36,
+        "fnr_pct": 63.76
+      },
+      "delta_t_structural_tempo": {
+        "alert_volume_k": 20201,
+        "alert_rate_pct": 10.44,
+        "tp": 87,
+        "fp": 20114,
+        "fn": 556,
+        "precision_pct": 0.431,
+        "recall_pct": 13.53,
+        "f1_pct": 0.835,
+        "fpr_pct": 10.43,
+        "fnr_pct": 86.47
+      },
+      "baseline_cvss_base": {
+        "alert_volume_k": 20201,
+        "alert_rate_pct": 10.44,
+        "tp": 296,
+        "fp": 19905,
+        "fn": 347,
+        "precision_pct": 1.465,
+        "recall_pct": 46.03,
+        "f1_pct": 2.84,
+        "fpr_pct": 10.32,
+        "fnr_pct": 53.97
+      }
+    }
+  },
+  "source_files": {
+    "cisa_kev.json": {
+      "sha256": "a3f9e35384b410faf0a31248ec922163be10495022af76ba2086c2890a20ca4b",
+      "catalog_version": "2026.12.23",
+      "date_released": "2026-12-23T17:48:01.4745Z"
+    },
+    "nvdcve-2.0-2024.json.gz": {
+      "sha256": "ff8f79dccfce396e2a5187ca4d5f4286bb086b3a638e8d5a1336d7771858bdb7",
+      "size_bytes": 25231453
+    },
+    "nvdcve-2.0-2025.json.gz": {
+      "sha256": "9bacd326f5868e0572ba79963281db1a3cadabcbff8c91000da5c4c9aa30c939",
+      "size_bytes": 25996017
+    },
+    "nvdcve-2.0-2026.json.gz": {
+      "sha256": "4d504d48cad0e8af6056875b516d17dbb8ed9f433d5dba067dacb5afde6aa5ed",
+      "size_bytes": 58604459
+    }
+  }
+}

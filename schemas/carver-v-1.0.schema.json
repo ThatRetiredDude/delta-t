@@ -197,11 +197,15 @@
         "tau_d_human": { "type": "string" },
         "tau_a_minutes": { "type": "number", "exclusiveMinimum": 0 },
         "tau_a_human": { "type": "string" },
+        "adversary_tempo_index": { "type": "number", "minimum": 1.0, "maximum": 5.0 },
         "delta_t_minutes": { "type": "number" },
         "delta_t_human": { "type": "string" },
-        "delta_t_p10_minutes": { "type": "number" },
-        "delta_t_p90_minutes": { "type": "number" },
-        "delta_t_ci_human": { "type": "string" },
+        "tempo_band_min_minutes": { "type": "number" },
+        "tempo_band_max_minutes": { "type": "number" },
+        "tempo_band_human": { "type": "string" },
+        "delta_t_p10_minutes": { "type": "number", "deprecated": true },
+        "delta_t_p90_minutes": { "type": "number", "deprecated": true },
+        "delta_t_ci_human": { "type": "string", "deprecated": true },
         "telemetry_confidence": { "type": "string", "enum": ["high", "medium", "low"] },
         "kev_ransomware": { "type": "boolean" },
         "rho": { "type": "number", "exclusiveMinimum": 0 },
@@ -213,17 +217,22 @@
           "type": "object",
           "required": [
             "lambda_per_day",
-            "p_breach_14d_unmitigated",
-            "p_breach_pre_guardrail",
-            "p_breach_14d_guarded",
-            "relative_14d_risk_reduction"
+            "p_exploitation_activity_14d_unmitigated",
+            "p_exploitation_activity_pre_guardrail",
+            "p_exploitation_activity_14d_guarded",
+            "modeled_14d_exposure_reduction"
           ],
           "properties": {
             "lambda_per_day": { "type": ["number", "null"], "minimum": 0 },
-            "p_breach_14d_unmitigated": { "type": "number", "minimum": 0, "maximum": 1 },
-            "p_breach_pre_guardrail": { "type": "number", "minimum": 0, "maximum": 1 },
-            "p_breach_14d_guarded": { "type": "number", "minimum": 0, "maximum": 1 },
-            "relative_14d_risk_reduction": { "type": "number", "minimum": 0, "maximum": 1 }
+            "p_exploitation_activity_14d_unmitigated": { "type": "number", "minimum": 0, "maximum": 1 },
+            "p_exploitation_activity_pre_guardrail": { "type": "number", "minimum": 0, "maximum": 1 },
+            "p_exploitation_activity_14d_guarded": { "type": "number", "minimum": 0, "maximum": 1 },
+            "modeled_14d_exposure_reduction": { "type": "number", "minimum": 0, "maximum": 1 },
+            "assumption_note": { "type": "string" },
+            "p_breach_14d_unmitigated": { "type": "number", "minimum": 0, "maximum": 1, "deprecated": true },
+            "p_breach_pre_guardrail": { "type": "number", "minimum": 0, "maximum": 1, "deprecated": true },
+            "p_breach_14d_guarded": { "type": "number", "minimum": 0, "maximum": 1, "deprecated": true },
+            "relative_14d_risk_reduction": { "type": "number", "minimum": 0, "maximum": 1, "deprecated": true }
           }
         }
       }
