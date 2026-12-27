@@ -32,10 +32,10 @@
 - **Effect (`E`, `1–5`):** Operational blast radius across services, downstream consumers, or crossed trust boundaries → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
 - **Effort Level (`--llm-effort`):** Unified reasoning control (`auto|none|low|medium|high|max`) across OpenAI, Anthropic, DeepSeek, and Gemini → [§3.7](03-Fusion-Center-and-BYO-LLM.md#37-deepseek-deepseek-chat--deepseek-reasoner--reasoning-effort---llm-effort)
 - **EPSS & Hazard Rate ($\lambda_{\text{day}}$):** FIRST.org 30-day population exploitation-activity probability transformed into a constant-hazard prior (not an asset-specific breach probability) → [§2.2](02-Math-and-CARVER-V-Engine.md#22-constant-hazard-epss-exploitation-activity-prior--modeled-exposure-reduction)
-- **Eta ($\eta = 0.80$):** Containment guardrail hazard-reduction efficacy (`80%`, customizable via `.delta-t.toml`) → [§2.2](02-Math-and-CARVER-V-Engine.md#22-constant-hazard-epss-exploitation-activity-prior--modeled-exposure-reduction)
+- **Eta ($\eta \in [0, 1]$, default `0.80`):** Fractional post-guardrail hazard-reduction factor applied to $\lambda_{\min}$ for $t > \tau_D$ (residual hazard $(1 - \eta)\lambda_{\min}$; default `0.80` modeling assumption, customizable via `--eta` or explicit `--config`) → [§2.2](02-Math-and-CARVER-V-Engine.md#22-constant-hazard-epss-exploitation-activity-prior--modeled-exposure-reduction)
 - **Fusion Center (`ingest`, `fuse`, `ledger`):** Local SQLite multi-submission ledger and LLM-gated chain synthesizer → [Chapter 03](03-Fusion-Center-and-BYO-LLM.md)
 - **Guardrail Classes:** `edge-waf`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`, `rate-limit`, `code-rebuild-only` → [§2.7](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--32-bugcrowd-vrt-cli-presets)
-- **Mitigation Tempo (`MT:1–5`, $\tau_D$) & `mt_evidence_level`:** Repository speed to ship an 80% containment guardrail (`15m` to `30d`, customizable via `--tau-d-minutes` / `.delta-t.toml`) paired with 5-tier evidence provenance (`inferred_default` → `effectiveness_measured`) → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
+- **Mitigation Tempo (`MT:1–5`, $\tau_D$) & `mt_evidence_level`:** Repository speed to ship an 80% containment guardrail (`15m` to `30d`, customizable via `--tau-d-minutes >= 1.0` or explicit `--config`) paired with canonical 5-tier evidence provenance (`static` | `configured` | `tested` | `operational-measured` | `effectiveness-verified`) and optional `--mt-evidence-ref` → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
 - **OODA Status (`INSIDE`, `CONTESTED`, `BEHIND`):** Tempo dominance regime from $\rho = \tau_A / \tau_D$ → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
 - **Pre-Exploit Tempo Deficit & Sensitivity Band (`tempo_band`):** Deterministic telemetry-completeness spread (`±25%/40%/60%`) plus secondary `readiness_advisory` for reachable `MT:1–2` repos that are `TRACK` today but `BEHIND` once a PoC drops → [§2.3](02-Math-and-CARVER-V-Engine.md#23-deterministic-sensitivity-bands-tempo_band--pre-exploit-tempo-deficit)
 - **Reachability Pruning:** Automatic `devDependency` and unimported package dampening in `delta-t batch` → [§4.4](04-CI-CD-Batch-and-Cloudflare-Companion.md#44-multi-scanner-batch-ingestion--devdependency-reachability-pruning)
@@ -66,13 +66,17 @@
 | `--data` | `auto\|secrets-pii\|regulated\|standard\|public` | Data classification processed by target |
 | `--epss` | `0.0..1.0` | Explicit FIRST EPSS 30-day probability override |
 | `--kev` / `--ransomware` | flag | Confirm CISA KEV listing / KEV ransomware campaign use |
-| `--poc` / `--waf` | flag | Confirm public/verified PoC / confirm edge WAF or feature-flag guardrail (`configured_verified`) |
-| `--ssvc-role` | `coordinator\|deployer` | Select vendored 36-row CISA Coordinator (default) or 72-row CERT/CC Deployer tree |
+| `--poc` / `--waf` | flag | Confirm public/verified PoC / confirm edge WAF or feature-flag guardrail (`configured`) |
+| `--ssvc-role` | `coordinator\|deployer` | Select vendored 36-row CISA Coordinator (default) or 72-row CERT/CC Deployer tree (explicit CLI flag overrides `--config`) |
 | `--safety-impact` | `auto\|none\|negligible\|minor\|marginal\|major\|critical\|catastrophic` | Explicit Safety Impact input for CERT/CC Deployer Human Impact composite |
+| `--mission-impact` | `auto\|degraded\|mef_support_crippled\|mef_failure\|mission_failure` | Explicit Mission Impact input for CERT/CC Deployer Human Impact composite (`assess` & `batch`) |
 | `--ssvc-exposure` | `auto\|small\|controlled\|open` | Explicit System Exposure override for CERT/CC Deployer tree |
-| `--tau-d-minutes` | positive float | Measured org defender containment latency in minutes (`operational_measured`) |
-| `--mt-evidence-level` | `auto\|inferred_default\|static_primitive\|configured_verified\|operational_measured\|effectiveness_measured` | Explicit 5-tier Mitigation Tempo evidence provenance tag |
-| `--config` | file path | Explicit `.delta-t.toml` config path (auto-discovers repo-root `.delta-t.toml` if omitted) |
+| `--strict-ssvc` | flag | Fail closed in Deployer mode if `safety_impact` or `mission_impact` relies on unverified `auto` defaults (`assess` & `batch`) |
+| `--tau-d-minutes` | float (`1.0..525600.0`) | Measured org defender containment latency in minutes (`operational-measured` when backed by `--mt-evidence-ref`, else `configured`) |
+| `--mt-evidence-level` | `static\|configured\|tested\|operational-measured\|effectiveness-verified` | Explicit canonical 5-tier Mitigation Tempo evidence provenance tag (`effectiveness-verified` requires explicit `--eta` + `--mt-evidence-ref`) |
+| `--mt-evidence-ref` | string (`<= 256` chars) | Evidence artifact reference (runbook, ticket, benchmark ID) supporting `operational-measured` or `effectiveness-verified` (`assess` & `batch`) |
+| `--eta` | float (`0.0..1.0`) | Explicit post-guardrail hazard-reduction factor $\eta$ (default assumed `0.80`; required for `effectiveness-verified`, `assess` & `batch`) |
+| `--config` | file path | Explicit opt-in `.delta-t.toml` config path (**never** auto-loaded from untrusted scanned repos; explicit CLI flags always take precedence) |
 | `--kev-file` | file path | Local CISA KEV JSON catalog for `--offline` enclaves |
 | `--intel-mirror` | base URL | Opt-in Cloudflare D1 mirror URL for 1-round-trip KEV+EPSS lookup |
 | `--telemetry` | flag (`assess` only) | Opt-in anonymous zero-PII CWE/MT calibration ping (off by default) |

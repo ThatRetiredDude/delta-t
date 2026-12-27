@@ -1,10 +1,10 @@
-# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.4.1`)
+# Δt / CARVER-V/MT Specification (`v1.1-draft`, pre-release `0.4.2`)
 
-**Status:** Pre-Beta Draft Specification (`carver-v/1.0-draft`)
+**Status:** Pre-Beta Draft Specification (`carver-v/1.1-draft`)
 **Author:** ThatRetiredDude
 **License:** Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
-**Reference Implementation:** `delta-t` (`0.4.1`, zero-dependency Python stdlib)
-**JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
+**Reference Implementation:** `delta-t` (`0.4.2`, zero-dependency Python stdlib)
+**JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json) (`schema_version = "carver-v/1.1-draft"`)
 
 ---
 
@@ -82,8 +82,10 @@ All operational tempo math operates in **minutes** mapped onto hand-authored ord
 
 > **Model Provenance & Non-Stopwatch Disclosure:** `MT_TAU_D_MINUTES` and `_ADVERSARY_LADDER` are **hand-authored ordinal operational anchors**, NOT empirically fitted distributions of real-world exploitation or remediation times. Across all discrete `(A, V, Rz)` inputs and KEV/Ransomware/PoC overrides, the model produces exactly **`18` distinct `τ_A` values** (`14` without threat-intel overrides) and **`86` distinct `Δt` values** (`67` without overrides). `Δt` is an auditable ordinal tempo comparison rendered in human-readable time units — CLI and JSON outputs expose `adversary_tempo_index` (`T_A = mean(A, V, Rz)`) alongside `MT` so operators see the underlying ordinal inputs directly.
 
-### 4.1 Defender Time Constant ($\tau_D$), 5-Tier Evidence Hierarchy & Org Calibration
-Mitigation Tempo (`MT`, `1`–`5`) maps deterministically to the estimated time to deploy an **$\eta = 0.80$ (80%) containment guardrail** (default ordinal anchor ladder, customizable per organization via `.delta-t.toml` `[tempo]` or `--tau-d-minutes`):
+### 4.1 Defender Time Constant ($\tau_D$), 5-Tier Evidence Hierarchy & Explicit Org Calibration
+Mitigation Tempo (`MT`, `1`–`5`) maps deterministically to the estimated time to deploy an **$\eta = 0.80$ (80%) assumed containment guardrail** (default ordinal anchor ladder, customizable per organization via explicit `--config <path>` `.delta-t.toml` `[tempo]` or `--tau-d-minutes`, subject to the hard floor `1.0 <= tau_d_minutes <= 525600.0`):
+
+> **Configuration Security Rule (No Untrusted Auto-Discovery):** Implementations MUST **NEVER** auto-load `.delta-t.toml` from a scanned target repository. Configuration overrides apply **only** when explicitly passed via `--config <path>` (or `config_path` in the Python API), explicit CLI / API / GitHub Action arguments ALWAYS override values from `--config`, and any active overrides MUST be surfaced transparently in `config_applied` (`{"source_path": ..., "overrides": {...}}`).
 
 | `MT` | Tier | Default $\tau_D$ (minutes) | Operational Meaning |
 | :---: | :--- | :---: | :--- |
@@ -93,12 +95,12 @@ Mitigation Tempo (`MT`, `1`–`5`) maps deterministically to the estimated time 
 | **`2`** | Heavy | `14,400` (10d) | Multi-service dependency bump or coordinated schema migration |
 | **`1`** | Architectural | `43,200` (30d+) | Protocol, firmware, or hardware redesign |
 
-Because static code inspection cannot prove production containment effectiveness, every assessment reports an explicit 5-tier **`mt_evidence_level`** (`carver_v.mitigation_tempo.mt_evidence_level`):
-1. `inferred_default` — No verified repo CI/guardrail primitives or measured override (default fallback).
-2. `static_primitive` — Code/AST/workflow primitives detected statically (e.g., CI test runner, WAF/feature-flag config). Static inspection alone never exceeds `static_primitive`.
-3. `configured_verified` — Operator confirmed a CWE-relevant guardrail is configured on the affected path (`--waf` or `--mt-evidence-level configured_verified`).
-4. `operational_measured` — Operator supplied empirically measured org deployment latency (`--tau-d-minutes` or `.delta-t.toml` `[tempo].tau_d_ladder` / `tau_d_minutes`).
-5. `effectiveness_measured` — Operator supplied measured deployment latency **and** measured containment effectiveness (`eta` via `.delta-t.toml` or `--mt-evidence-level effectiveness_measured`).
+Because static code inspection cannot prove production containment effectiveness, every assessment reports an explicit canonical 5-tier **`mt_evidence_level`** (`standalone_mitigation_tempo.evidence_level`, paired with optional `standalone_mitigation_tempo.evidence_ref` via `--mt-evidence-ref` and echoed in `inputs.extra_factors.mt_evidence_level`):
+1. `static` — Static repository / AST / workflow inspection or default ordinal anchors. Pure static inspection (even with CI workflows, generic unit tests, and matched guardrail primitives) MUST cap at `static`.
+2. `configured` — Operator explicitly confirmed a guardrail on the affected path (`--waf`) or supplied an unreferenced timing override (`--tau-d-minutes` / `tau_d_ladder` without `--mt-evidence-ref`).
+3. `tested` — Operator declared that containment guardrail deployment/failover has been actively tested (`--mt-evidence-level tested`).
+4. `operational-measured` — Operator supplied empirically measured org deployment latency (`--tau-d-minutes >= 1.0` or explicit `--config` `[tempo].tau_d_ladder` / `tau_d_minutes`) backed by an evidence reference (`--mt-evidence-ref` / `mt_evidence_ref`).
+5. `effectiveness-verified` — Operator supplied measured deployment latency, an explicit containment efficacy parameter (`--eta` or `[tempo].eta`, NOT the default `0.80` fallback), **and** a non-empty evidence reference (`--mt-evidence-ref` / `mt_evidence_ref`). Implementations MUST fail closed (`ValueError`) if `effectiveness-verified` is requested without both explicit `eta` and `mt_evidence_ref`.
 
 ### 4.2 Adversary Time Constant ($\tau_A$)
 Adversary tempo $T_A = (A + V + R_z) / 3 \in [1.0, 5.0]$ (bounded when physical/air-gapped $A = 1$ caps $T_A \le 2.0$, or $\le 3.0$ under confirmed active exploitation; local $A = 2$ caps $T_A \le 2.8$, or $\le 3.5$ if active) is interpolated log-linearly across the matching minute ladder:
@@ -118,15 +120,17 @@ $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
 - **$0.67 \le \rho < 1.5$ (`CONTESTED`)**: Tempo parity; deploy 80% guardrail immediately.
 - **$\rho < 0.67$ (`BEHIND`)**: Adversary operates inside the defender's loop; automate guardrails or isolate immediately.
 
-### 4.4 Constant-Hazard EPSS Exploitation-Activity Prior ($\lambda_A$) & Modeled Exposure Reduction ($\eta$)
+### 4.4 Constant-Hazard EPSS Exploitation-Activity Prior ($\lambda_A$) & Guardrail Hazard-Reduction Factor ($\eta$)
 When FIRST.org `EPSS` ($p \in [0, 1]$, finite) over a 30-day horizon ($30\text{ d} = 43{,}200\text{ min}$) is available:
 $$\lambda_{\text{min}} = -\frac{\ln(1 - p)}{43{,}200\text{ min}} \qquad \lambda_{\text{day}} = 1{,}440 \cdot \lambda_{\text{min}} = -\frac{\ln(1 - p)}{30\text{ d}}$$
 JSON payloads report `survival.lambda_per_day` ($\text{day}^{-1}$). At the analytic boundary $p = 1.0$, $\lambda_A \to \infty$ (`lambda_per_day = null`), $P_{14\text{d}} = P_{\text{pre}} = P_{\text{guarded}} = 1.0$, and `modeled_14d_exposure_reduction = 0.0`.
 
+**Exact Definition of $\eta$ (`--eta`, default `0.80`):** $\eta \in [0.0, 1.0]$ is the **fractional post-guardrail hazard reduction factor** applied to the constant-hazard rate $\lambda_{\text{min}}$ after guardrail deployment ($t > \tau_D$). For $t \le \tau_D$, the modeled hazard rate is $\lambda_{\text{min}}$; for $t > \tau_D$, the residual modeled hazard rate is $(1 - \eta)\lambda_{\text{min}}$ ($\eta = 0.0$ denotes zero hazard reduction; $\eta = 1.0$ denotes complete elimination of modeled post-guardrail exposure). The default $\eta = 0.80$ is a transparent modeling baseline assumption (NOT an empirically verified guarantee) unless the operator supplies an explicit measured `--eta` + `--mt-evidence-ref` under `mt_evidence_level = "effectiveness-verified"`.
+
 Over a 14-day CISA BOD 22-01 baseline window ($\tau_{\text{full}} = 20{,}160$ minutes):
 - Unmitigated 14-day exploitation-activity prior: $P_{14\text{d}} = 1 - e^{-\lambda_{\text{min}} \tau_{\text{full}}}$ (`p_exploitation_activity_14d_unmitigated`).
 - Pre-guardrail exposure prior (clamped to the 14-day window): $P_{\text{pre}} = 1 - e^{-\lambda_{\text{min}} \min(\tau_D, \tau_{\text{full}})}$ (`p_exploitation_activity_pre_guardrail`).
-- Deploying an assumed $\eta = 0.80$ containment guardrail at $\tau_D$ yields piecewise-constant hazard exposure (`p_exploitation_activity_14d_guarded`):
+- Deploying a containment guardrail with hazard-reduction factor $\eta$ at $\tau_D$ yields piecewise-constant hazard exposure (`p_exploitation_activity_14d_guarded`):
 $$P_{\text{guarded}} = 1 - \exp\!\Big(-\lambda_{\text{min}} \big[\min(\tau_D, \tau_{\text{full}}) + (1 - \eta)\max(0, \tau_{\text{full}} - \tau_D)\big]\Big)$$
 - Modeled 14-day exposure reduction: `modeled_14d_exposure_reduction` $= (P_{14\text{d}} - P_{\text{guarded}}) / P_{14\text{d}}$. *(Deprecated `0.3.x` `p_breach_*` / `relative_14d_risk_reduction` aliases were removed in `v0.4.0`.)*
 
@@ -161,30 +165,41 @@ Every axis is scored `1–5` (raw sum $\Sigma \in [6, 30]$, normalized index $10
 
 Instead of linear sum cutoffs, `delta-t` evaluates authentic SSVC decision tables vendored directly from the MIT (SEI)-licensed `CERTCC/SSVC` `data/json/decision_tables/` corpus at pinned commit `d65fa668eb51c63a090b2b2c4dfa975338b2475a` (see [`NOTICE`](NOTICE) and `tests/fixtures/ssvc/`). Every cell of all three tables is verified against the vendored JSON in CI (`tests/test_v034_ssvc_and_sync.py`).
 
-### 6.1 CISA Coordinator / Federal Tree (`--ssvc-role coordinator`, default — 36 rows)
+### 6.1 Role-Neutral Output Fields & Per-Factor `input_provenance` (`carver-v/1.1-draft`)
+Every assessment JSON payload MUST separate role-neutral SSVC decisions from CISA-Coordinator-specific fields:
+- `carver_v.ssvc_decision` *(always populated)*: Role-neutral SSVC decision (`ACT | ATTEND | TRACK* | TRACK` for `coordinator`; `IMMEDIATE | OUT-OF-CYCLE | SCHEDULED | DEFER` for `deployer`).
+- `carver_v.gov_cisa_ssvc_decision`: Strictly populated with `ACT | ATTEND | TRACK* | TRACK` when `ssvc_role == "coordinator"`, and strictly **`null`** when `ssvc_role == "deployer"` (CERT/CC Deployer verbs MUST NEVER be emitted under `gov_cisa_ssvc_decision`).
+- `carver_v.ssvc_decision_tree.input_provenance`: Per-factor provenance object recording how each SSVC decision point was derived:
+  - Coordinator keys: `exploitation_source` (`cisa_kev | cvss_exploit_maturity | confirmed_poc | epss_inferred | default_none`), `automatable_source` (`cvss4_au | carver_inferred`), `technical_impact_source` (`cvss_cia_inferred | carver_inferred`), `mission_wellbeing_source` (`mission_tier_inferred | cvss4_safety_inferred | carver_c_inferred`).
+  - Deployer keys: `exploitation_source`, `exposure_source` (`operator_explicit | system_exposure_flag | cvss_av_inferred | default_open`), `automatable_source`, `safety_impact_source` (`operator_explicit | cvss4_safety_assumed_critical | default_negligible_unverified`), `mission_impact_source` (`operator_explicit | mission_tier_inferred | carver_c_inferred`), and `human_impact_source` (`certcc_human_impact_1_0_0`).
+  - Whenever FIRST EPSS thresholds (`>= 0.70` → `active`, `>= 0.15` → `poc`) drive `exploitation`, `exploitation_source = "epss_inferred"` MUST be emitted alongside an explicit audit entry clarifying that EPSS is a population exploitation-activity prior rather than confirmed active exploitation or PoC.
+
+### 6.2 CISA Coordinator / Federal Tree (`--ssvc-role coordinator`, default — 36 rows)
 Source: `cisa_coordinator_2_0_3.json` (`ACT` | `ATTEND` | `TRACK*` | `TRACK`) across 4 decision points:
-- **Exploitation (`active` | `poc` | `none`):** `active` = CISA KEV, `CVSS E:A`, or `EPSS >= 0.70`; `poc` = confirmed PoC, `CVSS E:P`, or `EPSS >= 0.15`; else `none`.
-- **Automatable (`yes` | `no`):** Explicit `CVSS 4.0 AU:Y/N`, else `yes` iff `A >= 4`, `V >= 4`, `Rz >= 4`.
+- **Exploitation (`active` | `poc` | `none`):** `active` = CISA KEV (`cisa_kev`), `CVSS E:A` (`cvss_exploit_maturity`), or `EPSS >= 0.70` (`epss_inferred`); `poc` = confirmed PoC (`confirmed_poc`), `CVSS E:P` (`cvss_exploit_maturity`), or `EPSS >= 0.15` (`epss_inferred`); else `none` (`default_none`).
+- **Automatable (`yes` | `no`):** Explicit `CVSS 4.0 AU:Y/N` (`cvss4_au`), else `yes` iff `A >= 4`, `V >= 4`, `Rz >= 4` (`carver_inferred`).
 - **Technical Impact (`total` | `partial`):** `total` = (`C:H` & `I:H`), high-impact scope/subsequent change (`CVSS 3.x S:C` with `C:H` or `I:H`, or `CVSS 4.0 SC:H`, `SI:H`, `MSI:S`, or `MSA:S`), `R >= 5`, or (`E >= 5` & `R >= 4`). Minor client-side `S:C/C:L/I:L/A:N` XSS/Open Redirect and pure-availability subsequent impact (`S:C/C:N/I:N/A:H` or `SC:N/SI:N/SA:H` without `MSI:S`/`MSA:S` safety impact) stay `partial`.
 - **Mission & Well-Being (`high` | `medium` | `low`):** `low` for `sandbox` (unless physical safety impact); `high` for `hvasset`, `safety_impact`, or `C >= 5`; else `medium` (`C >= 3`) or `low`.
 
 `ACT` is strictly gated on `active` exploitation with `high` (or `medium` + `automatable` + `total`) mission impact; `sandbox` assets can never reach `ACT` unless physical safety impact (`CVSS 4.0 S:P` / `MSI:S` / `MSA:S`) triggers the safety override.
 
-### 6.2 CERT/CC Deployer Patch Application Priority (`--ssvc-role deployer` — 72 rows + 16-row Human Impact)
+### 6.3 CERT/CC Deployer Patch Application Priority (`--ssvc-role deployer` — 72 rows + 16-row Human Impact)
 Sources: `deployer_patch_application_priority_1_0_0.json` (`IMMEDIATE` | `OUT-OF-CYCLE` | `SCHEDULED` | `DEFER`) + `human_impact_1_0_0.json` (`ssvc:HI:2.0.2`).
 
-| CERT/CC Decision Point | `delta-t` Flag / Source | Deterministic Mapping & Audit Rule |
+| CERT/CC Decision Point | `delta-t` Flag / Source | Deterministic Mapping & Provenance |
 | :--- | :--- | :--- |
-| **Exploitation** (`ssvc:E:1.1.0`: `none`, `poc`, `active`) | KEV / `CVSS E` / PoC / EPSS | Same deterministic rule as Coordinator §6.1. |
-| **System Exposure** (`ssvc:EXP:1.0.1`: `small`, `controlled`, `open`) | `--ssvc-exposure` (`auto\|small\|controlled\|open`), else `--exposure` + CVSS `AV` | Explicit `--ssvc-exposure` wins (`SSVC-EXP-EXPLICIT`). Otherwise: `airgapped` or `AV:P` → `small`; `internal` or `AV:L`/`AV:A` → `controlled`; **`internet` AND `auth-internet` default conservatively to `open`** (`SSVC-EXP-OPEN`, because self-signup web apps are open — closed-enrollment SSO systems should pass `--ssvc-exposure controlled`). |
-| **Automatable** (`ssvc:A:2.0.0`: `no`, `yes`) | `CVSS 4.0 AU` or `(A, V, Rz)` | Explicit `AU:Y/N`, else `yes` iff `A >= 4`, `V >= 4`, `Rz >= 4`. |
-| **Safety Impact** (`ssvc:SI:2.0.1`: `negligible`, `marginal`, `critical`, `catastrophic`) | `--safety-impact` (`auto\|none\|negligible\|minor\|marginal\|major\|critical\|catastrophic`) or CVSS v4.0 `S:P`/`MSI:S`/`MSA:S` | Explicit flag wins (`SSVC-SI-EXPLICIT`). Otherwise CVSS v4.0 safety flag maps conservatively to `critical` — never `catastrophic` (`SSVC-SI-CVSS4`); absence defaults to `negligible` and is explicitly logged (`SSVC-SI-DEFAULT`). |
-| **Mission Impact** (`ssvc:MI:2.0.0`: `degraded`, `mef_support_crippled`, `mef_failure`, `mission_failure`) | `--mission-tier` | `hvasset` → `mef_failure`; `prod` → `mef_support_crippled`; `internal` / `sandbox` → `degraded`; `auto` derives from `C` (`C >= 5` → `mef_failure`, `C >= 3` → `mef_support_crippled`, else `degraded`). |
-| **Human Impact** (`ssvc:HI:2.0.2`: `low`, `medium`, `high`, `very high`) | Composite `CERTCC_HUMAN_IMPACT_TABLE[(SI, MI)]` | Evaluated strictly via the 16-row CERT/CC `human_impact_1_0_0.json` table (`SSVC-HI-COMPOSITE`) — never collapsed from `--mission-tier` alone. |
+| **Exploitation** (`ssvc:E:1.1.0`: `none`, `poc`, `active`) | KEV / `CVSS E` / PoC / EPSS | Same deterministic rule as Coordinator §6.2; records `exploitation_source` (`epss_inferred` when EPSS threshold triggered). |
+| **System Exposure** (`ssvc:EXP:1.0.1`: `small`, `controlled`, `open`) | `--ssvc-exposure` (`auto\|small\|controlled\|open`), else `--exposure`, else CVSS `AV` | Explicit `--ssvc-exposure` wins (`operator_explicit`). Else explicit `--exposure != auto` maps cleanly (`airgapped` → `small`, `internal` → `controlled`, `internet` & `auth-internet` → conservative `open`, `system_exposure_flag`) — **CVSS `AV:L`/`AV:A` MUST NOT silently downgrade an explicitly internet-exposed host**. Only when `--exposure auto` is used does CVSS `AV` infer exposure (`P` → `small`, `L`/`A` → `controlled`, `N` → `open`, `cvss_av_inferred`; else `default_open`). |
+| **Automatable** (`ssvc:A:2.0.0`: `no`, `yes`) | `CVSS 4.0 AU` or `(A, V, Rz)` | Explicit `AU:Y/N` (`cvss4_au`), else `yes` iff `A >= 4`, `V >= 4`, `Rz >= 4` (`carver_inferred`). |
+| **Safety Impact** (`ssvc:SI:2.0.1`: `negligible`, `marginal`, `critical`, `catastrophic`) | `--safety-impact` (`auto\|none\|negligible\|minor\|marginal\|major\|critical\|catastrophic`) or CVSS v4.0 `S:P`/`MSI:S`/`MSA:S` | Explicit flag wins (`operator_explicit`). Otherwise CVSS v4.0 safety flag maps to `critical` as an explicit project assumption (`cvss4_safety_assumed_critical`, not a CERT/CC rule); absence defaults to `negligible` (`default_negligible_unverified`). |
+| **Mission Impact** (`ssvc:MI:2.0.0`: `degraded`, `mef_support_crippled`, `mef_failure`, `mission_failure`) | `--mission-impact` (`auto\|degraded\|mef_support_crippled\|mef_failure\|mission_failure`), else `--mission-tier`, else `C` | Explicit `--mission-impact` wins (`operator_explicit`), enabling direct `mission_failure` → `human_impact = "very high"` even when `safety_impact = "negligible"`. Else explicit `--mission-tier` maps (`hvasset` → `mef_failure`, `prod` → `mef_support_crippled`, `internal`/`sandbox` → `degraded`, `mission_tier_inferred`). Else (`--mission-tier auto`) derives from `C` (`C >= 5` → `mef_failure`, `C >= 3` → `mef_support_crippled`, else `degraded`, `carver_c_inferred`). |
+| **Human Impact** (`ssvc:HI:2.0.2`: `low`, `medium`, `high`, `very high`) | Composite `CERTCC_HUMAN_IMPACT_TABLE[(SI, MI)]` | Evaluated fail-closed via the 16-row CERT/CC `human_impact_1_0_0.json` table (`human_impact_source = "certcc_human_impact_1_0_0"`). Missing composite keys MUST raise an explicit error (never silently fall back to `"low"`). |
 
-> **Standards Authenticity (`v0.4.0`):** Only the two authentic, vendored CERT/CC SSVC trees (`coordinator` and `deployer`) are supported. The deprecated `0.3.x` `deployer-legacy` escape hatch was removed in `v0.4.0`.
+**Strict Safety/Mission Mode (`--strict-ssvc`):** When `--strict-ssvc` is enabled with `--ssvc-role deployer`, implementations MUST fail closed (`ValueError` / exit `1`) if `safety_impact == "auto"` (without a CVSS v4.0 safety indicator) or `mission_impact == "auto"`, forcing explicit operator inputs in safety-sensitive or high-assurance environments.
 
-### 6.3 Cross-Role `--fail-on` Gate Compatibility & 2D Dispatch
+> **Standards Authenticity (`v0.4.0+`):** Only the two authentic, vendored CERT/CC SSVC trees (`coordinator` and `deployer`) are supported. The deprecated `0.3.x` `deployer-legacy` escape hatch was removed in `v0.4.0`.
+
+### 6.4 Cross-Role `--fail-on` Gate Compatibility & 2D Dispatch
 Both Coordinator and Deployer verbs are accepted by `--fail-on` using the exact 4-rank equivalence table below:
 
 | Rank | CERT/CC Deployer v1.0.0 | CISA Coordinator v2.0.3 | `--fail-on` Gate Behavior |

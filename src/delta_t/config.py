@@ -2,8 +2,13 @@
 """Zero-dependency `.delta-t.toml` configuration loader (Python 3.10+ stdlib only).
 
 Allows organizations to supply measured defender deployment latencies (`tau_d_minutes` or
-custom `tau_d_ladder` per MT tier), declared `mt_evidence_level`, guardrail efficiency `eta`,
-and default SSVC role/inputs without modifying source code or adding external dependencies.
+custom `tau_d_ladder` per MT tier), declared `mt_evidence_level` + `mt_evidence_ref`,
+guardrail efficiency `eta`, and default SSVC role/inputs without modifying source code or
+adding external dependencies.
+
+Security invariant (P0-1): Untrusted scanned repositories are NEVER auto-loaded. Callers
+must pass an explicit `config_path` (`--config`), or explicitly opt into
+`trust_repo_config=True` in direct library usage (`calculator.py` never sets it).
 
 Uses Python 3.11+ `tomllib` when available and falls back to a strict, bounded subset parser
 on Python 3.10 (supporting `[section]` tables, `key = value` strings/numbers/booleans, and `#`
@@ -20,10 +25,12 @@ import re
 import sys
 from typing import Any, Dict, Optional, Union
 
-from .model import MT_EVIDENCE_LEVELS, normalize_safety_impact
+from .model import MT_EVIDENCE_LEVELS, normalize_mission_impact, normalize_safety_impact
 
 _MAX_CONFIG_BYTES = 64 * 1024
+_MIN_TAU_D_MINUTES = 1.0
 _MAX_TAU_D_MINUTES = 525600.0  # 1 year upper bound
+_MAX_EVIDENCE_REF_CHARS = 256
 
 try:
     import tomllib as _tomllib  # type: ignore[import-not-found]
@@ -33,16 +40,41 @@ except ModuleNotFoundError:  # Python 3.10
 
 @dataclass(frozen=True)
 class DeltaTConfig:
-    """Validated operational configuration loaded from `.delta-t.toml` (or defaults)."""
+    """Validated operational configuration loaded from an explicit `.delta-t.toml` (or defaults)."""
 
     source_path: Optional[str] = None
     tau_d_minutes: Optional[float] = None
     tau_d_ladder: Dict[int, float] = field(default_factory=dict)
     mt_evidence_level: Optional[str] = None
+    mt_evidence_ref: Optional[str] = None
     eta: Optional[float] = None
     ssvc_role: Optional[str] = None
     safety_impact: Optional[str] = None
     ssvc_exposure: Optional[str] = None
+    mission_impact: Optional[str] = None
+
+    def active_overrides(self) -> Dict[str, Any]:
+        """Return non-empty configuration overrides for transparent audit and CLI display."""
+        out: Dict[str, Any] = {}
+        if self.tau_d_minutes is not None:
+            out["tau_d_minutes"] = self.tau_d_minutes
+        if self.tau_d_ladder:
+            out["tau_d_ladder"] = {f"mt{k}": v for k, v in sorted(self.tau_d_ladder.items())}
+        if self.mt_evidence_level is not None:
+            out["mt_evidence_level"] = self.mt_evidence_level
+        if self.mt_evidence_ref is not None:
+            out["mt_evidence_ref"] = self.mt_evidence_ref
+        if self.eta is not None:
+            out["eta"] = self.eta
+        if self.ssvc_role is not None:
+            out["ssvc_role"] = self.ssvc_role
+        if self.safety_impact is not None:
+            out["safety_impact"] = self.safety_impact
+        if self.ssvc_exposure is not None:
+            out["ssvc_exposure"] = self.ssvc_exposure
+        if self.mission_impact is not None:
+            out["mission_impact"] = self.mission_impact
+        return out
 
 
 def _is_os_alias_symlink(anc: Path) -> bool:
@@ -81,6 +113,24 @@ def _strip_toml_comment(line: str) -> str:
     return line
 
 
+def _unescape_toml_basic_string(inner: str) -> str:
+    out: list[str] = []
+    idx = 0
+    n = len(inner)
+    escape_map = {'"': '"', "\\": "\\", "n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
+    while idx < n:
+        ch = inner[idx]
+        if ch == "\\" and idx + 1 < n:
+            nxt = inner[idx + 1]
+            if nxt in escape_map:
+                out.append(escape_map[nxt])
+                idx += 2
+                continue
+        out.append(ch)
+        idx += 1
+    return "".join(out)
+
+
 def _parse_toml_scalar(raw: str) -> Any:
     val = raw.strip()
     if not val:
@@ -90,7 +140,7 @@ def _parse_toml_scalar(raw: str) -> Any:
             raise ValueError(f"Unterminated TOML string: {val!r}")
         inner = val[1:-1]
         if val.startswith('"'):
-            inner = inner.replace('\\"', '"').replace("\\\\", "\\")
+            inner = _unescape_toml_basic_string(inner)
         return inner
     low = val.lower()
     if low == "true":
@@ -155,12 +205,26 @@ def _parse_toml_text(text: str) -> Dict[str, Any]:
     return _parse_toml_fallback(text)
 
 
+def validate_evidence_ref(raw: Any, label: str = "mt_evidence_ref") -> str:
+    """Validate a Mitigation Tempo evidence reference (non-empty stripped string <= 256 chars, no control chars)."""
+    if not isinstance(raw, str):
+        raise ValueError(f"{label} must be a non-empty string, got {raw!r}")
+    if any(ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F for ch in raw):
+        raise ValueError(f"{label} must not contain control characters")
+    cleaned = raw.strip()
+    if not cleaned:
+        raise ValueError(f"{label} must be a non-empty string")
+    if len(cleaned) > _MAX_EVIDENCE_REF_CHARS:
+        raise ValueError(f"{label} exceeds maximum length of {_MAX_EVIDENCE_REF_CHARS} characters")
+    return cleaned
+
+
 def _validate_positive_minutes(val: Any, label: str) -> float:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise ValueError(f"{label} must be a positive number of minutes, got {val!r}")
+        raise ValueError(f"{label} must be a number of minutes in [{_MIN_TAU_D_MINUTES}, {_MAX_TAU_D_MINUTES}], got {val!r}")
     f = float(val)
-    if not (math.isfinite(f) and 0.0 < f <= _MAX_TAU_D_MINUTES):
-        raise ValueError(f"{label} must be in (0, {_MAX_TAU_D_MINUTES}], got {val!r}")
+    if not (math.isfinite(f) and _MIN_TAU_D_MINUTES <= f <= _MAX_TAU_D_MINUTES):
+        raise ValueError(f"{label} must be in [{_MIN_TAU_D_MINUTES}, {_MAX_TAU_D_MINUTES}], got {val!r}")
     return f
 
 
@@ -191,6 +255,18 @@ def parse_delta_t_config_dict(raw: Dict[str, Any], *, source_path: Optional[str]
             )
         mt_evidence_level = ev
 
+    mt_evidence_ref: Optional[str] = None
+    if "mt_evidence_ref" in tempo and "evidence_ref" in tempo:
+        ref_a = validate_evidence_ref(tempo["mt_evidence_ref"], "tempo.mt_evidence_ref")
+        ref_b = validate_evidence_ref(tempo["evidence_ref"], "tempo.evidence_ref")
+        if ref_a != ref_b:
+            raise ValueError("Conflicting tempo.mt_evidence_ref and tempo.evidence_ref values; specify only one")
+        mt_evidence_ref = ref_a
+    elif "mt_evidence_ref" in tempo:
+        mt_evidence_ref = validate_evidence_ref(tempo["mt_evidence_ref"], "tempo.mt_evidence_ref")
+    elif "evidence_ref" in tempo:
+        mt_evidence_ref = validate_evidence_ref(tempo["evidence_ref"], "tempo.evidence_ref")
+
     eta: Optional[float] = None
     if "eta" in tempo:
         raw_eta = tempo["eta"]
@@ -200,6 +276,12 @@ def parse_delta_t_config_dict(raw: Dict[str, Any], *, source_path: Optional[str]
         if not (math.isfinite(eta_f) and 0.0 < eta_f <= 1.0):
             raise ValueError(f"tempo.eta must be in (0.0, 1.0], got {raw_eta!r}")
         eta = eta_f
+
+    if mt_evidence_level == "effectiveness-verified" and (eta is None or not mt_evidence_ref):
+        raise ValueError(
+            "tempo.mt_evidence_level='effectiveness-verified' requires both explicit "
+            "tempo.eta and non-empty tempo.mt_evidence_ref (or tempo.evidence_ref)"
+        )
 
     ssvc_role: Optional[str] = None
     if "role" in ssvc:
@@ -222,15 +304,28 @@ def parse_delta_t_config_dict(raw: Dict[str, Any], *, source_path: Optional[str]
             raise ValueError(f"Invalid ssvc.exposure {se!r}; expected auto|small|controlled|open")
         ssvc_exposure = se
 
+    mission_impact: Optional[str] = None
+    if "mission_impact" in ssvc:
+        raw_mi = ssvc["mission_impact"]
+        if not isinstance(raw_mi, str):
+            raise ValueError(f"Invalid ssvc.mission_impact {raw_mi!r}; expected a string")
+        mi_stripped = raw_mi.strip().lower()
+        if mi_stripped == "auto":
+            mission_impact = "auto"
+        else:
+            mission_impact = normalize_mission_impact(raw_mi)
+
     return DeltaTConfig(
         source_path=source_path,
         tau_d_minutes=tau_d_minutes,
         tau_d_ladder=ladder,
         mt_evidence_level=mt_evidence_level,
+        mt_evidence_ref=mt_evidence_ref,
         eta=eta,
         ssvc_role=ssvc_role,
         safety_impact=safety_impact,
         ssvc_exposure=ssvc_exposure,
+        mission_impact=mission_impact,
     )
 
 
@@ -238,15 +333,20 @@ def load_delta_t_config(
     *,
     config_path: Optional[Union[str, Path]] = None,
     repo_root: Optional[Union[str, Path]] = None,
+    trust_repo_config: bool = False,
 ) -> DeltaTConfig:
-    """Load `.delta-t.toml` explicitly (via config_path) or auto-discover in a local repo_root."""
+    """Load `.delta-t.toml` explicitly via `config_path`.
+
+    NEVER auto-discovers `.delta-t.toml` from `repo_root` unless the caller explicitly
+    opts in with `trust_repo_config=True` (default `False`).
+    """
     target: Optional[Path] = None
     explicit = config_path is not None
     if config_path is not None:
         target = Path(config_path).expanduser()
         if not target.exists():
             raise ValueError(f"Configuration file not found: {config_path!r}")
-    elif repo_root is not None:
+    elif trust_repo_config and repo_root is not None:
         root_p = Path(repo_root).expanduser()
         if root_p.is_dir():
             cand = root_p / ".delta-t.toml"

@@ -20,8 +20,8 @@ Legacy severity scores (`CVSS 0–10`) measure *static severity* while ignoring 
 
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D} \qquad \log_{10}(\rho) = \log_{10}(\tau_A) - \log_{10}(\tau_D)$$
 
-### Defender Time Constant ($\tau_D$, Minutes to 80% Containment Guardrail) & 5-Tier `mt_evidence_level`
-Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1–5`)** (hand-authored ordinal anchors; customizable per organization via `.delta-t.toml` or `--tau-d-minutes`):
+### Defender Time Constant ($\tau_D$, Minutes to 80% Containment Guardrail) & Canonical 5-Tier `mt_evidence_level`
+Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1–5`)** (hand-authored ordinal anchors; customizable per organization via explicit `--config <path>` `.delta-t.toml` or `--tau-d-minutes >= 1.0` — `.delta-t.toml` is **never** auto-loaded from untrusted scanned repos, and explicit CLI flags always override `--config`):
 
 | `MT` Score | Tier Label | Default $\tau_D$ (Minutes) | Human Duration | Operational Meaning |
 | :---: | :--- | :---: | :---: | :--- |
@@ -31,7 +31,12 @@ Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1�
 | **`MT:2`** | `HEAVY` | `14,400` | `10d` | Coordinated multi-service dependency bump or DB migration |
 | **`MT:1`** | `ARCHITECTURAL` | `43,200` | `30d` | Protocol, firmware, memory-layout, or hardware redesign |
 
-Every assessment also reports **`mt_evidence_level`** (`inferred_default` → `static_primitive` → `configured_verified` → `operational_measured` → `effectiveness_measured`). Static repository inspection caps at `static_primitive` — proving production deployment speed or 80% containment requires operator confirmation (`--waf`), measured deployment latency (`--tau-d-minutes` / `.delta-t.toml`), or measured containment effectiveness (`eta`).
+Every assessment reports **`mt_evidence_level`** (`standalone_mitigation_tempo.evidence_level`) using the exact canonical 5-tier vocabulary: **`static`** → **`configured`** → **`tested`** → **`operational-measured`** → **`effectiveness-verified`**:
+- `static` — Default ordinal anchors or pure static repo/AST/CI/guardrail inspection (static inspection alone always caps at `static`).
+- `configured` — Operator confirmed a guardrail (`--waf`) or supplied an unreferenced `--tau-d-minutes` / `tau_d_ladder` override.
+- `tested` — Operator explicitly declared tested guardrail deployment/failover (`--mt-evidence-level tested`).
+- `operational-measured` — Measured org latency (`--tau-d-minutes >= 1.0` or explicit `--config` `tau_d_ladder`) backed by `--mt-evidence-ref`.
+- `effectiveness-verified` — Measured org latency **plus** explicit `--eta` (not the default `0.80` fallback) **and** non-empty `--mt-evidence-ref` (fails closed if either is omitted).
 
 ### Adversary Time Constant ($\tau_A$, Ordinal Anchors)
 Computed by log-linear interpolation over the Adversary Tempo index $T_A \in [1.0, 5.0]$ derived equally from **`A` (Accessibility)**, **`V` (Vulnerability)**, and **`Rz` (Recognizability)** (yielding `18` discrete $\tau_A$ values and `86` discrete $\Delta t$ margins with threat-intel caps; `14` / `67` without overrides — hand-authored ordinal operational anchors, not fitted attacker stopwatches):
@@ -59,7 +64,7 @@ FIRST.org **EPSS** estimates the 30-day (`43,200`-minute) population-level proba
 
 $$\lambda_{\text{min}} = \frac{-\ln(1 - \text{EPSS})}{43200}, \qquad \lambda_{\text{day}} = 1440 \cdot \lambda_{\text{min}} = \frac{-\ln(1 - \text{EPSS})}{30}$$
 
-Over CISA BOD 22-01's 14-day (`20,160`-minute) remediation window $T = 20160$:
+Over CISA BOD 22-01's 14-day (`20,160`-minute) remediation window $T = 20160$ (where $\eta \in [0, 1]$, default assumed `0.80` or explicit `--eta`, is the **fractional post-guardrail hazard reduction factor** applied for $t > \tau_D$ so residual hazard is $(1 - \eta)\lambda_{\min}$):
 1. **Unmitigated 14-Day Exploitation-Activity Prior (`p_exploitation_activity_14d_unmitigated`):**
    $$P_{\text{unmit}}(14\text{d}) = 1 - e^{-\lambda_{\text{min}} \cdot T}$$
 2. **Guarded 14-Day Exploitation-Activity Prior (`p_exploitation_activity_14d_guarded`)** (deploying an assumed $\eta = 0.80$ containment guardrail at $t_g = \min(\tau_D, T)$, cutting residual modeled hazard to $(1 - \eta)\lambda_{\text{min}} = 0.20\lambda_{\text{min}}$):
@@ -130,5 +135,5 @@ Adapted from U.S. Special Operations (`FM 34-36`) and DHS infrastructure targeti
    - Factors: `exploitation` (`active` | `poc` | `none`), `automatable` (`yes` | `no`), `technical_impact` (`total` | `partial`), `mission_wellbeing` (`high` | `medium` | `low`).
    - Outcomes: **`ACT`** → **`ATTEND`** → **`TRACK*`** → **`TRACK`**.
 2. **CERT/CC Deployer Patch Application Priority (`--ssvc-role deployer` — 72 rows `certcc_deployer_1_0_0` + 16-row `certcc_human_impact_1_0_0`):**
-   - Factors: `exploitation`, `exposure` (`small` | `controlled` | `open`, via `--ssvc-exposure` or conservative default from `--exposure` + CVSS `AV`), `automatable`, and composite `human_impact` (`low` | `medium` | `high` | `very high`) derived strictly from `safety_impact` (`--safety-impact` / CVSS v4.0 safety) × `mission_impact` (`--mission-tier`).
-   - Outcomes: **`IMMEDIATE`** → **`OUT-OF-CYCLE`** → **`SCHEDULED`** → **`DEFER`** (cross-mapped with `ACT`/`ATTEND`/`TRACK*`/`TRACK` in `--fail-on` gates; see `SPEC.md §6.2–§6.3`).
+   - Factors: `exploitation`, `exposure` (`small` | `controlled` | `open`, via `--ssvc-exposure`, else explicit `--exposure` without CVSS `AV:L`/`AV:A` silently downgrading an internet host, else CVSS `AV` when `--exposure auto`), `automatable`, and composite `human_impact` (`low` | `medium` | `high` | `very high`) derived fail-closed from `safety_impact` (`--safety-impact` / CVSS v4.0 safety) × `mission_impact` (`--mission-impact` `auto|degraded|mef_support_crippled|mef_failure|mission_failure`, else `--mission-tier`, else CARVER `C`). Passing `--strict-ssvc` fails closed when Deployer `safety_impact` or `mission_impact` is left unverified.
+   - Outcomes: **`IMMEDIATE`** → **`OUT-OF-CYCLE`** → **`SCHEDULED`** → **`DEFER`** (emitted under role-neutral `carver_v.ssvc_decision` with `gov_cisa_ssvc_decision: null`, per-factor `input_provenance`, and cross-mapped with `ACT`/`ATTEND`/`TRACK*`/`TRACK` in `--fail-on` gates; see `SPEC.md §6.1–§6.4`).

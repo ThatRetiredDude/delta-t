@@ -49,6 +49,7 @@ This file defines the non-negotiable engineering, security, branching, and relea
 - **Filesystem & Symlink Safety:**
   - All CLI/Action file exports (`--sarif-out`, `--vex-out`, `--html-out`, `--export-html`, `.env` saves, cache writes, Fusion `.v1.json`/`.v2.json` writes) MUST refuse symlinks (including ancestor symlinks) and use `O_NOFOLLOW` / atomic `os.replace()` with strict `0o600` perms for sensitive files (`fusion.db`, `.env`, cache).
   - Implicit `.env` auto-loading MUST enforce the key allowlist (`DELTA_T_*` + LLM keys), reject `0644`/foreign-owned CWD `.env` on POSIX, and never auto-load implicit CWD `.env` on Windows.
+  - `.delta-t.toml` configuration overrides MUST NEVER be auto-loaded from untrusted scanned repositories; configuration files load **only** when explicitly specified via `--config <path>` (or `config_path`), and explicit CLI/API/Action flags ALWAYS override `--config`.
 - **XSS / Injection Prevention:**
   - Escape 100% of dynamic text/attributes in `html_report.py` (`html.escape(..., quote=True)` + script-JSON `<` → `\u003c`), `worker.mjs` / `ui/*.mjs` (`escapeXml` / `escHtml`), Markdown comments (`_escape_markdown_cell`), and terminal output (`_sanitize_terminal_text`).
   - Keep strict `CSP`, `HSTS`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY` on all `deltat.dev` HTML responses, and `Content-Disposition: attachment` + `sandbox` CSP + `Cache-Control: no-store` (no wildcard CORS) on `/api/v1/vault/*`.
@@ -94,12 +95,12 @@ python3 scripts/sync_github_wiki.py
 ### Deploying the `https://deltat.dev` Cloudflare Companion
 ```bash
 cd cloudflare-companion
-# Public config (no private tail consumers):
+# Validate public config (no private tail consumers):
 npx wrangler deploy --dry-run
-# Maintainer deploy (with gitignored private tail consumer override, if present):
+# Maintainer production deploy (ALWAYS pass -c wrangler.local.jsonc so gitignored private tail consumers are preserved):
 npx wrangler deploy -c wrangler.local.jsonc
 ```
-*(Never commit secrets or private tail-consumer service names to `wrangler.jsonc`; keep private overrides in gitignored `wrangler.local.jsonc` and manage `VAULT_ACCESS_KEY` / `GITHUB_TOKEN` exclusively via `wrangler secret put`.)*
+*(Do **NOT** run bare `npx wrangler deploy` for maintainer production deploys, because the tracked public `wrangler.jsonc` omits gitignored private tail consumers and bare deploys would drop them. Never commit secrets or private tail-consumer service names to `wrangler.jsonc`; keep private overrides in gitignored `wrangler.local.jsonc` and manage `VAULT_ACCESS_KEY` / `GITHUB_TOKEN` exclusively via `wrangler secret put`.)*
 
 ### Updating Homebrew Formula Manually (if `HOMEBREW_TAP_TOKEN` is not configured)
 Update `Formula/delta-t.rb` in `ThatRetiredDude/homebrew-tap` with the new `v<version>.tar.gz` URL and SHA-256 from the GitHub Release, then verify with `brew upgrade ThatRetiredDude/tap/delta-t && delta-t --help`.

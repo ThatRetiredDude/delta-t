@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -28,7 +29,9 @@ import urllib.request
 
 from ._version import __version__
 from .calculator import AutoAssessment, assess_vulnerability
+from .config import load_delta_t_config
 from .cvss import parse_cvss
+from .model import MT_EVIDENCE_LEVELS
 from .intel import (
     AdvisoryIntel,
     _MAX_HTTP_JSON_BYTES,
@@ -106,10 +109,24 @@ class BatchAssessment:
     total_raw_findings: int
     assessments: List[AutoAssessment]
     skipped: List[str] = field(default_factory=list)
+    ssvc_role: str = "coordinator"
+    config_applied: Optional[Dict[str, Any]] = None
+
+    def __post_init__(self) -> None:
+        if self.assessments:
+            first_inputs = self.assessments[0].carver_v.ssvc_inputs
+            if first_inputs is not None and first_inputs.role in ("coordinator", "deployer"):
+                self.ssvc_role = first_inputs.role
+            if self.config_applied is None:
+                cfg_app = getattr(self.assessments[0], "config_applied", None)
+                if cfg_app is not None:
+                    self.config_applied = cfg_app
 
     @property
     def ssvc_counts(self) -> Dict[str, int]:
         cnt = Counter(a.carver_v.ssvc_decision for a in self.assessments)
+        if self.ssvc_role == "deployer":
+            return {k: cnt.get(k, 0) for k in ("IMMEDIATE", "OUT-OF-CYCLE", "SCHEDULED", "DEFER")}
         return {k: cnt.get(k, 0) for k in ("ACT", "ATTEND", "TRACK*", "TRACK")}
 
     @property
@@ -123,6 +140,8 @@ class BatchAssessment:
 
     @property
     def urgent_count(self) -> int:
+        if self.ssvc_role == "deployer":
+            return sum(1 for a in self.assessments if a.carver_v.ssvc_decision in ("IMMEDIATE", "OUT-OF-CYCLE"))
         return sum(1 for a in self.assessments if a.carver_v.ssvc_decision in ("ACT", "ATTEND"))
 
     @property
@@ -130,21 +149,26 @@ class BatchAssessment:
         high_cvss = [a for a in self.assessments if a.cvss.base_score >= 7.0]
         if not high_cvss:
             return 0.0
-        downgraded = sum(1 for a in high_cvss if a.carver_v.ssvc_decision in ("TRACK", "TRACK*"))
+        downgraded_verbs = ("DEFER", "SCHEDULED") if self.ssvc_role == "deployer" else ("TRACK", "TRACK*")
+        downgraded = sum(1 for a in high_cvss if a.carver_v.ssvc_decision in downgraded_verbs)
         return round((downgraded / len(high_cvss)) * 100.0, 1)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "schema_version": "carver-v-batch/1.0-draft",
             "tool": {"name": "delta-t", "version": __version__},
+            "ssvc_role": self.ssvc_role,
+            "config_applied": self.config_applied,
             "source_format": self.source_format,
             "target_repo": self.target_repo,
             "summary": {
+                "ssvc_role": self.ssvc_role,
                 "total_raw_findings": self.total_raw_findings,
                 "assessed_count": len(self.assessments),
                 "skipped_count": len(self.skipped),
                 "ssvc_counts": self.ssvc_counts,
                 "ooda_counts": self.ooda_counts,
+                "urgent_count": self.urgent_count,
                 "urgent_act_attend_count": self.urgent_count,
                 "pre_exploit_tempo_deficit_count": self.pre_exploit_deficit_count,
                 "high_cvss_noise_compression_pct": self.noise_reduction_pct,
@@ -754,18 +778,48 @@ def assess_batch_report(
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
     intel_mirror: Optional[str] = None,
-    ssvc_role: str = "coordinator",
-    safety_impact: str = "auto",
-    ssvc_exposure: str = "auto",
+    ssvc_role: Optional[str] = None,
+    safety_impact: Optional[str] = None,
+    ssvc_exposure: Optional[str] = None,
+    mission_impact: Optional[str] = None,
+    strict_ssvc: bool = False,
     tau_d_minutes: Optional[float] = None,
     mt_evidence_level: Optional[str] = None,
+    mt_evidence_ref: Optional[str] = None,
+    eta: Optional[float] = None,
     config_path: Optional[str] = None,
     offline: bool = False,
     use_cache: bool = True,
 ) -> BatchAssessment:
     """Ingest a multi-finding scanner report, inspect the target repo once, batch-enrich EPSS/KEV, and rank."""
-    if ssvc_role not in ("coordinator", "deployer"):
+    if ssvc_role is not None and ssvc_role not in ("coordinator", "deployer"):
         raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator' or 'deployer')")
+    if ssvc_exposure is not None and ssvc_exposure not in ("auto", "small", "controlled", "open"):
+        raise ValueError(f"Invalid ssvc_exposure: {ssvc_exposure!r} (expected 'auto', 'small', 'controlled', or 'open')")
+    if tau_d_minutes is not None:
+        td_f = float(tau_d_minutes)
+        if not (math.isfinite(td_f) and 1.0 <= td_f <= 525600.0):
+            raise ValueError(f"tau_d_minutes must be finite and in [1.0, 525600.0], got {tau_d_minutes!r}")
+    if eta is not None:
+        eta_f = float(eta)
+        if not (math.isfinite(eta_f) and 0.0 < eta_f <= 1.0):
+            raise ValueError(f"eta must be finite and in (0.0, 1.0], got {eta!r}")
+    if mt_evidence_level is not None and mt_evidence_level not in MT_EVIDENCE_LEVELS:
+        raise ValueError(
+            f"Invalid mt_evidence_level: {mt_evidence_level!r} (expected one of {', '.join(MT_EVIDENCE_LEVELS)})"
+        )
+
+    cfg_applied: Optional[Dict[str, Any]] = None
+    effective_role = ssvc_role or "coordinator"
+    if config_path is not None:
+        cfg = load_delta_t_config(config_path=config_path)
+        if cfg.source_path:
+            active_fn = getattr(cfg, "active_overrides", None)
+            overrides = active_fn() if callable(active_fn) else {}
+            cfg_applied = {"source_path": cfg.source_path, "overrides": overrides}
+        if ssvc_role is None and cfg.ssvc_role:
+            effective_role = cfg.ssvc_role
+
     rpath = Path(report_path).expanduser()
     if not rpath.is_file():
         raise ValueError(f"Scanner report file not found: {report_path!r}")
@@ -904,8 +958,12 @@ def assess_batch_report(
                 ssvc_role=ssvc_role,
                 safety_impact=safety_impact,
                 ssvc_exposure=ssvc_exposure,
+                mission_impact=mission_impact,
+                strict_ssvc=strict_ssvc,
                 tau_d_minutes=tau_d_minutes,
                 mt_evidence_level=mt_evidence_level,
+                mt_evidence_ref=mt_evidence_ref,
+                eta=eta,
                 config_path=config_path,
                 offline=offline,
                 use_cache=use_cache,
@@ -940,6 +998,21 @@ def assess_batch_report(
                 res.extra_factors["ghsa"] = rf.ghsa_id
             assessments.append(res)
         except ValueError as exc:
+            err_low = str(exc).lower()
+            if any(
+                tok in err_low
+                for tok in (
+                    "strict_ssvc",
+                    "strict-ssvc",
+                    "effectiveness-verified",
+                    "mt_evidence",
+                    "mission_impact",
+                    "safety_impact",
+                    "tau_d_minutes",
+                    "configuration",
+                )
+            ):
+                raise
             skipped.append(f"{rf.finding_id}: {exc}")
 
     # Sort warfighter-first: SSVC rank DESC, pre_exploit_tempo_deficit DESC, OODA rank DESC, Δt ASC, CARVER-V DESC
@@ -954,10 +1027,20 @@ def assess_batch_report(
         )
     )
 
+    if assessments:
+        first_inputs = assessments[0].carver_v.ssvc_inputs
+        if first_inputs is not None and first_inputs.role in ("coordinator", "deployer"):
+            effective_role = first_inputs.role
+        first_cfg = getattr(assessments[0], "config_applied", None)
+        if first_cfg is not None:
+            cfg_applied = first_cfg
+
     return BatchAssessment(
         source_format=source_fmt,
         target_repo=repo_tel.full_name,
         total_raw_findings=len(raw_findings),
         assessments=assessments,
         skipped=skipped,
+        ssvc_role=effective_role,
+        config_applied=cfg_applied,
     )

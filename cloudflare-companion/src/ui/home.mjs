@@ -305,7 +305,7 @@ export function renderHomePage(origin) {
   <div class="container">
     <div class="hero-grid">
       <div>
-        <div class="pill">v0.4.1 · Pure Python Stdlib · Apache-2.0</div>
+        <div class="pill">v0.4.2 · Pure Python Stdlib · Apache-2.0</div>
         <h1 class="hero-h1">
           Can your 80% guardrail land <span class="accent">before</span> an attacker exploits the bug?
         </h1>
@@ -411,8 +411,8 @@ export function renderHomePage(origin) {
       <div class="card-subtle vs-card">
         <div class="card-title"><span style="color:var(--red);">Legacy Compliance Triage (CVSS Alone)</span></div>
         <ul class="vs-list">
-          <li><span class="vs-icon BEHIND">✕</span><span><strong>Misses 61% of active network KEVs:</strong> Filtering on <code>CVSS ≥ 9.0</code> catches only <strong>38.95%</strong> of network-exploited CISA KEVs and ignores <strong>551 Silent Killers</strong> with <code>CVSS &lt; 7.0</code>.</span></li>
-          <li><span class="vs-icon BEHIND">✕</span><span><strong>Drowns engineers in Paper Tigers:</strong> Pages on-call for <strong>8,146</strong> unexploited <code>CVSS 9.0–10.0</code> flaws (and test-only <code>devDependencies</code>) that have near-zero wild exploitation.</span></li>
+          <li><span class="vs-icon BEHIND">✕</span><span><strong>Blind to live exploitation &amp; target posture:</strong> Static base severity treats theoretical flaws identically to actively exploited vulnerabilities, missing lower-CVSS threats (<strong>551</strong> current-snapshot threat-intel-assisted <em>Silent Killer</em> ledger groupings with <code>CVSS &lt; 7.0</code>) when KEV/EPSS, reachability, and repo tempo are ignored.</span></li>
+          <li><span class="vs-icon BEHIND">✕</span><span><strong>Drowns engineers in Paper Tigers:</strong> Pages on-call for <strong>8,146</strong> current-snapshot threat-intel-assisted <code>CVSS 9.0–10.0</code> ledger groupings (and test-only <code>devDependencies</code>) that lack active-exploitation signals in current KEV/EPSS feeds.</span></li>
           <li><span class="vs-icon BEHIND">✕</span><span><strong>Blind to your repo's speed:</strong> Treats a 15-minute Cloudflare WAF toggle identically to a 30-day firmware redesign.</span></li>
           <li><span class="vs-icon BEHIND">✕</span><span><strong>Misses compound exploit chains:</strong> Scores two <code>Medium</code> findings in isolation even when they chain into unauthenticated RCE.</span></li>
         </ul>
@@ -432,17 +432,17 @@ export function renderHomePage(origin) {
     <div class="grid-3" style="margin-top:22px;">
       <a class="proof-card" href="/ledger?tag=silent_killer">
         <div>
-          <span class="badge-mini badge-kev">551 Real Cases</span>
+          <span class="badge-mini badge-kev">551 Snapshot Groupings</span>
           <h3 style="font-size:17px;margin:10px 0 6px;">Silent Killers</h3>
-          <p style="font-size:13.5px;color:var(--muted);">Vulnerabilities rated <code>CVSS &lt; 7.0</code> that attackers actively exploited in the wild — elevated by Δt to <code>ACT</code> / <code>ATTEND</code>.</p>
+          <p style="font-size:13.5px;color:var(--muted);">Current-snapshot threat-intel-assisted ledger grouping of <code>CVSS &lt; 7.0</code> entries flagged by live KEV/EPSS signals — elevated by Δt to <code>ACT</code> / <code>ATTEND</code>.</p>
         </div>
         <span style="font-family:var(--mono);font-size:12px;color:var(--cyan);">Inspect Silent Killers in Ledger →</span>
       </a>
       <a class="proof-card" href="/ledger?tag=paper_tiger">
         <div>
-          <span class="badge-mini badge-green">8,146 Real Cases</span>
+          <span class="badge-mini badge-green">8,146 Snapshot Groupings</span>
           <h3 style="font-size:17px;margin:10px 0 6px;">Paper Tigers</h3>
-          <p style="font-size:13.5px;color:var(--muted);">Scary <code>CVSS 9.0–10.0</code> findings with low EPSS and no active exploitation — compressed cleanly to <code>TRACK</code> so teams stop burning out.</p>
+          <p style="font-size:13.5px;color:var(--muted);">Current-snapshot threat-intel-assisted ledger grouping of <code>CVSS 9.0–10.0</code> entries with low EPSS and no current KEV/PoC signal — compressed cleanly to <code>TRACK</code> (not an absolute proof against private exploitation).</p>
         </div>
         <span style="font-family:var(--mono);font-size:12px;color:var(--cyan);">Inspect Paper Tigers in Ledger →</span>
       </a>
@@ -521,12 +521,12 @@ export function renderHomePage(origin) {
         <span class="badge-mini badge-violet">SQLite + BYO-LLM · Fail-Closed</span>
       </div>
       <p style="font-size:14.5px;color:var(--text-2);max-width:860px;">
-        In empirical benchmarks across 747 modern zero-day advisories, <strong>68% participated in multi-finding exploit chains</strong> where two individually <code>Medium</code> submissions combined into a <code>Critical</code> compromise. The local Fusion Center (<code>delta-t ingest</code> → <code>fuse</code> → <code>ledger</code>) tracks findings across <code>company → app → repo → surface</code> using a fail-closed 3-step sandwich:
+        Single-finding severity queues miss compound exploit chains where individually moderate findings combine across the same application surface into a high-impact compromise. The local Fusion Center (<code>delta-t ingest</code> → <code>fuse</code> → <code>ledger</code>) tracks findings across <code>company → app → repo → surface</code> using a deterministic <code>$0</code> CWE/CVSS prefilter paired with a fail-closed BYO-LLM verification sandwich:
       </p>
       <div class="fusion-flow">
         <div class="step-box">
           <div class="step-num">Step 1 · $0 Math Prefilter</div>
-          <strong style="font-size:14px;">Eliminates ~90% of noise in &lt;5ms</strong>
+          <strong style="font-size:14px;">Prunes non-synergistic pairs in &lt;5ms</strong>
           <p style="font-size:13px;color:var(--muted);margin-top:6px;">Deterministic CWE role graphs &amp; anti-gaming rules block low-impact coattail hitchhiking and read-only-to-write false links.</p>
         </div>
         <div class="step-box">

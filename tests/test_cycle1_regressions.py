@@ -245,7 +245,7 @@ class TestSpecAuditRegressions(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         for req in schema["required"]:
             self.assertIn(req, payload)
-        self.assertEqual(payload["schema_version"], "carver-v/1.0-draft")
+        self.assertEqual(payload["schema_version"], "carver-v/1.1-draft")
         self.assertEqual(payload["tool"]["version"], __version__)
         self.assertIsNone(payload["delta_t"]["survival"]["lambda_per_day"])
         self.assertEqual(payload["delta_t"]["survival"]["p_exploitation_activity_14d_unmitigated"], 1.0)

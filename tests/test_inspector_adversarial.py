@@ -202,51 +202,84 @@ class TestV040ConfigAndEvidenceHierarchy(unittest.TestCase):
             r_static = assess_vulnerability(repo_target=str(root), cwe="CWE-89", cvss=_CVSS_RCE, offline=True)
             self.assertEqual(r_static.carver_v.mitigation_tempo.evidence_level, "static")
 
-            # 2. Configured (guardrail primitive present, no CI/tests)
+            # 2. Pure static guardrail + CI + generic unit tests MUST stay capped at "static" (v0.4.2)
             (root / "nginx.conf").write_text(
                 "http { limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s; server { location / { modsecurity on; limit_req zone=api; } } }\n",
                 encoding="utf-8",
             )
-            r_cfg = assess_vulnerability(repo_target=str(root), cwe="CWE-89", cvss=_CVSS_RCE, offline=True)
-            self.assertEqual(r_cfg.carver_v.mitigation_tempo.evidence_level, "configured")
-
-            # 3. Tested (CI test execution + non-stub tests + compatible guardrail)
             wf = root / ".github" / "workflows"
             wf.mkdir(parents=True)
             (wf / "ci.yml").write_text("jobs:\n  test:\n    steps:\n      - run: pytest\n", encoding="utf-8")
             (root / "tests").mkdir()
             (root / "tests" / "test_ok.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
-            r_tested = assess_vulnerability(repo_target=str(root), cwe="CWE-89", cvss=_CVSS_RCE, offline=True)
-            self.assertEqual(r_tested.carver_v.mitigation_tempo.evidence_level, "tested")
+            r_static_ci = assess_vulnerability(repo_target=str(root), cwe="CWE-89", cvss=_CVSS_RCE, offline=True)
+            self.assertEqual(r_static_ci.carver_v.mitigation_tempo.evidence_level, "static")
 
-            # 4. Operational-measured via explicit --tau-d-minutes
-            r_meas = assess_vulnerability(
+            # 3. Operator confirmation (--waf / has_waf_or_flag=True) promotes to "configured"
+            r_cfg = assess_vulnerability(
+                repo_target=str(root), cwe="CWE-89", cvss=_CVSS_RCE, has_waf_or_flag=True, offline=True
+            )
+            self.assertEqual(r_cfg.carver_v.mitigation_tempo.evidence_level, "configured")
+
+            # 3b. Unreferenced --tau-d-minutes treated as "configured" with MT-TAU-D-OPERATOR-ESTIMATE
+            r_est = assess_vulnerability(
                 repo_target=str(root), cwe="CWE-89", cvss=_CVSS_RCE, tau_d_minutes=45.0, offline=True
             )
+            self.assertEqual(r_est.carver_v.mitigation_tempo.evidence_level, "configured")
+            self.assertTrue(
+                any(e.rule_id == "MT-TAU-D-OPERATOR-ESTIMATE" for e in r_est.audit_trail["MT_mitigation_tempo"])
+            )
+
+            # 4. Operational-measured via explicit --tau-d-minutes + --mt-evidence-ref
+            r_meas = assess_vulnerability(
+                repo_target=str(root),
+                cwe="CWE-89",
+                cvss=_CVSS_RCE,
+                tau_d_minutes=45.0,
+                mt_evidence_ref="runbook://waf-canary-2026-04",
+                offline=True,
+            )
             self.assertEqual(r_meas.carver_v.mitigation_tempo.evidence_level, "operational-measured")
+            self.assertEqual(r_meas.carver_v.mitigation_tempo.evidence_ref, "runbook://waf-canary-2026-04")
             self.assertEqual(r_meas.carver_v.ooda.tau_d_minutes, 45.0)
             self.assertTrue(
                 any(e.rule_id == "MT-OPERATIONAL-TAU-D" for e in r_meas.audit_trail["MT_mitigation_tempo"])
             )
 
-            # 5. Effectiveness-verified via explicit override
+            # 5. Effectiveness-verified requires BOTH explicit eta AND mt_evidence_ref
+            with self.assertRaises(ValueError):
+                assess_vulnerability(
+                    repo_target=str(root),
+                    cwe="CWE-89",
+                    cvss=_CVSS_RCE,
+                    tau_d_minutes=20.0,
+                    mt_evidence_level="effectiveness-verified",
+                    offline=True,
+                )
             r_eff = assess_vulnerability(
                 repo_target=str(root),
                 cwe="CWE-89",
                 cvss=_CVSS_RCE,
                 tau_d_minutes=20.0,
+                eta=0.85,
                 mt_evidence_level="effectiveness-verified",
+                mt_evidence_ref="drill://purple-team-2026-04",
                 offline=True,
             )
             self.assertEqual(r_eff.carver_v.mitigation_tempo.evidence_level, "effectiveness-verified")
             self.assertEqual(r_eff.to_dict()["standalone_mitigation_tempo"]["evidence_level"], "effectiveness-verified")
+            self.assertEqual(
+                r_eff.to_dict()["standalone_mitigation_tempo"]["evidence_ref"],
+                "drill://purple-team-2026-04",
+            )
 
-    def test_delta_t_toml_auto_discovery_python310_fallback_and_symlink_rejection(self) -> None:
+    def test_delta_t_toml_explicit_config_python310_fallback_and_symlink_rejection(self) -> None:
         toml_text = (
             "# Org-measured deployment latencies\n"
             "[tempo]\n"
             "tau_d_minutes = 90.0\n"
             'mt_evidence_level = "effectiveness-verified"\n'
+            'mt_evidence_ref = "runbook://org-latency-2026-q2"\n'
             "eta = 0.85\n\n"
             "[tempo.tau_d_ladder]\n"
             "mt5 = 10\n"
@@ -255,37 +288,71 @@ class TestV040ConfigAndEvidenceHierarchy(unittest.TestCase):
             'role = "deployer"\n'
             'safety_impact = "critical"\n'
             'exposure = "controlled"\n'
+            'mission_impact = "mission_failure"\n'
         )
         # Verify Python 3.10 fallback subset parser produces identical structure
         parsed_fb = _parse_toml_fallback(toml_text)
         cfg_fb = parse_delta_t_config_dict(parsed_fb)
         self.assertEqual(cfg_fb.tau_d_minutes, 90.0)
         self.assertEqual(cfg_fb.mt_evidence_level, "effectiveness-verified")
+        self.assertEqual(cfg_fb.mt_evidence_ref, "runbook://org-latency-2026-q2")
         self.assertEqual(cfg_fb.eta, 0.85)
         self.assertEqual(cfg_fb.tau_d_ladder, {5: 10.0, 4: 180.0})
         self.assertEqual(cfg_fb.ssvc_role, "deployer")
         self.assertEqual(cfg_fb.safety_impact, "critical")
         self.assertEqual(cfg_fb.ssvc_exposure, "controlled")
+        self.assertEqual(cfg_fb.mission_impact, "mission_failure")
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / ".delta-t.toml").write_text(toml_text, encoding="utf-8")
+            cfg_file = root / ".delta-t.toml"
+            cfg_file.write_text(toml_text, encoding="utf-8")
 
-            # Auto-discovery via CLI `assess`
+            # Security invariant (P0-1): untrusted repo `.delta-t.toml` is NEVER auto-loaded without --config!
+            r_no_cfg = assess_vulnerability(
+                repo_target=str(root), cwe="CWE-89", cvss=_CVSS_RCE, in_kev=True, offline=True
+            )
+            self.assertIsNone(r_no_cfg.config_applied)
+            self.assertNotEqual(r_no_cfg.carver_v.ooda.tau_d_minutes, 90.0)
+            self.assertEqual(r_no_cfg.carver_v.ssvc_inputs.role, "coordinator")
+
+            # Explicit config_path applies all validated overrides
+            r_explicit = assess_vulnerability(
+                repo_target=str(root),
+                cwe="CWE-89",
+                cvss=_CVSS_RCE,
+                in_kev=True,
+                config_path=str(cfg_file),
+                offline=True,
+            ).to_dict()
+            self.assertEqual(r_explicit["delta_t"]["tau_d_minutes"], 90.0)
+            self.assertEqual(r_explicit["delta_t"]["eta"], 0.85)
+            self.assertEqual(r_explicit["standalone_mitigation_tempo"]["evidence_level"], "effectiveness-verified")
+            self.assertEqual(
+                r_explicit["standalone_mitigation_tempo"]["evidence_ref"],
+                "runbook://org-latency-2026-q2",
+            )
+            self.assertEqual(r_explicit["carver_v"]["ssvc_decision_tree"]["tree_id"], "certcc_deployer_1_0_0")
+            self.assertEqual(r_explicit["carver_v"]["ssvc_decision_tree"]["exposure"], "controlled")
+            self.assertEqual(r_explicit["carver_v"]["ssvc_decision_tree"]["safety_impact"], "critical")
+            self.assertEqual(r_explicit["carver_v"]["ssvc_decision_tree"]["mission_impact"], "mission_failure")
+            self.assertIsNone(r_explicit["carver_v"]["gov_cisa_ssvc_decision"])
+            self.assertEqual(r_explicit["config_applied"]["source_path"], str(cfg_file))
+
+            # Explicit --config via CLI `assess`
             buf = io.StringIO()
             with redirect_stdout(buf):
                 rc = cli_main([
-                    "assess", "--repo", str(root), "--cwe", "CWE-89", "--cvss", _CVSS_RCE,
-                    "--in-kev" if False else "--kev", "--offline", "--format", "json",
+                    "assess", "--repo", str(root), "--config", str(cfg_file),
+                    "--cwe", "CWE-89", "--cvss", _CVSS_RCE,
+                    "--kev", "--offline", "--format", "json",
                 ])
             self.assertEqual(rc, 0)
             payload = json.loads(buf.getvalue())
             self.assertEqual(payload["delta_t"]["tau_d_minutes"], 90.0)
             self.assertEqual(payload["delta_t"]["eta"], 0.85)
             self.assertEqual(payload["standalone_mitigation_tempo"]["evidence_level"], "effectiveness-verified")
-            self.assertEqual(payload["carver_v"]["ssvc_decision_tree"]["tree_id"], "certcc_deployer_1_0_0")
-            self.assertEqual(payload["carver_v"]["ssvc_decision_tree"]["exposure"], "controlled")
-            self.assertEqual(payload["carver_v"]["ssvc_decision_tree"]["safety_impact"], "critical")
+            self.assertEqual(payload["config_applied"]["source_path"], str(cfg_file))
 
             # Symlink config rejected fail-closed
             real_cfg = root / "real.toml"

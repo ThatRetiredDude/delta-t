@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/ThatRetiredDude/delta-t/schemas/carver-v-1.0.schema.json",
   "title": "CARVER-V/MT + Delta-t Vulnerability Tempo Assessment",
-  "description": "Formal JSON schema for delta-t / CARVER-V/MT v1.0-draft assessments (full and mt-only modes).",
+  "description": "Formal JSON schema for delta-t / CARVER-V/MT v1.1-draft assessments (full and mt-only modes).",
   "type": "object",
   "required": [
     "schema_version",
@@ -14,7 +14,7 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "const": "carver-v/1.0-draft"
+      "const": "carver-v/1.1-draft"
     },
     "tool": {
       "type": "object",
@@ -22,6 +22,14 @@
       "properties": {
         "name": { "type": "string" },
         "version": { "type": "string" }
+      }
+    },
+    "config_applied": {
+      "type": ["object", "null"],
+      "required": ["source_path", "overrides"],
+      "properties": {
+        "source_path": { "type": "string" },
+        "overrides": { "type": "object" }
       }
     },
     "target_repo": { "type": "string", "minLength": 1 },
@@ -145,6 +153,16 @@
             "ssvc_role": { "type": "string", "enum": ["coordinator", "deployer"] },
             "safety_impact": { "type": "string" },
             "ssvc_exposure": { "type": "string", "enum": ["auto", "small", "controlled", "open"] },
+            "mission_impact": { "type": ["string", "null"] },
+            "strict_ssvc": { "type": "boolean" },
+            "mt_evidence_level": {
+              "type": ["string", "null"],
+              "enum": ["static", "configured", "tested", "operational-measured", "effectiveness-verified", null]
+            },
+            "mt_evidence_ref": { "type": ["string", "null"] },
+            "eta": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+            "tau_d_override_minutes": { "type": ["number", "null"], "minimum": 1.0 },
+            "config_source": { "type": ["string", "null"] },
             "offline": { "type": "boolean" }
           }
         }
@@ -173,6 +191,7 @@
           "type": "string",
           "enum": ["static", "configured", "tested", "operational-measured", "effectiveness-verified"]
         },
+        "evidence_ref": { "type": ["string", "null"] },
         "overlay_mode": { "type": "string", "enum": ["hybrid", "prefix", "compat"] },
         "cvss_plus_mt_vector": {
           "type": ["string", "null"],
@@ -245,6 +264,7 @@
         "normalized_10",
         "axes",
         "priority_tier",
+        "ssvc_decision",
         "gov_cisa_ssvc_decision",
         "ssvc_decision_tree",
         "operational_dispatch",
@@ -281,25 +301,140 @@
           }
         },
         "priority_tier": { "type": "string" },
-        "gov_cisa_ssvc_decision": { "type": "string", "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"] },
+        "ssvc_decision": {
+          "type": "string",
+          "enum": ["ACT", "ATTEND", "TRACK*", "TRACK", "IMMEDIATE", "OUT-OF-CYCLE", "SCHEDULED", "DEFER"]
+        },
+        "gov_cisa_ssvc_decision": {
+          "type": ["string", "null"],
+          "enum": ["ACT", "ATTEND", "TRACK*", "TRACK", null]
+        },
         "ssvc_decision_tree": {
-          "type": "object",
-          "required": ["exploitation", "automatable", "technical_impact", "mission_wellbeing", "decision"],
-          "properties": {
-            "role": { "type": "string", "enum": ["coordinator", "deployer"] },
-            "tree_id": { "type": "string", "enum": ["cisa_coordinator_2_0_3", "cisa_deployer_2_0_3"] },
-            "exploitation": { "type": "string", "enum": ["active", "poc", "none"] },
-            "automatable": { "type": "string", "enum": ["yes", "no"] },
-            "technical_impact": { "type": "string", "enum": ["total", "partial"] },
-            "mission_wellbeing": { "type": "string", "enum": ["high", "medium", "low"] },
-            "decision": { "type": "string", "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"] }
-          }
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "role",
+                "tree_id",
+                "exploitation",
+                "automatable",
+                "technical_impact",
+                "mission_wellbeing",
+                "decision"
+              ],
+              "properties": {
+                "role": { "type": "string", "const": "coordinator" },
+                "tree_id": { "type": "string", "const": "cisa_coordinator_2_0_3" },
+                "exploitation": { "type": "string", "enum": ["active", "poc", "none"] },
+                "automatable": { "type": "string", "enum": ["yes", "no"] },
+                "technical_impact": { "type": "string", "enum": ["total", "partial"] },
+                "mission_wellbeing": { "type": "string", "enum": ["high", "medium", "low"] },
+                "decision": { "type": "string", "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"] },
+                "input_provenance": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "role",
+                "tree_id",
+                "exploitation",
+                "exposure",
+                "automatable",
+                "safety_impact",
+                "mission_impact",
+                "human_impact",
+                "human_impact_tree_id",
+                "decision",
+                "coordinator_equivalent"
+              ],
+              "properties": {
+                "role": { "type": "string", "const": "deployer" },
+                "tree_id": { "type": "string", "const": "certcc_deployer_1_0_0" },
+                "exploitation": { "type": "string", "enum": ["active", "poc", "none"] },
+                "exposure": { "type": "string", "enum": ["small", "controlled", "open"] },
+                "automatable": { "type": "string", "enum": ["yes", "no"] },
+                "safety_impact": {
+                  "type": "string",
+                  "enum": ["negligible", "marginal", "critical", "catastrophic"]
+                },
+                "mission_impact": {
+                  "type": "string",
+                  "enum": ["degraded", "mef_support_crippled", "mef_failure", "mission_failure"]
+                },
+                "human_impact": {
+                  "type": "string",
+                  "enum": ["low", "medium", "high", "very high"]
+                },
+                "human_impact_tree_id": { "type": "string", "const": "certcc_human_impact_1_0_0" },
+                "decision": {
+                  "type": "string",
+                  "enum": ["IMMEDIATE", "OUT-OF-CYCLE", "SCHEDULED", "DEFER"]
+                },
+                "coordinator_equivalent": {
+                  "type": "string",
+                  "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"]
+                },
+                "input_provenance": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
         },
         "pre_exploit_tempo_deficit": { "type": "boolean" },
+        "readiness_advisory": { "type": ["string", "null"] },
         "operational_dispatch": { "type": "string" },
         "recommended_sla": { "type": "string" },
         "ooda_tempo_status": { "type": "string" }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "ssvc_decision_tree": {
+                "properties": { "role": { "const": "deployer" } },
+                "required": ["role"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "gov_cisa_ssvc_decision": { "type": "null" },
+              "ssvc_decision": {
+                "enum": ["IMMEDIATE", "OUT-OF-CYCLE", "SCHEDULED", "DEFER"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ssvc_decision_tree": {
+                "properties": { "role": { "const": "coordinator" } },
+                "required": ["role"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "gov_cisa_ssvc_decision": {
+                "type": "string",
+                "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"]
+              },
+              "ssvc_decision": {
+                "enum": ["ACT", "ATTEND", "TRACK*", "TRACK"]
+              }
+            }
+          }
+        }
+      ]
     },
     "audit_trail": {
       "type": "object",

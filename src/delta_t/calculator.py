@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from ._version import __version__
 from .code_inspector import _is_sample_or_cookbook_name, normalize_dep_tokens
-from .config import DeltaTConfig, load_delta_t_config
+from .config import DeltaTConfig, load_delta_t_config, validate_evidence_ref
 from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss
 from .cwe import CWEProfile, get_cwe_profile
 from .intel import AdvisoryIntel, enrich_advisory
@@ -21,6 +21,9 @@ from .model import (
     MitigationTempo,
     SSVCInputs,
     compute_ooda_metrics,
+    evaluate_human_impact,
+    normalize_mission_impact,
+    normalize_safety_impact,
 )
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
 
@@ -52,6 +55,7 @@ class AutoAssessment:
     audit_trail: Dict[str, List[AuditEntry]] = field(default_factory=dict)
     rationale: Dict[str, str] = field(default_factory=dict)
     extra_factors: Dict[str, Any] = field(default_factory=dict)
+    config_applied: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         cv = self.carver_v
@@ -99,8 +103,9 @@ class AutoAssessment:
             }
 
         return {
-            "schema_version": "carver-v/1.0-draft",
+            "schema_version": "carver-v/1.1-draft",
             "tool": {"name": "delta-t", "version": __version__},
+            "config_applied": self.config_applied,
             "target_repo": self.repo.full_name,
             "scoped_path": self.repo.inspection.scoped_path,
             "asset_archetype": self.asset_archetype,
@@ -146,6 +151,7 @@ class AutoAssessment:
                 "est_80pct_minutes": mt.est_80pct_minutes,
                 "eta": mt.eta,
                 "evidence_level": mt.evidence_level,
+                "evidence_ref": mt.evidence_ref,
                 "overlay_mode": self.mt_overlay_mode,
                 "cvss_plus_mt_vector": self.standalone_cvss_with_mt,
                 "mt_overlay": self.mt_overlay,
@@ -168,7 +174,8 @@ class AutoAssessment:
                     "MT_mitigation_tempo": mt.score,
                 },
                 "priority_tier": cv.priority_tier,
-                "gov_cisa_ssvc_decision": cv.ssvc_decision,
+                "ssvc_decision": cv.ssvc_decision,
+                "gov_cisa_ssvc_decision": cv.ssvc_decision if cv.ssvc_inputs.role == "coordinator" else None,
                 "ssvc_decision_tree": cv.ssvc_inputs.to_dict(),
                 "pre_exploit_tempo_deficit": cv.pre_exploit_tempo_deficit,
                 "readiness_advisory": cv.readiness_advisory,
@@ -211,40 +218,74 @@ def assess_vulnerability(
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
     intel_mirror: Optional[str] = None,
-    ssvc_role: str = "coordinator",        # coordinator | deployer
-    safety_impact: str = "auto",           # auto | none | negligible | minor | marginal | major | critical | catastrophic
-    ssvc_exposure: str = "auto",           # auto | small | controlled | open
-    tau_d_minutes: Optional[float] = None, # Explicit measured defender containment latency override (minutes)
+    ssvc_role: Optional[str] = None,        # None -> config or "coordinator" | "deployer"
+    safety_impact: Optional[str] = None,    # None -> config or "auto" | none|negligible|minor|marginal|major|critical|catastrophic
+    ssvc_exposure: Optional[str] = None,    # None -> config or "auto" | small | controlled | open
+    mission_impact: Optional[str] = None,   # None -> config or "auto" | degraded|mef_support_crippled|mef_failure|mission_failure
+    strict_ssvc: bool = False,              # Require explicit Deployer safety_impact & mission_impact when True
+    tau_d_minutes: Optional[float] = None,  # Explicit measured defender containment latency override (minutes, >= 1.0)
     mt_evidence_level: Optional[str] = None,  # static | configured | tested | operational-measured | effectiveness-verified
-    config_path: Optional[str] = None,     # Optional explicit .delta-t.toml path (auto-discovered in local repo if omitted)
+    mt_evidence_ref: Optional[str] = None,  # Evidence reference backing measured/verified MT claims (<=256 chars)
+    eta: Optional[float] = None,            # Guardrail efficiency assumption in (0.0, 1.0] (default 0.80)
+    config_path: Optional[str] = None,      # Explicit .delta-t.toml path (NEVER auto-loaded from scanned repo!)
     tau_d_ladder: Optional[Dict[int, float]] = None,  # Optional custom MT 1..5 -> minutes anchor overrides
     offline: bool = False,
     use_cache: bool = True,
     precollected_repo: Optional[RepoTelemetry] = None,
 ) -> AutoAssessment:
     """Compute Δt + CARVER-V/MT with line-by-line auditability, anti-gaming invariants, and live enrichment."""
-    cfg: DeltaTConfig = load_delta_t_config(config_path=config_path, repo_root=repo_target)
+    # Security invariant (P0-1): NEVER auto-load .delta-t.toml from untrusted scanned repositories!
+    cfg: DeltaTConfig = load_delta_t_config(config_path=config_path)
 
-    # Apply .delta-t.toml defaults only where caller left default/None
-    eff_ssvc_role = cfg.ssvc_role if (ssvc_role == "coordinator" and cfg.ssvc_role) else ssvc_role
-    eff_safety = cfg.safety_impact if (safety_impact == "auto" and cfg.safety_impact) else safety_impact
-    eff_ssvc_exp = cfg.ssvc_exposure if (ssvc_exposure == "auto" and cfg.ssvc_exposure) else ssvc_exposure
+    # Explicit caller arguments ALWAYS override --config values (None sentinels mean omitted)
+    eff_ssvc_role = ssvc_role if ssvc_role is not None else (cfg.ssvc_role or "coordinator")
+    eff_safety = safety_impact if safety_impact is not None else (cfg.safety_impact or "auto")
+    eff_ssvc_exp = ssvc_exposure if ssvc_exposure is not None else (cfg.ssvc_exposure or "auto")
+    eff_mission_impact = mission_impact if mission_impact is not None else (cfg.mission_impact or "auto")
     eff_tau_d_override = tau_d_minutes if tau_d_minutes is not None else cfg.tau_d_minutes
     eff_evidence_override = mt_evidence_level if mt_evidence_level is not None else cfg.mt_evidence_level
+    eff_evidence_ref_raw = mt_evidence_ref if mt_evidence_ref is not None else cfg.mt_evidence_ref
     eff_ladder: Dict[int, float] = {**cfg.tau_d_ladder, **(tau_d_ladder or {})}
-    eff_eta = cfg.eta if cfg.eta is not None else 0.80
+    eta_explicit = (eta is not None) or (cfg.eta is not None)
+    eff_eta_raw: Any = eta if eta is not None else (cfg.eta if cfg.eta is not None else 0.80)
 
     if epss is not None:
         epss_f = float(epss)
         if not (math.isfinite(epss_f) and 0.0 <= epss_f <= 1.0):
             raise ValueError(f"EPSS probability must be finite and in [0.0, 1.0], got {epss!r}")
     if eff_tau_d_override is not None:
+        if isinstance(eff_tau_d_override, bool) or not isinstance(eff_tau_d_override, (int, float)):
+            raise ValueError(f"tau_d_minutes must be finite and in [1.0, 525600.0], got {eff_tau_d_override!r}")
         td_f = float(eff_tau_d_override)
-        if not (math.isfinite(td_f) and 0.0 < td_f <= 525600.0):
-            raise ValueError(f"tau_d_minutes must be finite and in (0, 525600], got {eff_tau_d_override!r}")
+        if not (math.isfinite(td_f) and 1.0 <= td_f <= 525600.0):
+            raise ValueError(f"tau_d_minutes must be finite and in [1.0, 525600.0], got {eff_tau_d_override!r}")
+        eff_tau_d_override = td_f
+    for tier_k, tier_v in list(eff_ladder.items()):
+        if isinstance(tier_k, bool) or not isinstance(tier_k, int) or not (1 <= tier_k <= 5):
+            raise ValueError(f"Invalid tau_d_ladder tier key {tier_k!r}; expected integer 1..5")
+        if isinstance(tier_v, bool) or not isinstance(tier_v, (int, float)):
+            raise ValueError(f"tau_d_ladder[{tier_k}] must be finite and in [1.0, 525600.0], got {tier_v!r}")
+        tv_f = float(tier_v)
+        if not (math.isfinite(tv_f) and 1.0 <= tv_f <= 525600.0):
+            raise ValueError(f"tau_d_ladder[{tier_k}] must be finite and in [1.0, 525600.0], got {tier_v!r}")
+        eff_ladder[tier_k] = tv_f
+    if isinstance(eff_eta_raw, bool) or not isinstance(eff_eta_raw, (int, float)):
+        raise ValueError(f"eta must be finite and in (0.0, 1.0], got {eff_eta_raw!r}")
+    eff_eta = float(eff_eta_raw)
+    if not (math.isfinite(eff_eta) and 0.0 < eff_eta <= 1.0):
+        raise ValueError(f"eta must be finite and in (0.0, 1.0], got {eff_eta_raw!r}")
+
+    eff_evidence_ref: Optional[str] = None
+    if eff_evidence_ref_raw is not None:
+        eff_evidence_ref = validate_evidence_ref(eff_evidence_ref_raw, "mt_evidence_ref")
+
     if eff_evidence_override is not None and eff_evidence_override not in MT_EVIDENCE_LEVELS:
         raise ValueError(
             f"Invalid mt_evidence_level: {eff_evidence_override!r} (expected one of {', '.join(MT_EVIDENCE_LEVELS)})"
+        )
+    if eff_evidence_override == "effectiveness-verified" and (not eta_explicit or not eff_evidence_ref):
+        raise ValueError(
+            "mt_evidence_level='effectiveness-verified' requires both explicit eta and non-empty mt_evidence_ref"
         )
     if asset_type not in ("auto", "service", "library", "infra", "cli"):
         raise ValueError(f"Invalid asset_type: {asset_type!r}")
@@ -259,11 +300,13 @@ def assess_vulnerability(
     if eff_ssvc_exp not in ("auto", "small", "controlled", "open"):
         raise ValueError(f"Invalid ssvc_exposure: {eff_ssvc_exp!r} (expected 'auto', 'small', 'controlled', or 'open')")
     if eff_safety != "auto":
-        from .model import normalize_safety_impact
         normalize_safety_impact(eff_safety)
+    if eff_mission_impact != "auto":
+        eff_mission_impact = normalize_mission_impact(eff_mission_impact)
     ssvc_role = eff_ssvc_role
     safety_impact = eff_safety
     ssvc_exposure = eff_ssvc_exp
+    mission_impact = eff_mission_impact
 
     vrt_prof: Optional[VRTProfile] = resolve_vrt(vrt) if vrt else None
 
@@ -866,42 +909,79 @@ def assess_vulnerability(
 
     mt_score = _clamp(mt_points)
     resolved_tau_d: float = float(MT_TAU_D_MINUTES[mt_score])
+    has_custom_tau_d = False
     if eff_tau_d_override is not None:
         resolved_tau_d = float(eff_tau_d_override)
+        has_custom_tau_d = True
         _log(
             "MT_mitigation_tempo",
             "MT-OPERATIONAL-TAU-D",
-            f"Operator-measured defender latency override (--tau-d-minutes / .delta-t.toml): {resolved_tau_d:g}m",
+            f"Operator defender latency override (--tau-d-minutes / --config): {resolved_tau_d:g}m",
             f"tau_d={resolved_tau_d:g}m",
             "operator",
         )
     elif mt_score in eff_ladder:
         resolved_tau_d = float(eff_ladder[mt_score])
+        has_custom_tau_d = True
         _log(
             "MT_mitigation_tempo",
             "MT-CONFIG-LADDER",
-            f"Custom .delta-t.toml tau_d_ladder[MT:{mt_score}] anchor: {resolved_tau_d:g}m",
+            f"Custom config tau_d_ladder[MT:{mt_score}] anchor: {resolved_tau_d:g}m",
             f"tau_d={resolved_tau_d:g}m",
             "config",
         )
 
     if eff_evidence_override is not None:
         resolved_evidence = eff_evidence_override
+        ref_note = f" (ref={eff_evidence_ref})" if eff_evidence_ref else ""
         _log(
             "MT_mitigation_tempo",
             "MT-EVIDENCE-DECLARED",
-            f"Operator-declared MT evidence tier: {resolved_evidence}",
+            f"Operator-declared MT evidence tier: {resolved_evidence}{ref_note}",
             f"evidence={resolved_evidence}",
             "operator",
         )
-    elif eff_tau_d_override is not None or mt_score in eff_ladder:
-        resolved_evidence = "operational-measured"
-    elif tel.has_ci_test_execution and tel.has_automated_tests and matched_guards:
-        resolved_evidence = "tested"
-    elif matched_guards or has_waf_or_flag is True:
+        if resolved_evidence == "operational-measured" and not eff_evidence_ref:
+            _log(
+                "MT_mitigation_tempo",
+                "MT-EVIDENCE-UNREFERENCED",
+                "operational-measured declared without --mt-evidence-ref / mt_evidence_ref; attach a runbook or incident metric reference for auditability",
+                "note",
+                "audit",
+            )
+    elif has_custom_tau_d:
+        if eff_evidence_ref:
+            resolved_evidence = "operational-measured"
+            _log(
+                "MT_mitigation_tempo",
+                "MT-EVIDENCE-MEASURED",
+                f"Timing override backed by evidence reference ({eff_evidence_ref})",
+                "evidence=operational-measured",
+                "operator",
+            )
+        else:
+            resolved_evidence = "configured"
+            _log(
+                "MT_mitigation_tempo",
+                "MT-TAU-D-OPERATOR-ESTIMATE",
+                "Unreferenced timing override treated as operator-configured until an evidence reference (--mt-evidence-ref / mt_evidence_ref) is provided",
+                "evidence=configured",
+                "operator",
+            )
+    elif has_waf_or_flag is True:
         resolved_evidence = "configured"
     else:
+        # ChatGPT 4A: Pure static repo inspection (even with CI + generic unit tests + guardrail imports)
+        # MUST cap at "static" because static files cannot verify live deployment or guardrail efficacy.
         resolved_evidence = "static"
+        if matched_guards and tel.has_ci_test_execution and tel.has_automated_tests:
+            _log(
+                "MT_mitigation_tempo",
+                "MT-EVIDENCE-STATIC-CAP",
+                "Static repo inspection + generic CI tests cap evidence at 'static' (supply --waf, --mt-evidence-level, or --tau-d-minutes + --mt-evidence-ref for higher tiers)",
+                "evidence=static",
+                "invariant",
+            )
 
     tau_d_minutes_eff: float = resolved_tau_d
     guardrail_type = {
@@ -912,83 +992,193 @@ def assess_vulnerability(
         1: "architectural-redesign",
     }[mt_score]
 
-    # --- 8. TRUE CISA SSVC 4-FACTOR DECISION TREE ---
-    ssvc_exp = (
-        "active"
-        if (effective_kev or cvss_parsed.exploit_maturity == "A" or (effective_epss is not None and effective_epss >= 0.70))
-        else (
-            "poc"
-            if (effective_poc or cvss_parsed.exploit_maturity == "P" or (effective_epss is not None and effective_epss >= 0.15))
-            else "none"
+    # --- 8. TRUE SSVC 4-FACTOR DECISION TREE + PER-FACTOR PROVENANCE ---
+    if effective_kev:
+        ssvc_exp = "active"
+        exploitation_source = "cisa_kev"
+    elif cvss_parsed.exploit_maturity == "A":
+        ssvc_exp = "active"
+        exploitation_source = "cvss_exploit_maturity"
+    elif effective_epss is not None and effective_epss >= 0.70:
+        ssvc_exp = "active"
+        exploitation_source = "epss_inferred"
+        _log(
+            "SSVC",
+            "SSVC-EXP-EPSS-INFERRED",
+            f"EPSS={effective_epss:.4f} (>=0.70) inferred Exploitation=active (population prior, not confirmed active exploitation)",
+            "exploitation=active",
+            "epss_inferred",
         )
-    )
+    elif effective_poc:
+        ssvc_exp = "poc"
+        exploitation_source = "confirmed_poc"
+    elif cvss_parsed.exploit_maturity == "P":
+        ssvc_exp = "poc"
+        exploitation_source = "cvss_exploit_maturity"
+    elif effective_epss is not None and effective_epss >= 0.15:
+        ssvc_exp = "poc"
+        exploitation_source = "epss_inferred"
+        _log(
+            "SSVC",
+            "SSVC-EXP-EPSS-INFERRED",
+            f"EPSS={effective_epss:.4f} (>=0.15) inferred Exploitation=poc (population prior, not confirmed PoC)",
+            "exploitation=poc",
+            "epss_inferred",
+        )
+    else:
+        ssvc_exp = "none"
+        exploitation_source = "default_none"
+
     if cvss_parsed.automatable == "N":
         ssvc_auto = "no"
+        automatable_source = "cvss4_au"
     elif cvss_parsed.automatable == "Y":
         ssvc_auto = "yes"
+        automatable_source = "cvss4_au"
     else:
         ssvc_auto = "yes" if (a_score >= 4 and v_score >= 4 and rz_score >= 4) else "no"
+        automatable_source = "carver_inferred"
 
-    ssvc_tech = (
-        "total"
-        if (
-            (cvss_parsed.metrics_known and cvss_parsed.conf_impact == "H" and cvss_parsed.integ_impact == "H")
-            or cvss_parsed.subsequent_high
-            or r_score >= 5
-            or (e_score >= 5 and r_score >= 4)
-        )
-        else "partial"
-    )
+    if (
+        (cvss_parsed.metrics_known and cvss_parsed.conf_impact == "H" and cvss_parsed.integ_impact == "H")
+        or cvss_parsed.subsequent_high
+    ):
+        ssvc_tech = "total"
+        technical_impact_source = "cvss_cia_inferred"
+    elif r_score >= 5 or (e_score >= 5 and r_score >= 4):
+        ssvc_tech = "total"
+        technical_impact_source = "carver_inferred"
+    else:
+        ssvc_tech = "partial"
+        technical_impact_source = "cvss_cia_inferred" if cvss_parsed.metrics_known else "carver_inferred"
+
     if mission_tier == "sandbox" and not cvss_parsed.safety_impact:
         ssvc_miss = "low"
-    elif mission_tier == "hvasset" or cvss_parsed.safety_impact or c_score >= 5:
+        mission_wellbeing_source = "mission_tier_inferred"
+    elif mission_tier == "hvasset":
         ssvc_miss = "high"
+        mission_wellbeing_source = "mission_tier_inferred"
+    elif cvss_parsed.safety_impact:
+        ssvc_miss = "high"
+        mission_wellbeing_source = "cvss4_safety_inferred"
+    elif c_score >= 5:
+        ssvc_miss = "high"
+        mission_wellbeing_source = "carver_c_inferred"
     elif c_score >= 3:
         ssvc_miss = "medium"
+        mission_wellbeing_source = "carver_c_inferred"
     else:
         ssvc_miss = "low"
+        mission_wellbeing_source = "carver_c_inferred"
+
+    # Strict SSVC enforcement for safety-sensitive Deployer runs (ChatGPT 2C/2D)
+    if strict_ssvc and ssvc_role == "deployer":
+        missing_strict: List[str] = []
+        if safety_impact == "auto" and not cvss_parsed.safety_impact:
+            missing_strict.append("--safety-impact")
+        if mission_impact == "auto":
+            missing_strict.append("--mission-impact")
+        if missing_strict:
+            raise ValueError(
+                f"strict_ssvc=True for ssvc_role='deployer' requires explicit {', '.join(missing_strict)} "
+                "(cannot rely on unverified 'auto' defaults in safety-sensitive environments)"
+            )
 
     # Authentic CERT/CC Deployer v1.0.0 inputs (System Exposure + 16-row Human Impact composite)
+    # ChatGPT 2B: explicit --exposure represents system deployment exposure and is NOT silently downgraded by CVSS AV:L/AV:A.
     if ssvc_exposure != "auto":
         deployer_exp = ssvc_exposure
+        exposure_source = "operator_explicit"
         _log("SSVC", "SSVC-EXP-EXPLICIT", f"Explicit --ssvc-exposure={deployer_exp}", f"exposure={deployer_exp}", "operator")
-    elif exposure == "airgapped" or (cvss_parsed.metrics_known and cvss_parsed.attack_vector == "P"):
-        deployer_exp = "small"
-        _log("SSVC", "SSVC-EXP-SMALL", f"Exposure={exposure} / physical vector -> Deployer Exposure=small", "exposure=small", "inferred")
-    elif exposure == "internal" or (cvss_parsed.metrics_known and cvss_parsed.attack_vector in ("L", "A")):
-        deployer_exp = "controlled"
-        _log("SSVC", "SSVC-EXP-CTRL", f"Exposure={exposure} / local-or-adjacent AV -> Deployer Exposure=controlled", "exposure=controlled", "inferred")
+    elif exposure != "auto":
+        exposure_source = "system_exposure_flag"
+        if exposure == "airgapped":
+            deployer_exp = "small"
+            _log("SSVC", "SSVC-EXP-SMALL", "Explicit exposure=airgapped -> Deployer Exposure=small", "exposure=small", "context")
+        elif exposure == "internal":
+            deployer_exp = "controlled"
+            _log("SSVC", "SSVC-EXP-CTRL", "Explicit exposure=internal -> Deployer Exposure=controlled", "exposure=controlled", "context")
+        else:
+            # Conservative default: both 'internet' and 'auth-internet' map to 'open' (public self-signup web apps are open;
+            # closed-enrollment SSO apps should pass --ssvc-exposure controlled explicitly).
+            deployer_exp = "open"
+            _log(
+                "SSVC",
+                "SSVC-EXP-OPEN",
+                f"Explicit exposure={exposure} -> Deployer Exposure=open (override with --ssvc-exposure controlled if closed-enrollment)",
+                "exposure=open",
+                "context",
+            )
+    elif cvss_parsed.metrics_known and cvss_parsed.attack_vector in ("P", "L", "A", "N"):
+        exposure_source = "cvss_av_inferred"
+        if cvss_parsed.attack_vector == "P":
+            deployer_exp = "small"
+            _log("SSVC", "SSVC-EXP-AV-INFERRED", "exposure=auto with CVSS AV:P -> inferred Deployer Exposure=small", "exposure=small", "cvss")
+        elif cvss_parsed.attack_vector in ("L", "A"):
+            deployer_exp = "controlled"
+            _log(
+                "SSVC",
+                "SSVC-EXP-AV-INFERRED",
+                f"exposure=auto with CVSS AV:{cvss_parsed.attack_vector} -> inferred Deployer Exposure=controlled",
+                "exposure=controlled",
+                "cvss",
+            )
+        else:
+            deployer_exp = "open"
+            _log("SSVC", "SSVC-EXP-AV-INFERRED", "exposure=auto with CVSS AV:N -> inferred Deployer Exposure=open", "exposure=open", "cvss")
     else:
-        # Conservative default: both 'internet' and 'auth-internet' map to 'open' (public self-signup web apps are open;
-        # closed-enrollment SSO apps should pass --ssvc-exposure controlled explicitly).
         deployer_exp = "open"
+        exposure_source = "default_open"
         _log(
             "SSVC",
             "SSVC-EXP-OPEN",
-            f"Exposure={exposure} -> conservative default Deployer Exposure=open (override with --ssvc-exposure controlled if closed-enrollment)",
+            "exposure=auto with unknown CVSS AV -> conservative default Deployer Exposure=open",
             "exposure=open",
-            "inferred",
+            "default",
         )
 
-    from .model import evaluate_human_impact, normalize_safety_impact
     if safety_impact != "auto":
         deployer_safety = normalize_safety_impact(safety_impact)
+        safety_impact_source = "operator_explicit"
         _log("SSVC", "SSVC-SI-EXPLICIT", f"Explicit --safety-impact={safety_impact} -> {deployer_safety}", f"SI={deployer_safety}", "operator")
     elif cvss_parsed.safety_impact:
         deployer_safety = "critical"
-        _log("SSVC", "SSVC-SI-CVSS4", "CVSS v4.0 Safety metric (S:P / MSI:S / MSA:S) -> conservative SI=critical (not catastrophic)", "SI=critical", "cvss4")
+        safety_impact_source = "cvss4_safety_assumed_critical"
+        _log(
+            "SSVC",
+            "SSVC-SI-CVSS4",
+            "CVSS v4.0 Safety metric (S:P / MSI:S / MSA:S) mapped to SI=critical (project assumption, not a CERT/CC rule; override with --safety-impact)",
+            "SI=critical",
+            "cvss4",
+        )
     else:
         deployer_safety = "negligible"
-        _log("SSVC", "SSVC-SI-DEFAULT", "Default safety assumption (no --safety-impact or CVSS safety flag) -> SI=negligible", "SI=negligible", "default")
+        safety_impact_source = "default_negligible_unverified"
+        _log(
+            "SSVC",
+            "SSVC-SI-DEFAULT",
+            "Unverified default safety assumption (no --safety-impact or CVSS safety flag) -> SI=negligible",
+            "SI=negligible",
+            "default",
+        )
 
-    if mission_tier == "hvasset":
+    if mission_impact != "auto":
+        deployer_mission = normalize_mission_impact(mission_impact)
+        mission_impact_source = "operator_explicit"
+        _log("SSVC", "SSVC-MI-EXPLICIT", f"Explicit --mission-impact={deployer_mission}", f"MI={deployer_mission}", "operator")
+    elif mission_tier == "hvasset":
         deployer_mission = "mef_failure"
+        mission_impact_source = "mission_tier_inferred"
     elif mission_tier == "prod":
         deployer_mission = "mef_support_crippled"
+        mission_impact_source = "mission_tier_inferred"
     elif mission_tier in ("sandbox", "internal"):
         deployer_mission = "degraded"
+        mission_impact_source = "mission_tier_inferred"
     else:
         deployer_mission = "mef_failure" if c_score >= 5 else ("mef_support_crippled" if c_score >= 3 else "degraded")
+        mission_impact_source = "carver_c_inferred"
+
     deployer_hi = evaluate_human_impact(deployer_safety, deployer_mission)
     _log(
         "SSVC",
@@ -997,6 +1187,23 @@ def assess_vulnerability(
         f"HI={deployer_hi}",
         "certcc",
     )
+
+    if ssvc_role == "deployer":
+        ssvc_provenance: Dict[str, str] = {
+            "exploitation_source": exploitation_source,
+            "exposure_source": exposure_source,
+            "automatable_source": automatable_source,
+            "safety_impact_source": safety_impact_source,
+            "mission_impact_source": mission_impact_source,
+            "human_impact_source": "certcc_human_impact_1_0_0",
+        }
+    else:
+        ssvc_provenance = {
+            "exploitation_source": exploitation_source,
+            "automatable_source": automatable_source,
+            "technical_impact_source": technical_impact_source,
+            "mission_wellbeing_source": mission_wellbeing_source,
+        }
 
     ssvc_inputs = SSVCInputs(
         exploitation=ssvc_exp,
@@ -1008,6 +1215,7 @@ def assess_vulnerability(
         safety_impact=deployer_safety,
         mission_impact=deployer_mission,
         human_impact=deployer_hi,
+        input_provenance=ssvc_provenance,
     )
 
     # --- 9. UNIFIED Δt / ρ / λ_A / η OODA METRICS ---
@@ -1034,6 +1242,7 @@ def assess_vulnerability(
         matched_guardrails=tuple(matched_guards),
         eta=eff_eta,
         evidence_level=resolved_evidence,
+        evidence_ref=eff_evidence_ref,
     )
     carver_score = CarverVScore(
         criticality=c_score,
@@ -1058,6 +1267,11 @@ def assess_vulnerability(
         axis: "; ".join(f"{e.signal} [{e.effect}]" for e in entries)
         for axis, entries in audit.items()
     }
+    config_applied: Optional[Dict[str, Any]] = (
+        {"source_path": cfg.source_path, "overrides": cfg.active_overrides()}
+        if cfg.source_path
+        else None
+    )
 
     return AutoAssessment(
         repo=tel,
@@ -1090,9 +1304,14 @@ def assess_vulnerability(
             "ssvc_role": ssvc_role,
             "safety_impact": safety_impact,
             "ssvc_exposure": ssvc_exposure,
+            "mission_impact": mission_impact,
+            "strict_ssvc": strict_ssvc,
             "mt_evidence_level": resolved_evidence,
+            "mt_evidence_ref": eff_evidence_ref,
+            "eta": eff_eta,
             "tau_d_override_minutes": eff_tau_d_override,
             "config_source": cfg.source_path,
             "offline": offline,
         },
+        config_applied=config_applied,
     )

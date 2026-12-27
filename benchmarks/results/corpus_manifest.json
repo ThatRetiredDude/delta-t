@@ -1,11 +1,35 @@
 {
-  "manifest_version": 1,
-  "generated_at_utc": "2026-12-27T01:23:51Z",
+  "manifest_version": 2,
+  "generated_at_utc": "2026-12-27T12:55:00Z",
   "seed": 20261225,
   "corpora_json": {
     "path": "benchmarks/.cache/corpora.json",
     "size_bytes": 2273018,
     "sha256": "ddc79c715a1af13f2aba6c7d4f6727278a862a6e0871217badc05da2884ab24d"
+  },
+  "census_feeds": {
+    "cisa_kev.json": {
+      "size_bytes": 2012516,
+      "sha256": "a3f9e35384b410faf0a31248ec922163be10495022af76ba2086c2890a20ca4b",
+      "catalog_version": "2026.12.23",
+      "date_released": "2026-12-23T17:48:01.4745Z"
+    },
+    "nvd_has_kev.json": {
+      "size_bytes": 20322161,
+      "sha256": "3888c5a28ae686c47b3aeb73b810e31e19027aebc8b9c63fa1ce167a96abd16d"
+    },
+    "nvdcve-2.0-2024.json.gz": {
+      "size_bytes": 25231453,
+      "sha256": "ff8f79dccfce396e2a5187ca4d5f4286bb086b3a638e8d5a1336d7771858bdb7"
+    },
+    "nvdcve-2.0-2025.json.gz": {
+      "size_bytes": 25996017,
+      "sha256": "9bacd326f5868e0572ba79963281db1a3cadabcbff8c91000da5c4c9aa30c939"
+    },
+    "nvdcve-2.0-2026.json.gz": {
+      "size_bytes": 58604459,
+      "sha256": "4d504d48cad0e8af6056875b516d17dbb8ed9f433d5dba067dacb5afde6aa5ed"
+    }
   },
   "raw_snapshots": {
     "cisa_kev.json": {

@@ -125,7 +125,7 @@ globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buff
 import worker from {json.dumps(WORKER_PATH.as_uri())};
 globalThis.fetch = async () => new Response("{{}}", {{ status: 404 }});
 const env = {{
-  APP_VERSION: "0.4.1",
+  APP_VERSION: "0.4.2",
   DB: {{ prepare: () => ({{ bind() {{ return this; }}, first: async () => null, all: async () => ({{ results: [] }}), run: async () => ({{}}) }}) }},
 }};
 const ctx = {{ waitUntil(p) {{ p.catch(() => {{}}); }} }};
@@ -149,6 +149,7 @@ for (const c of cases) {{
   if (c.epss !== undefined) payload.epss = c.epss;
   if (c.safety_impact) payload.safety_impact = c.safety_impact;
   if (c.ssvc_exposure) payload.ssvc_exposure = c.ssvc_exposure;
+  if (c.mission_impact) payload.mission_impact = c.mission_impact;
 
   const req = new Request("https://deltat.dev/api/v1/assess", {{
     method: "POST",
@@ -225,14 +226,23 @@ console.log(JSON.stringify(out));
                             f"Case {cid} axis {axis} drift: JS={js_ax} vs PY={py_ax}",
                         )
 
-                    # 3. Exact SSVC decision & tree parity
+                    # 3. Exact SSVC decision, role-neutral keys, schema & tree parity
+                    self.assertEqual(js["schema_version"], py["schema_version"])
+                    self.assertEqual(js["carver_v"]["ssvc_decision"], py["carver_v"]["ssvc_decision"])
                     self.assertEqual(js["carver_v"]["gov_cisa_ssvc_decision"], py["carver_v"]["gov_cisa_ssvc_decision"])
+                    if c.get("ssvc_role") == "deployer":
+                        self.assertIsNone(js["carver_v"]["gov_cisa_ssvc_decision"])
                     py_tree = py["carver_v"]["ssvc_decision_tree"]
                     js_tree = js["carver_v"]["ssvc_decision_tree"]
                     self.assertEqual(js_tree["tree_id"], py_tree["tree_id"])
                     self.assertEqual(js_tree["decision"], py_tree["decision"])
                     self.assertEqual(js_tree["exploitation"], py_tree["exploitation"])
                     self.assertEqual(js_tree["automatable"], py_tree["automatable"])
+                    self.assertEqual(
+                        js_tree["input_provenance"],
+                        py_tree["input_provenance"],
+                        f"Case {cid} input_provenance drift: JS={js_tree['input_provenance']} vs PY={py_tree['input_provenance']}",
+                    )
                     if c.get("ssvc_role") == "deployer":
                         for k in ("exposure", "safety_impact", "mission_impact", "human_impact", "coordinator_equivalent"):
                             self.assertEqual(js_tree[k], py_tree[k], f"Case {cid} Deployer tree[{k!r}] drift")
@@ -271,6 +281,196 @@ console.log(JSON.stringify(out));
                                 py_ooda["survival"][sk],
                                 f"Case {cid} survival[{sk!r}] drift: JS={js_ooda['survival']} vs PY={py_ooda['survival']}",
                             )
+
+    def test_v042_mission_tier_auto_mission_impact_exposure_and_fail_closed_hi(self) -> None:
+        v31_rce = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        v31_local = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+        v31_phys = "CVSS:3.1/AV:P/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+
+        extra_cases = [
+            # Perplexity F3: mission_tier="auto" + secrets-pii -> C=5 -> mef_failure (carver_c_inferred)
+            {
+                "id": "f3-auto-high-c",
+                "cwe": "CWE-89",
+                "cvss": v31_rce,
+                "exposure": "internet",
+                "mission_tier": "auto",
+                "data": "secrets-pii",
+                "in_kev": True,
+                "ssvc_role": "deployer",
+                "mt": 3,
+            },
+            # Perplexity F3: mission_tier="auto" + standard -> C=2 -> degraded (carver_c_inferred)
+            {
+                "id": "f3-auto-low-c",
+                "cwe": "CWE-89",
+                "cvss": v31_rce,
+                "exposure": "internet",
+                "mission_tier": "auto",
+                "data": "standard",
+                "in_kev": True,
+                "ssvc_role": "deployer",
+                "mt": 3,
+            },
+            # Perplexity F2/F3: explicit mission_impact="mission_failure" -> HI="very high" -> IMMEDIATE
+            {
+                "id": "f2-mission-failure",
+                "cwe": "CWE-89",
+                "cvss": v31_rce,
+                "exposure": "internet",
+                "mission_tier": "prod",
+                "mission_impact": "mission_failure",
+                "in_kev": True,
+                "ssvc_role": "deployer",
+                "mt": 4,
+            },
+            # ChatGPT 2B: explicit exposure="internet" + AV:L keeps Deployer exposure="open"
+            {
+                "id": "2b-internet-avl",
+                "cwe": "CWE-78",
+                "cvss": v31_local,
+                "exposure": "internet",
+                "mission_tier": "prod",
+                "in_kev": True,
+                "ssvc_role": "deployer",
+                "mt": 3,
+            },
+            # ChatGPT 2B: exposure="auto" + AV:L infers "controlled" (cvss_av_inferred)
+            {
+                "id": "2b-auto-avl",
+                "cwe": "CWE-78",
+                "cvss": v31_local,
+                "exposure": "auto",
+                "mission_tier": "prod",
+                "in_kev": True,
+                "ssvc_role": "deployer",
+                "mt": 3,
+            },
+            # ChatGPT 2B: exposure="auto" + AV:P infers "small" (cvss_av_inferred)
+            {
+                "id": "2b-auto-avp",
+                "cwe": "CWE-287",
+                "cvss": v31_phys,
+                "exposure": "auto",
+                "mission_tier": "hvasset",
+                "ssvc_role": "deployer",
+                "mt": 2,
+            },
+            # Coordinator role-neutral vs gov_cisa_ssvc_decision check
+            {
+                "id": "coord-role-neutral",
+                "cwe": "CWE-89",
+                "cvss": v31_rce,
+                "exposure": "internet",
+                "mission_tier": "hvasset",
+                "in_kev": True,
+                "ssvc_role": "coordinator",
+                "mt": 4,
+            },
+        ]
+
+        js_script = f"""
+import crypto from "node:crypto";
+globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+import worker, {{ lookupHumanImpactEdge }} from {json.dumps(WORKER_PATH.as_uri())};
+globalThis.fetch = async () => new Response("{{}}", {{ status: 404 }});
+const env = {{
+  APP_VERSION: "0.4.2",
+  DB: {{ prepare: () => ({{ bind() {{ return this; }}, first: async () => null, all: async () => ({{ results: [] }}), run: async () => ({{}}) }}) }},
+}};
+const ctx = {{ waitUntil(p) {{ p.catch(() => {{}}); }} }};
+const cases = {json.dumps(extra_cases)};
+const out = [];
+for (const c of cases) {{
+  const payload = {{
+    repo: "local/parity-target",
+    cwe: c.cwe,
+    cvss: c.cvss,
+    exposure: c.exposure,
+    mission_tier: c.mission_tier,
+    data: c.data || "standard",
+    ssvc_role: c.ssvc_role,
+    mt: c.mt,
+  }};
+  if (c.in_kev !== undefined) payload.in_kev = c.in_kev;
+  if (c.mission_impact) payload.mission_impact = c.mission_impact;
+  const req = new Request("https://deltat.dev/api/v1/assess", {{
+    method: "POST",
+    headers: {{ "Content-Type": "application/json" }},
+    body: JSON.stringify(payload),
+  }});
+  const resp = await worker.fetch(req, env, ctx);
+  out.push({{ id: c.id, status: resp.status, body: await resp.json() }});
+}}
+let hiError = null;
+try {{
+  lookupHumanImpactEdge("negligible", "unknown_mission_impact");
+}} catch (e) {{
+  hiError = String(e.message || e);
+}}
+console.log(JSON.stringify({{ cases: out, hiError }}));
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", js_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        parsed = json.loads(proc.stdout.strip().splitlines()[-1])
+        js_map = {row["id"]: row for row in parsed["cases"]}
+
+        # Perplexity F7: unknown CERT/CC Human Impact composite MUST fail closed in worker.mjs
+        self.assertIsNotNone(parsed["hiError"])
+        self.assertIn("Unknown CERT/CC Human Impact composite", parsed["hiError"])
+
+        with tempfile.TemporaryDirectory() as td:
+            for c in extra_cases:
+                cid = c["id"]
+                with self.subTest(case_id=cid):
+                    self.assertEqual(js_map[cid]["status"], 200)
+                    js = js_map[cid]["body"]
+                    py = assess_vulnerability(
+                        repo_target=td,
+                        cwe=c["cwe"],
+                        cvss=c["cvss"],
+                        exposure=c["exposure"],
+                        mission_tier=c["mission_tier"],
+                        data_sensitivity=c.get("data", "standard"),
+                        in_kev=c.get("in_kev"),
+                        ssvc_role=c["ssvc_role"],
+                        mission_impact=c.get("mission_impact"),
+                        offline=True,
+                    ).to_dict()
+
+                    self.assertEqual(js["schema_version"], "carver-v/1.1-draft")
+                    self.assertEqual(py["schema_version"], "carver-v/1.1-draft")
+                    self.assertEqual(js["carver_v"]["ssvc_decision"], py["carver_v"]["ssvc_decision"])
+                    self.assertEqual(js["carver_v"]["gov_cisa_ssvc_decision"], py["carver_v"]["gov_cisa_ssvc_decision"])
+
+                    js_tree = js["carver_v"]["ssvc_decision_tree"]
+                    py_tree = py["carver_v"]["ssvc_decision_tree"]
+                    self.assertEqual(js_tree["input_provenance"], py_tree["input_provenance"])
+                    if c["ssvc_role"] == "deployer":
+                        self.assertIsNone(js["carver_v"]["gov_cisa_ssvc_decision"])
+                        for k in ("exposure", "safety_impact", "mission_impact", "human_impact", "decision"):
+                            self.assertEqual(js_tree[k], py_tree[k], f"{cid} Deployer tree[{k!r}] drift")
+
+            # Spot-check key invariants directly
+            self.assertEqual(js_map["f3-auto-high-c"]["body"]["carver_v"]["ssvc_decision_tree"]["mission_impact"], "mef_failure")
+            self.assertEqual(
+                js_map["f3-auto-high-c"]["body"]["carver_v"]["ssvc_decision_tree"]["input_provenance"]["mission_impact_source"],
+                "carver_c_inferred",
+            )
+            self.assertEqual(js_map["f2-mission-failure"]["body"]["carver_v"]["ssvc_decision"], "IMMEDIATE")
+            self.assertEqual(js_map["2b-internet-avl"]["body"]["carver_v"]["ssvc_decision_tree"]["exposure"], "open")
+            self.assertEqual(
+                js_map["2b-internet-avl"]["body"]["carver_v"]["ssvc_decision_tree"]["input_provenance"]["exposure_source"],
+                "system_exposure_flag",
+            )
+            self.assertEqual(js_map["2b-auto-avl"]["body"]["carver_v"]["ssvc_decision_tree"]["exposure"], "controlled")
+            self.assertEqual(js_map["2b-auto-avp"]["body"]["carver_v"]["ssvc_decision_tree"]["exposure"], "small")
+            self.assertEqual(js_map["coord-role-neutral"]["body"]["carver_v"]["gov_cisa_ssvc_decision"], "ACT")
 
 
 if __name__ == "__main__":

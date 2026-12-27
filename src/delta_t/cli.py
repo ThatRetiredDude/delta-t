@@ -33,6 +33,7 @@ _SSVC_ROLE_CHOICES = ["coordinator", "deployer"]
 _MT_EVIDENCE_CHOICES = ["static", "configured", "tested", "operational-measured", "effectiveness-verified"]
 _SAFETY_IMPACT_CHOICES = ["auto", "none", "negligible", "minor", "marginal", "major", "critical", "catastrophic"]
 _SSVC_EXPOSURE_CHOICES = ["auto", "small", "controlled", "open"]
+_MISSION_IMPACT_CHOICES = ["auto", "degraded", "mef_support_crippled", "mef_failure", "mission_failure"]
 _TEMPO_RANK = {"INSIDE": 1, "CONTESTED": 2, "BEHIND": 3}
 
 _ASCII_LOGO_LINES = (
@@ -55,6 +56,19 @@ def render_startup_banner(width: int = 78) -> str:
         "ANY KIND, express or implied, to the extent permitted by law.".center(width).rstrip(),
     ]
     return "\n".join(logo + meta)
+
+
+def _format_config_applied_summary(cfg_applied: Optional[dict]) -> Optional[tuple[str, str]]:
+    if not isinstance(cfg_applied, dict) or not cfg_applied.get("source_path"):
+        return None
+    src_path = str(cfg_applied["source_path"])
+    overrides = cfg_applied.get("overrides")
+    if isinstance(overrides, dict) and overrides:
+        ov_parts = [f"{k}={v}" for k, v in sorted(overrides.items())]
+        ov_str = ", ".join(ov_parts)
+    else:
+        ov_str = "no active overrides"
+    return src_path, ov_str
 
 
 def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
@@ -94,6 +108,14 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
         "==============================================================================",
         f" Δt (delta-t) :: {tel.full_name}" + (f" [{tel.inspection.scoped_path}]" if tel.inspection.scoped_path else ""),
         "==============================================================================",
+    ]
+    cfg_summary = _format_config_applied_summary(getattr(res, "config_applied", None))
+    if cfg_summary is not None:
+        cfg_src, cfg_ov = cfg_summary
+        lines.append(
+            f" Config Applied: {_sanitize_terminal_text(cfg_src)} ({_sanitize_terminal_text(cfg_ov)})"
+        )
+    lines.extend([
         f" Target & Archetype   : {res.asset_archetype.upper()} | visibility={tel.visibility.upper()} | confidence={tel.telemetry_confidence.upper()}",
         f" Repo Telemetry       : {traffic_line} ({tel.traffic_source})",
         f" Weakness & CVSS      : {res.cwe.cwe_id} ({res.cwe.name}) | {cvss_desc}{adv_str}",
@@ -103,7 +125,7 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
         f"   Ordinal Inputs      : T_A={cv.ooda.adversary_tempo_index:.2f}/5 (mean of A={cv.accessibility}, V={cv.vulnerability}, Rz={cv.recognizability}) vs. MT:{mt.score}/5",
         f"   OODA Ratio (ρ)      : {cv.ooda.rho:.2f}x  (log10 ρ = {cv.ooda.log10_rho:+.2f}) — {cv.ooda.status}",
         f"   OODA Loop Status    : {cv.ooda.summary}",
-    ]
+    ])
     if cv.ooda.p_exploitation_activity_14d_unmitigated is not None:
         lam_str = f"{cv.ooda.lambda_per_day:.4f}/d" if cv.ooda.lambda_per_day is not None else "∞ (EPSS=1.0)"
         red_pct = (cv.ooda.modeled_14d_exposure_reduction or 0.0) * 100.0
@@ -115,12 +137,15 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
             f"({red_str} exposure)"
         )
 
+    ev_ref = getattr(mt, "evidence_ref", None)
+    ev_line = f"{mt.evidence_level} (ref={_sanitize_terminal_text(ev_ref)})" if ev_ref else mt.evidence_level
     lines.extend([
         "------------------------------------------------------------------------------",
         " [STANDALONE MITIGATION TEMPO OVERLAY] (Drop-in for CVSS/EPSS/SSVC pipelines):",
         f"   MT Overlay ({res.mt_overlay_mode:<6}) : {res.mt_overlay}",
         f"   Strict CVSS+MT Vec  : {res.standalone_cvss_with_mt or 'null (numeric-only CBS; use --mt-overlay-mode prefix|compat)'}",
         f"   Mitigation Tempo    : MT:{mt.score}/5 — {mt.label}",
+        f"   MT Evidence Tier    : {ev_line}",
         f"   Est. 80% Guardrail  : τ_D = {cv.ooda.tau_d_human} ({mt.guardrail_type})",
         f"   80% Action Now      : {mt.recommended_80pct_action}",
     ])
@@ -131,7 +156,8 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
             ssvc_detail = (
                 f"Exp={ssvc_d['exploitation']}, Exposure={ssvc_d['exposure']}, "
                 f"Auto={ssvc_d['automatable']}, HumanImpact={ssvc_d['human_impact']} "
-                f"[SI={ssvc_d['safety_impact']}, MI={ssvc_d['mission_impact']}]"
+                f"[SI={ssvc_d['safety_impact']}, MI={ssvc_d['mission_impact']}], "
+                f"Coordinator Equivalent={ssvc_d['coordinator_equivalent']}"
             )
             ssvc_hdr = " [CERT/CC SSVC DEPLOYER v1.0.0 & 2D DISPATCH]:"
             ssvc_lbl = "CERT/CC SSVC Action "
@@ -185,6 +211,14 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
     assert cv.ooda is not None
     assert cv.ssvc_inputs is not None
 
+    ssvc_d = cv.ssvc_inputs.to_dict()
+    is_deployer = ssvc_d.get("role") == "deployer"
+    ssvc_header_badge = (
+        f"**CERT/CC Deployer SSVC: `{cv.ssvc_decision}`**"
+        if is_deployer
+        else f"**CISA SSVC: `{cv.ssvc_decision}`**"
+    )
+
     safe_repo_name = _escape_markdown_cell(tel.full_name)
     header = f"## Δt (`delta-t`) Vulnerability Tempo Assessment — `{safe_repo_name}`"
     if tel.inspection.scoped_path:
@@ -193,20 +227,48 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
     rows = [
         header,
         "",
-        f"> **`{cv.ooda.status}`** · **Δt = `{cv.ooda.delta_t_human}`** (τ_A `{cv.ooda.tau_a_human}` vs. τ_D `{cv.ooda.tau_d_human}`, ρ = `{cv.ooda.rho:.2f}x`) · **CISA SSVC: `{cv.ssvc_decision}`** · **`{res.mt_overlay}`**",
+    ]
+    cfg_summary = _format_config_applied_summary(getattr(res, "config_applied", None))
+    if cfg_summary is not None:
+        cfg_src, cfg_ov = cfg_summary
+        rows.append(
+            f"> **Config Applied:** `{_escape_markdown_cell(cfg_src)}` (`{_escape_markdown_cell(cfg_ov)}`)"
+        )
+        rows.append("")
+
+    ev_ref = getattr(mt, "evidence_ref", None)
+    ev_suffix = f" · evidence=`{mt.evidence_level}`" + (
+        f" (`{_escape_markdown_cell(ev_ref)}`)" if ev_ref else ""
+    )
+    rows.extend([
+        f"> **`{cv.ooda.status}`** · **Δt = `{cv.ooda.delta_t_human}`** (τ_A `{cv.ooda.tau_a_human}` vs. τ_D `{cv.ooda.tau_d_human}`, ρ = `{cv.ooda.rho:.2f}x`) · {ssvc_header_badge} · **`{res.mt_overlay}`**",
         "",
         "| Field | Value |",
         "| :--- | :--- |",
         f"| **Target & Archetype** | `{safe_repo_name}` (`{res.asset_archetype}`, visibility=`{tel.visibility}`, confidence=`{tel.telemetry_confidence}`) |",
         f"| **Weakness & CVSS** | `{res.cwe.cwe_id}` ({_escape_markdown_cell(res.cwe.name)}) · CVSS v{res.cvss.version} `{res.cvss.base_score}` |",
-        f"| **Mitigation Tempo (`MT`)** | `MT:{mt.score}/5` (τ_D = `{cv.ooda.tau_d_human}`) · `{res.mt_overlay}` |",
+        f"| **Mitigation Tempo (`MT`)** | `MT:{mt.score}/5` (τ_D = `{cv.ooda.tau_d_human}`) · `{res.mt_overlay}`{ev_suffix} |",
         f"| **80% Guardrail Action** | {_escape_markdown_cell(mt.recommended_80pct_action)} |",
-    ]
+    ])
 
     if not mt_only:
+        if is_deployer:
+            ssvc_row = (
+                f"| **CERT/CC Deployer SSVC (v1.0.0)** | **`{cv.ssvc_decision}`** "
+                f"(`Exp={ssvc_d['exploitation']}`, `Exposure={ssvc_d['exposure']}`, "
+                f"`Auto={ssvc_d['automatable']}`, `Safety={ssvc_d['safety_impact']}`, "
+                f"`Mission={ssvc_d['mission_impact']}`, `Human Impact={ssvc_d['human_impact']}`, "
+                f"`Coordinator Equivalent={ssvc_d['coordinator_equivalent']}`) |"
+            )
+        else:
+            ssvc_row = (
+                f"| **CISA SSVC Tree** | **`{cv.ssvc_decision}`** "
+                f"(`Exp={cv.ssvc_inputs.exploitation}`, `Auto={cv.ssvc_inputs.automatable}`, "
+                f"`Tech={cv.ssvc_inputs.technical_impact}`, `Mission={cv.ssvc_inputs.mission_wellbeing}`) |"
+            )
         rows.extend([
             f"| **CARVER-V Vector** | `{cv.vector_string}` (`{cv.raw_total}/30`, index `{cv.normalized_index}/10.0`) |",
-            f"| **CISA SSVC Tree** | **`{cv.ssvc_decision}`** (`Exp={cv.ssvc_inputs.exploitation}`, `Auto={cv.ssvc_inputs.automatable}`, `Tech={cv.ssvc_inputs.technical_impact}`, `Mission={cv.ssvc_inputs.mission_wellbeing}`) |",
+            ssvc_row,
             f"| **Operational Dispatch** | {_escape_markdown_cell(cv.operational_dispatch)} |",
             f"| **Target SLA** | {_escape_markdown_cell(cv.bod_22_01_sla)} |",
         ])
@@ -239,18 +301,40 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
 def _render_batch_text(batch: BatchAssessment) -> str:
     sc = batch.ssvc_counts
     oc = batch.ooda_counts
+    is_deployer = batch.ssvc_role == "deployer"
+    if is_deployer:
+        ssvc_line = (
+            f" CERT/CC Deployer SSVC: IMMEDIATE={sc['IMMEDIATE']} | "
+            f"OUT-OF-CYCLE={sc['OUT-OF-CYCLE']} | SCHEDULED={sc['SCHEDULED']} | DEFER={sc['DEFER']}"
+        )
+        ssvc_col_w = 13
+    else:
+        ssvc_line = (
+            f" CISA SSVC Dispatch   : ACT={sc['ACT']} | ATTEND={sc['ATTEND']} | "
+            f"TRACK*={sc['TRACK*']} | TRACK={sc['TRACK']}"
+        )
+        ssvc_col_w = 7
+
     lines = [
         "==============================================================================",
         f" Δt (delta-t) BATCH DISPATCH :: {batch.target_repo}  [format={batch.source_format}]",
         "==============================================================================",
+    ]
+    cfg_summary = _format_config_applied_summary(batch.config_applied)
+    if cfg_summary is not None:
+        cfg_src, cfg_ov = cfg_summary
+        lines.append(
+            f" Config Applied: {_sanitize_terminal_text(cfg_src)} ({_sanitize_terminal_text(cfg_ov)})"
+        )
+    lines.extend([
         f" Findings Assessed    : {len(batch.assessments)} unique ({batch.total_raw_findings} raw, {len(batch.skipped)} skipped)",
-        f" CISA SSVC Dispatch   : ACT={sc['ACT']} | ATTEND={sc['ATTEND']} | TRACK*={sc['TRACK*']} | TRACK={sc['TRACK']}",
+        ssvc_line,
         f" OODA Tempo Regimes   : BEHIND={oc['BEHIND']} | CONTESTED={oc['CONTESTED']} | INSIDE={oc['INSIDE']}",
         f" Pre-Exploit Deficits : {batch.pre_exploit_deficit_count}  |  High-CVSS Noise Compressed: {batch.noise_reduction_pct:.1f}%",
         "------------------------------------------------------------------------------",
-        f" {'#':>2}  {'FINDING / PKG':<30} {'CVSS':>4}  {'CARVER-V':<8} {'MT':<4} {'Δt':>7}  {'OODA':<9} {'SSVC':<7}",
+        f" {'#':>2}  {'FINDING / PKG':<30} {'CVSS':>4}  {'CARVER-V':<8} {'MT':<4} {'Δt':>7}  {'OODA':<9} {'SSVC':<{ssvc_col_w}}",
         "------------------------------------------------------------------------------",
-    ]
+    ])
     for idx, a in enumerate(batch.assessments, 1):
         cv = a.carver_v
         assert cv.ooda is not None
@@ -267,7 +351,7 @@ def _render_batch_text(batch: BatchAssessment) -> str:
         lines.append(
             f" {idx:>2}  {label:<30} {a.cvss.base_score:>4.1f}  "
             f"{cv.raw_total:>2}/30    MT:{cv.mitigation_tempo.score} {cv.ooda.delta_t_human:>7}  "
-            f"{cv.ooda.status:<9} {ssvc_lbl:<7}"
+            f"{cv.ooda.status:<9} {ssvc_lbl:<{ssvc_col_w}}"
         )
     lines.append("==============================================================================")
     return "\n".join(lines)
@@ -276,14 +360,49 @@ def _render_batch_text(batch: BatchAssessment) -> str:
 def _render_batch_markdown(batch: BatchAssessment) -> str:
     sc = batch.ssvc_counts
     oc = batch.ooda_counts
+    is_deployer = batch.ssvc_role == "deployer"
+    safe_repo = _escape_markdown_cell(batch.target_repo)
     rows = [
-        f"## Δt (`delta-t`) Batch Vulnerability Tempo Dispatch — `{batch.target_repo}`",
+        f"## Δt (`delta-t`) Batch Vulnerability Tempo Dispatch — `{safe_repo}`",
         "",
-        f"> **Assessed:** `{len(batch.assessments)}` (`{batch.source_format}`) · **`ACT`: `{sc['ACT']}`** · **`ATTEND`: `{sc['ATTEND']}`** · **Pre-Exploit Deficits: `{batch.pre_exploit_deficit_count}`** · **High-CVSS Noise Compressed: `{batch.noise_reduction_pct:.1f}%`** (`BEHIND={oc['BEHIND']}`, `CONTESTED={oc['CONTESTED']}`, `INSIDE={oc['INSIDE']}`)",
-        "",
-        "| # | Finding | CWE | CVSS | CARVER-V | `MT` | `Δt` (`[p10..p90]`) | OODA | CISA SSVC |",
-        "| :-: | :--- | :--- | :---: | :---: | :-: | :---: | :---: | :---: |",
     ]
+    cfg_summary = _format_config_applied_summary(batch.config_applied)
+    if cfg_summary is not None:
+        cfg_src, cfg_ov = cfg_summary
+        rows.append(
+            f"> **Config Applied:** `{_escape_markdown_cell(cfg_src)}` (`{_escape_markdown_cell(cfg_ov)}`)"
+        )
+        rows.append("")
+
+    if is_deployer:
+        summary_quote = (
+            f"> **Assessed:** `{len(batch.assessments)}` (`{batch.source_format}`) · "
+            f"**CERT/CC Deployer SSVC** — "
+            f"**`IMMEDIATE`: `{sc['IMMEDIATE']}`** · **`OUT-OF-CYCLE`: `{sc['OUT-OF-CYCLE']}`** · "
+            f"**`SCHEDULED`: `{sc['SCHEDULED']}`** · **`DEFER`: `{sc['DEFER']}`** · "
+            f"**Pre-Exploit Deficits: `{batch.pre_exploit_deficit_count}`** · "
+            f"**High-CVSS Noise Compressed: `{batch.noise_reduction_pct:.1f}%`** "
+            f"(`BEHIND={oc['BEHIND']}`, `CONTESTED={oc['CONTESTED']}`, `INSIDE={oc['INSIDE']}`)"
+        )
+        ssvc_col_hdr = "CERT/CC Deployer SSVC"
+    else:
+        summary_quote = (
+            f"> **Assessed:** `{len(batch.assessments)}` (`{batch.source_format}`) · "
+            f"**CISA SSVC** — "
+            f"**`ACT`: `{sc['ACT']}`** · **`ATTEND`: `{sc['ATTEND']}`** · "
+            f"**`TRACK*`: `{sc['TRACK*']}`** · **`TRACK`: `{sc['TRACK']}`** · "
+            f"**Pre-Exploit Deficits: `{batch.pre_exploit_deficit_count}`** · "
+            f"**High-CVSS Noise Compressed: `{batch.noise_reduction_pct:.1f}%`** "
+            f"(`BEHIND={oc['BEHIND']}`, `CONTESTED={oc['CONTESTED']}`, `INSIDE={oc['INSIDE']}`)"
+        )
+        ssvc_col_hdr = "CISA SSVC"
+
+    rows.extend([
+        summary_quote,
+        "",
+        f"| # | Finding | CWE | CVSS | CARVER-V | `MT` | `Δt` (`sensitivity band`) | OODA | {ssvc_col_hdr} |",
+        "| :-: | :--- | :--- | :---: | :---: | :-: | :---: | :---: | :---: |",
+    ])
     for idx, a in enumerate(batch.assessments, 1):
         cv = a.carver_v
         assert cv.ooda is not None
@@ -345,13 +464,14 @@ def _render_ingest_text(ing: IngestResult, *, stripped_lines: int = 0, use_color
     cwe = rep["inputs"]["cwe"]
     h = ing.hierarchy
     ref_str = f" (ref={_sanitize_terminal_text(ing.external_ref)})" if ing.external_ref else ""
+    ssvc_val = cv.get("ssvc_decision") or cv.get("gov_cisa_ssvc_decision")
     lines = [
         "==============================================================================",
         f" Δt FUSION CENTER :: INGESTED {_sanitize_terminal_text(ing.submission_id)}:v1{ref_str}",
         "==============================================================================",
         f" Scope     : company={_sanitize_terminal_text(h.company)} | app={_sanitize_terminal_text(h.app)} | repo={_sanitize_terminal_text(h.repo)} | surface={_sanitize_terminal_text(h.surface)}",
         f" Roles     : {', '.join(ing.chain_roles)} ({_sanitize_terminal_text(cwe['id'])} — {_sanitize_terminal_text(cwe['name'])})",
-        f" v1 Score  : CVSS={cvss['effective_score']:.1f} | CARVER-V={cv['raw_total']}/30 | SSVC={cv['gov_cisa_ssvc_decision']} | OODA={dt['status']} (Δt={dt['delta_t_human']})",
+        f" v1 Score  : CVSS={cvss['effective_score']:.1f} | CARVER-V={cv['raw_total']}/30 | SSVC={ssvc_val} | OODA={dt['status']} (Δt={dt['delta_t_human']})",
         f" Vector    : {cv['vector']}",
     ]
     if stripped_lines > 0:
@@ -370,11 +490,12 @@ def _render_ingest_markdown(ing: IngestResult, *, stripped_lines: int = 0) -> st
     dt = rep["delta_t"]
     cvss = rep["inputs"]["cvss"]
     h = ing.hierarchy
+    ssvc_val = cv.get("ssvc_decision") or cv.get("gov_cisa_ssvc_decision")
     lines = [
         f"### Δt Fusion Center — Ingested `{ing.submission_id}:v1`",
         f"- **Scope:** `{h.company}` → `{h.app}` → `{h.repo}` → `{h.surface}`",
         f"- **Chain Roles:** `{', '.join(ing.chain_roles)}`",
-        f"- **v1 Baseline:** CVSS `{cvss['effective_score']:.1f}` | CARVER-V `{cv['raw_total']}/30` | SSVC **`{cv['gov_cisa_ssvc_decision']}`** | OODA `{dt['status']}` (`Δt={dt['delta_t_human']}`)",
+        f"- **v1 Baseline:** CVSS `{cvss['effective_score']:.1f}` | CARVER-V `{cv['raw_total']}/30` | SSVC **`{ssvc_val}`** | OODA `{dt['status']}` (`Δt={dt['delta_t_human']}`)",
     ]
     if stripped_lines > 0:
         lines.append(f"- **Blind Mode:** Stripped `{stripped_lines}` pre-written chain lines")
@@ -613,26 +734,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_assess.add_argument(
         "--ssvc-role",
         choices=_SSVC_ROLE_CHOICES,
-        default="coordinator",
+        default=None,
         help="SSVC decision tree stakeholder role: coordinator (CISA v2.0.3, default) or deployer (CERT/CC 72-row v1.0.0).",
     )
     p_assess.add_argument(
         "--safety-impact",
         choices=_SAFETY_IMPACT_CHOICES,
-        default="auto",
+        default=None,
         help="CERT/CC SSVC Deployer safety impact (default: auto -> negligible unless CVSS v4.0 safety flag set).",
     )
     p_assess.add_argument(
         "--ssvc-exposure",
         choices=_SSVC_EXPOSURE_CHOICES,
-        default="auto",
+        default=None,
         help="Explicit CERT/CC SSVC Deployer System Exposure (small|controlled|open; default: auto).",
+    )
+    p_assess.add_argument(
+        "--mission-impact",
+        choices=_MISSION_IMPACT_CHOICES,
+        default=None,
+        help="Explicit CERT/CC SSVC Deployer Mission Impact (auto|degraded|mef_support_crippled|mef_failure|mission_failure).",
+    )
+    p_assess.add_argument(
+        "--strict-ssvc",
+        action="store_true",
+        help="Fail closed in Deployer mode if safety-impact or mission-impact relies on unverified auto defaults.",
     )
     p_assess.add_argument(
         "--tau-d-minutes",
         type=float,
         default=None,
-        help="Override ordinal MT anchor with measured defender containment latency in minutes (sets mt_evidence_level=operational-measured).",
+        help="Override ordinal MT anchor with measured defender containment latency in minutes (>= 1.0).",
     )
     p_assess.add_argument(
         "--mt-evidence-level",
@@ -641,10 +773,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Declare Mitigation Tempo evidence tier (static|configured|tested|operational-measured|effectiveness-verified).",
     )
     p_assess.add_argument(
+        "--mt-evidence-ref",
+        default=None,
+        help="Evidence reference (runbook/ticket/URL/measurement ID) supporting --mt-evidence-level or --tau-d-minutes.",
+    )
+    p_assess.add_argument(
+        "--eta",
+        type=float,
+        default=None,
+        help="Containment guardrail effectiveness in (0.0, 1.0] (required with --mt-evidence-level effectiveness-verified).",
+    )
+    p_assess.add_argument(
         "--config",
         dest="config_path",
         default=None,
-        help="Path to optional .delta-t.toml config file (auto-discovered in local repo root if omitted).",
+        help="Path to optional .delta-t.toml config file (explicit opt-in ONLY; never auto-loaded from target repo).",
     )
     p_assess.add_argument("--sarif-out", default=None, help="Write SARIF v2.1.0 report to this file path in addition to stdout.")
     p_assess.add_argument("--vex-out", default=None, help="Write OpenVEX v0.2.0 JSON document to this file path.")
@@ -697,13 +840,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument(
         "--ssvc-role",
         choices=_SSVC_ROLE_CHOICES,
-        default="coordinator",
+        default=None,
         help="SSVC decision tree stakeholder role: coordinator (CISA v2.0.3, default) or deployer (CERT/CC 72-row v1.0.0).",
     )
-    p_batch.add_argument("--safety-impact", choices=_SAFETY_IMPACT_CHOICES, default="auto")
-    p_batch.add_argument("--ssvc-exposure", choices=_SSVC_EXPOSURE_CHOICES, default="auto")
+    p_batch.add_argument("--safety-impact", choices=_SAFETY_IMPACT_CHOICES, default=None)
+    p_batch.add_argument("--ssvc-exposure", choices=_SSVC_EXPOSURE_CHOICES, default=None)
+    p_batch.add_argument("--mission-impact", choices=_MISSION_IMPACT_CHOICES, default=None)
+    p_batch.add_argument("--strict-ssvc", action="store_true")
     p_batch.add_argument("--tau-d-minutes", type=float, default=None)
     p_batch.add_argument("--mt-evidence-level", choices=_MT_EVIDENCE_CHOICES, default=None)
+    p_batch.add_argument("--mt-evidence-ref", default=None)
+    p_batch.add_argument("--eta", type=float, default=None)
     p_batch.add_argument("--config", dest="config_path", default=None)
     p_batch.add_argument("--sarif-out", default=None, help="Write combined multi-finding SARIF v2.1.0 report.")
     p_batch.add_argument("--vex-out", default=None, help="Write combined OpenVEX v0.2.0 JSON document.")
@@ -910,19 +1057,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                 package=args.package,
                 kev_file=args.kev_file,
                 intel_mirror=args.intel_mirror,
+                ssvc_role=args.ssvc_role,
+                safety_impact=args.safety_impact,
+                ssvc_exposure=args.ssvc_exposure,
+                mission_impact=args.mission_impact,
+                strict_ssvc=args.strict_ssvc,
+                tau_d_minutes=args.tau_d_minutes,
+                mt_evidence_level=args.mt_evidence_level,
+                mt_evidence_ref=args.mt_evidence_ref,
+                eta=args.eta,
+                config_path=args.config_path,
                 offline=args.offline,
                 use_cache=not args.no_cache,
             )
-            if args.ssvc_role != "coordinator" or "ssvc_role" in assess_vulnerability.__code__.co_varnames:
-                assess_kwargs["ssvc_role"] = args.ssvc_role
-            assess_kwargs["safety_impact"] = args.safety_impact
-            assess_kwargs["ssvc_exposure"] = args.ssvc_exposure
-            if args.tau_d_minutes is not None:
-                assess_kwargs["tau_d_minutes"] = args.tau_d_minutes
-            if args.mt_evidence_level is not None:
-                assess_kwargs["mt_evidence_level"] = args.mt_evidence_level
-            if args.config_path is not None:
-                assess_kwargs["config_path"] = args.config_path
             assessment = assess_vulnerability(**assess_kwargs)
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)
@@ -946,13 +1093,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         if fmt == "json":
             payload = assessment.to_dict()
             if args.mt_only:
-                payload = {
+                mt_payload = {
                     "schema_version": payload["schema_version"],
                     "tool": payload["tool"],
                     "target_repo": payload["target_repo"],
                     "delta_t": payload["delta_t"],
                     "standalone_mitigation_tempo": payload["standalone_mitigation_tempo"],
                 }
+                if payload.get("config_applied") is not None:
+                    mt_payload["config_applied"] = payload["config_applied"]
+                payload = mt_payload
             print(json.dumps(payload, indent=2, allow_nan=False))
         elif fmt == "sarif":
             print(json.dumps(assessment_to_sarif(assessment), indent=2, allow_nan=False))
@@ -1014,19 +1164,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                 compat_cvss_version=args.cvss_version,
                 kev_file=args.kev_file,
                 intel_mirror=args.intel_mirror,
+                ssvc_role=args.ssvc_role,
+                safety_impact=args.safety_impact,
+                ssvc_exposure=args.ssvc_exposure,
+                mission_impact=args.mission_impact,
+                strict_ssvc=args.strict_ssvc,
+                tau_d_minutes=args.tau_d_minutes,
+                mt_evidence_level=args.mt_evidence_level,
+                mt_evidence_ref=args.mt_evidence_ref,
+                eta=args.eta,
+                config_path=args.config_path,
                 offline=args.offline,
                 use_cache=not args.no_cache,
             )
-            if args.ssvc_role != "coordinator" or "ssvc_role" in assess_batch_report.__code__.co_varnames:
-                batch_kwargs["ssvc_role"] = args.ssvc_role
-            batch_kwargs["safety_impact"] = args.safety_impact
-            batch_kwargs["ssvc_exposure"] = args.ssvc_exposure
-            if args.tau_d_minutes is not None:
-                batch_kwargs["tau_d_minutes"] = args.tau_d_minutes
-            if args.mt_evidence_level is not None:
-                batch_kwargs["mt_evidence_level"] = args.mt_evidence_level
-            if args.config_path is not None:
-                batch_kwargs["config_path"] = args.config_path
             batch_res = assess_batch_report(**batch_kwargs)
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)
@@ -1100,8 +1250,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         mt = score.mitigation_tempo
         if args.json:
             payload = {
-                "schema_version": "carver-v/1.0-draft",
+                "schema_version": "carver-v/1.1-draft",
                 "tool": {"name": "delta-t", "version": __version__},
+                "config_applied": None,
                 "target_repo": "manual",
                 "standalone_mitigation_tempo": {
                     "token": mt.vector_token,
@@ -1109,6 +1260,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "label": mt.label,
                     "est_80pct_minutes": mt.est_80pct_minutes,
                     "eta": mt.eta,
+                    "evidence_level": mt.evidence_level,
+                    "evidence_ref": getattr(mt, "evidence_ref", None),
                     "overlay_mode": "hybrid",
                     "cvss_plus_mt_vector": None,
                     "mt_overlay": score.vector_string,
@@ -1131,8 +1284,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                         "MT_mitigation_tempo": mt.score,
                     },
                     "priority_tier": score.priority_tier,
+                    "ssvc_decision": score.ssvc_decision,
                     "gov_cisa_ssvc_decision": score.ssvc_decision,
                     "ssvc_decision_tree": score.ssvc_inputs.to_dict(),
+                    "readiness_advisory": score.readiness_advisory,
                     "operational_dispatch": score.operational_dispatch,
                     "recommended_sla": score.bod_22_01_sla,
                     "ooda_tempo_status": score.ooda_advantage,
