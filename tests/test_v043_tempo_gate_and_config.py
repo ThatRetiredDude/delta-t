@@ -420,7 +420,11 @@ class TestChatGPTFinding7DescriptorConfigOpen(unittest.TestCase):
                     load_delta_t_config(config_path=subdir)
                 with self.assertRaises(ValueError):
                     load_delta_t_config(config_path=big_cfg)
-            self.assertEqual(len(opened_fds), 2)
+            # On POSIX, os.open() on a directory succeeds and is rejected after os.fstat() (2 fds
+            # opened and explicitly closed). On Windows, os.open() on a directory raises EACCES
+            # before allocating an fd, so only big_cfg allocates an fd (1 fd opened and closed).
+            expected_opens = 1 if os.name == "nt" else 2
+            self.assertEqual(len(opened_fds), expected_opens)
             self.assertEqual(opened_fds, closed_fds)
 
     def test_oversized_config_rejected_by_fstat_and_by_bounded_read(self) -> None:
