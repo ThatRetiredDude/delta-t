@@ -356,6 +356,8 @@ def main() -> None:
     mission_impact = opt("INPUT_MISSION_IMPACT")
     mt_evidence_level = opt("INPUT_MT_EVIDENCE_LEVEL")
     mt_evidence_ref = opt("INPUT_MT_EVIDENCE_REF")
+    contact_observed = opt_bool("INPUT_CONTACT_OBSERVED")
+    clock_origin = opt("INPUT_CLOCK_ORIGIN")
     target_repo = opt("INPUT_TARGET_REPO") or "."
     config_path = opt("INPUT_CONFIG")
     scanner_report = opt("INPUT_SCANNER_REPORT")
@@ -382,6 +384,8 @@ def main() -> None:
                 mission_tier=opt("INPUT_MISSION_TIER") or "auto",
                 data_sensitivity=opt("INPUT_DATA_SENSITIVITY") or "auto",
                 has_waf_or_flag=opt_bool("INPUT_WAF"),
+                contact_observed=contact_observed,
+                clock_origin=clock_origin,
                 kev_file=opt("INPUT_KEV_FILE"),
                 intel_mirror=opt("INPUT_INTEL_MIRROR"),
                 mt_overlay_mode=opt("INPUT_MT_OVERLAY_MODE") or "hybrid",
@@ -489,6 +493,8 @@ def main() -> None:
             epss=epss_val,
             in_kev=opt_bool("INPUT_KEV"),
             has_poc=opt_bool("INPUT_POC"),
+            contact_observed=contact_observed,
+            clock_origin=clock_origin,
             has_waf_or_flag=opt_bool("INPUT_WAF"),
             kev_file=opt("INPUT_KEV_FILE"),
             intel_mirror=opt("INPUT_INTEL_MIRROR"),

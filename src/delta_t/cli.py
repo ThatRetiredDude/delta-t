@@ -24,10 +24,16 @@ from .fusion import (
     render_red_escalation_banner,
 )
 from .html_report import render_batch_html, render_ledger_html, write_text_file_safe
-from .model import SSVC_DECISION_RANK, evaluate_manual, evaluate_tempo_gate_status
+from .model import (
+    CLOCK_ORIGIN_VALUES,
+    SSVC_DECISION_RANK,
+    evaluate_manual,
+    evaluate_tempo_gate_status,
+)
 from .sarif import assessment_to_sarif, assessments_to_sarif
 
 _SSVC_RANK = dict(SSVC_DECISION_RANK)
+_CLOCK_ORIGIN_CHOICES = list(CLOCK_ORIGIN_VALUES)
 _FAIL_ON_CHOICES = ["ACT", "ATTEND", "TRACK*", "TRACK", "IMMEDIATE", "OUT-OF-CYCLE", "SCHEDULED", "DEFER"]
 _SSVC_ROLE_CHOICES = ["coordinator", "deployer"]
 _MT_EVIDENCE_CHOICES = ["static", "configured", "tested", "operational-measured", "effectiveness-verified"]
@@ -132,6 +138,11 @@ def _render_text(res: AutoAssessment, mt_only: bool = False) -> str:
         f"   OODA Ratio (ρ)      : {cv.ooda.rho:.2f}x  (log10 ρ = {cv.ooda.log10_rho:+.2f}) — {cv.ooda.status}",
         f"   OODA Loop Status    : {cv.ooda.summary}",
     ])
+    if cv.ooda.contact_observed or cv.ooda.clock_origin != "unknown":
+        contact_tag = "OBSERVED (immediate contact posture — even if blocked/unsuccessful)" if cv.ooda.contact_observed else "none observed"
+        lines.append(
+            f"   OODA Clock (t_0)    : origin={cv.ooda.clock_origin} | contact={contact_tag}"
+        )
     if cv.ooda.p_exploitation_activity_14d_unmitigated is not None:
         lam_str = f"{cv.ooda.lambda_per_day:.4f}/d" if cv.ooda.lambda_per_day is not None else "∞ (EPSS=1.0)"
         red_pct = (cv.ooda.modeled_14d_exposure_reduction or 0.0) * 100.0
@@ -260,6 +271,11 @@ def _render_markdown(res: AutoAssessment, mt_only: bool = False) -> str:
         f"| **Mitigation Tempo (`MT`)** | `MT:{mt.score}/5` (τ_D = `{cv.ooda.tau_d_human}`) · `{res.mt_overlay}`{ev_suffix} |",
         f"| **80% Guardrail Action** | {_escape_markdown_cell(mt.recommended_80pct_action)} |",
     ])
+    if cv.ooda.contact_observed or cv.ooda.clock_origin != "unknown":
+        contact_md = "**OBSERVED** (immediate contact posture)" if cv.ooda.contact_observed else "none observed"
+        rows.append(
+            f"| **OODA Clock (`t_0`)** | origin=`{cv.ooda.clock_origin}` · contact={contact_md} |"
+        )
 
     if not mt_only:
         if is_deployer:
@@ -706,6 +722,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_assess.add_argument("--kev", action="store_true", default=None, help="Flag if listed in CISA KEV.")
     p_assess.add_argument("--ransomware", action="store_true", default=None, help="Flag confirmed CISA KEV ransomware campaign exploitation.")
     p_assess.add_argument("--poc", action="store_true", default=None, help="Flag if a deterministic PoC / exploit exists.")
+    p_assess.add_argument(
+        "--contact-observed",
+        action="store_true",
+        default=None,
+        help="Flag an observed exploit attempt in local/perimeter telemetry (even if blocked/unsuccessful); forces active exploitation and collapses τ_A immediately.",
+    )
+    p_assess.add_argument(
+        "--clock-origin",
+        choices=_CLOCK_ORIGIN_CHOICES,
+        default=None,
+        help="Record when the defender's OODA clock started (unknown|defect-introduction|private-discovery|public-disclosure|contact-observed; 'contact-observed' implies --contact-observed).",
+    )
     p_assess.add_argument("--waf", dest="waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail capability.")
     p_assess.add_argument("--no-waf", dest="waf", action="store_false", help="Explicitly deny edge WAF / gateway / feature-flag guardrail credit on this target/route.")
     p_assess.add_argument(
@@ -839,6 +867,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--exposure", choices=["auto", "internet", "auth-internet", "internal", "airgapped"], default="auto")
     p_batch.add_argument("--mission-tier", choices=["auto", "hvasset", "prod", "internal", "sandbox"], default="auto")
     p_batch.add_argument("--data", choices=["auto", "secrets-pii", "regulated", "standard", "public"], default="auto")
+    p_batch.add_argument(
+        "--contact-observed",
+        action="store_true",
+        default=None,
+        help="Flag observed exploit attempts across the batch (even if blocked/unsuccessful).",
+    )
+    p_batch.add_argument(
+        "--clock-origin",
+        choices=_CLOCK_ORIGIN_CHOICES,
+        default=None,
+        help="Record OODA clock-start regime for this batch (unknown|defect-introduction|private-discovery|public-disclosure|contact-observed).",
+    )
     p_batch.add_argument("--waf", dest="waf", action="store_true", default=None, help="Confirm edge WAF / gateway / feature-flag guardrail.")
     p_batch.add_argument("--no-waf", dest="waf", action="store_false", help="Explicitly deny edge WAF / gateway / feature-flag guardrail credit.")
     p_batch.add_argument("--mt-overlay-mode", choices=["hybrid", "prefix", "compat"], default="hybrid")
@@ -896,6 +936,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_man.add_argument("--epss", type=float, default=None, help="Optional EPSS probability in [0.0, 1.0].")
     p_man.add_argument("--kev", action="store_true", help="Flag if listed in CISA KEV.")
     p_man.add_argument("--poc", action="store_true", help="Flag if a deterministic PoC exists.")
+    p_man.add_argument("--contact-observed", action="store_true", help="Flag an observed exploit attempt in local telemetry (even if blocked/unsuccessful).")
+    p_man.add_argument("--clock-origin", choices=_CLOCK_ORIGIN_CHOICES, default="unknown", help="Operational OODA clock-start regime.")
     p_man.add_argument("--no-banner", action="store_true", help="Suppress the ASCII startup banner in text output.")
     p_man.add_argument("--json", action="store_true", help="Emit machine-readable JSON.")
 
@@ -1073,6 +1115,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 in_kev=True if args.kev else None,
                 kev_ransomware=True if args.ransomware else None,
                 has_poc=True if args.poc else None,
+                contact_observed=True if args.contact_observed else None,
+                clock_origin=args.clock_origin,
                 has_waf_or_flag=args.waf,
                 mt_overlay_mode=args.mt_overlay_mode,
                 compat_cvss_version=args.cvss_version,
@@ -1193,6 +1237,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 mission_tier=args.mission_tier,
                 data_sensitivity=args.data,
                 has_waf_or_flag=args.waf,
+                contact_observed=True if args.contact_observed else None,
+                clock_origin=args.clock_origin,
                 mt_overlay_mode=args.mt_overlay_mode,
                 compat_cvss_version=args.cvss_version,
                 kev_file=args.kev_file,
@@ -1290,6 +1336,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 epss=args.epss,
                 in_kev=args.kev,
                 has_poc=args.poc,
+                contact_observed=True if args.contact_observed else None,
+                clock_origin=args.clock_origin,
             )
         except ValueError as exc:
             print(f"delta-t error: {exc}", file=sys.stderr)

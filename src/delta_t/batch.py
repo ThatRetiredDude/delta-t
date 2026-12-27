@@ -31,7 +31,7 @@ from ._version import __version__
 from .calculator import AutoAssessment, assess_vulnerability
 from .config import load_delta_t_config
 from .cvss import parse_cvss
-from .model import MT_EVIDENCE_LEVELS
+from .model import MT_EVIDENCE_LEVELS, normalize_clock_origin
 from .intel import (
     AdvisoryIntel,
     _MAX_HTTP_JSON_BYTES,
@@ -772,6 +772,8 @@ def assess_batch_report(
     mission_tier: str = "auto",
     data_sensitivity: str = "auto",
     has_waf_or_flag: Optional[bool] = None,
+    contact_observed: Optional[bool] = None,
+    clock_origin: Optional[str] = None,
     mt_overlay_mode: str = "hybrid",
     compat_cvss_version: str = "3.1",
     github_token: Optional[str] = None,
@@ -807,6 +809,13 @@ def assess_batch_report(
     if mt_evidence_level is not None and mt_evidence_level not in MT_EVIDENCE_LEVELS:
         raise ValueError(
             f"Invalid mt_evidence_level: {mt_evidence_level!r} (expected one of {', '.join(MT_EVIDENCE_LEVELS)})"
+        )
+    if contact_observed is not None and not isinstance(contact_observed, bool):
+        raise ValueError(f"contact_observed must be a boolean or None, got {contact_observed!r}")
+    norm_clock_origin = normalize_clock_origin(clock_origin)
+    if norm_clock_origin == "contact-observed" and contact_observed is False:
+        raise ValueError(
+            "Conflicting inputs: clock_origin='contact-observed' cannot be combined with contact_observed=False"
         )
 
     cfg_applied: Optional[Dict[str, Any]] = None
@@ -948,6 +957,8 @@ def assess_batch_report(
                 in_kev=in_kev_flag,
                 kev_ransomware=ransomware_flag if kev_rec is not None else None,
                 has_waf_or_flag=has_waf_or_flag,
+                contact_observed=contact_observed,
+                clock_origin=clock_origin,
                 mt_overlay_mode=mt_overlay_mode,
                 compat_cvss_version=compat_cvss_version,
                 package=rf.package,
@@ -1009,6 +1020,8 @@ def assess_batch_report(
                     "mission_impact",
                     "safety_impact",
                     "tau_d_minutes",
+                    "clock_origin",
+                    "contact_observed",
                     "configuration",
                 )
             ):

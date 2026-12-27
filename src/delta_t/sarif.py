@@ -215,6 +215,8 @@ def _build_sarif_rule_and_result(
         tags.append("cisa/kev")
     if assessment.extra_factors.get("kev_ransomware"):
         tags.append("cisa/kev-ransomware")
+    if assessment.extra_factors.get("contact_observed"):
+        tags.append("ooda/contact-observed")
     if cv.pre_exploit_tempo_deficit:
         tags.append("ooda/pre-exploit-tempo-deficit")
 
@@ -291,6 +293,8 @@ def _build_sarif_rule_and_result(
         "operational_dispatch": cv.operational_dispatch,
         "recommended_sla": cv.bod_22_01_sla,
         "delta_t": cv.ooda.to_dict(),
+        "contact_observed": bool(assessment.extra_factors.get("contact_observed", False)),
+        "clock_origin": str(assessment.extra_factors.get("clock_origin") or "unknown"),
         "telemetry_confidence": assessment.repo.telemetry_confidence,
     }
     ev_ref = getattr(mt, "evidence_ref", None)
