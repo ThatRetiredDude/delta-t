@@ -250,6 +250,9 @@ def _validate_http_url(url: str, *, purpose: str = "endpoint") -> str:
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Fail-closed redirect blocker preventing cross-host API key / header leakage on 3xx (FUS-03)."""
 
+    # Python 3.10's HTTPRedirectHandler omits http_error_308; wire it explicitly for uniform 3xx handling.
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
         if fp is not None:
             try:
