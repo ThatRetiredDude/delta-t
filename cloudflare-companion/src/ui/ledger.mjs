@@ -68,7 +68,7 @@ export function renderLedgerPage(origin) {
       <div class="lstat"><div class="lstat-num" id="stat-total">428,094</div><div class="lstat-lbl">Unique CVEs &amp; VRTs (856,188 dual assessments)</div></div>
       <div class="lstat"><div class="lstat-num BEHIND">551</div><div class="lstat-lbl">Silent Killers (CVSS &lt; 7.0 → ACT/ATTEND)</div></div>
       <div class="lstat"><div class="lstat-num INSIDE">8,146</div><div class="lstat-lbl">Paper Tigers (CVSS ≥ 9.0 → TRACK)</div></div>
-      <div class="lstat"><div class="lstat-num" style="color:var(--cyan);">62,359/s</div><div class="lstat-lbl">Evaluation throughput · 0 crashes</div></div>
+      <div class="lstat"><div class="lstat-num" style="color:var(--cyan);">0 crashes</div><div class="lstat-lbl">Across 451,790 full-census runs (2017–2026)</div></div>
     </div>
   </div>
 </section>

@@ -5,6 +5,15 @@ The project is currently pre-beta (`0.x.y`). Breaking changes within pre-1.0 rel
 
 ---
 
+## [0.4.1] - 2026-12-26
+
+### Documentation & Web UI Polish
+- **Cloudflare Companion UI (`deltat.dev`):** Replaced the uncontextualized `62,359/s` microbenchmark stat tile in `cloudflare-companion/src/ui/ledger.mjs` with the verified `0 crashes · 451,790 full-census runs (2017–2026)` figure; updated `cloudflare-companion/src/ui/home.mjs` to replace stale `[Δt_p10 .. Δt_p90]` and `"14-day breach risk"` copy with `tempo_band`, `mt_evidence_level`, `36 + 72` CERT/CC SSVC parity, and modeled 14-day exploitation-activity exposure wording.
+- **Comprehensive Wiki Sync (`docs/wiki/`):** Fixed `02-Math-and-CARVER-V-Engine.md` (`T_A = (A + V + Rz)/3`, `tempo_band` `±25%/40%/60%` formula, honest EPSS population-prior terminology, 5-tier `mt_evidence_level`, `.delta-t.toml`, modular `src/delta_t/code_inspector/`, and both vendored 36-row Coordinator + 72-row CERT/CC Deployer SSVC trees), refreshed `Home.md` TOC/diagram, and added all `v0.3.4`/`v0.4.0` flags (`--ssvc-role`, `--safety-impact`, `--ssvc-exposure`, `--tau-d-minutes`, `--mt-evidence-level`, `--config`, `--vex-out`, `--html-out`) to `05-CLI-Env-and-Rule-Index.md`.
+- **README & Contributor Docs:** Updated `README.md` Mode 2 summary to highlight both authentic vendored SSVC trees (`coordinator` + `deployer`) and updated `AGENTS.md` to reflect the 7-job CI matrix (including `ruff` + `coverage >= 80%`).
+
+---
+
 ## [0.4.0] - 2026-12-26
 
 ### Breaking Changes (Pre-Beta — End of `0.3.x` Compatibility Aliases)

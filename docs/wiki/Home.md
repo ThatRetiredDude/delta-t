@@ -18,13 +18,13 @@
    - [1.8 Output Formats (`text`, `json`, `sarif`, `markdown`)](01-Quickstart-Guide.md#18-output-formats-text-json-sarif-markdown)
 2. **[02 — Time-Margin Math, CARVER-V & CISA SSVC Engine](02-Math-and-CARVER-V-Engine.md)**
    - [2.1 Core Clock Equations ($\tau_D, \tau_A, \Delta t, \rho$)](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
-   - [2.2 EPSS Survival Hazard ($\lambda_{\text{day}}$) & 14-Day Guardrail Risk Reduction ($\eta = 0.80$)](02-Math-and-CARVER-V-Engine.md#22-epss-survival-hazard--14-day-guardrail-risk-reduction)
-   - [2.3 Uncertainty Confidence Intervals (`[Δt_p10 .. Δt_p90]`) & Pre-Exploit Tempo Deficit](02-Math-and-CARVER-V-Engine.md#23-uncertainty-confidence-intervals--pre-exploit-tempo-deficit)
+   - [2.2 Constant-Hazard EPSS Exploitation-Activity Prior ($\lambda_{\text{day}}$) & Modeled Exposure Reduction ($\eta = 0.80$)](02-Math-and-CARVER-V-Engine.md#22-constant-hazard-epss-exploitation-activity-prior--modeled-exposure-reduction)
+   - [2.3 Deterministic Sensitivity Bands (`tempo_band`) & Pre-Exploit Tempo Deficit](02-Math-and-CARVER-V-Engine.md#23-deterministic-sensitivity-bands-tempo_band--pre-exploit-tempo-deficit)
    - [2.4 The 7 Axes of `CARVER-V/MT` (`C`, `A`, `R`, `V`, `E`, `Rz`, `MT`)](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
    - [2.5 Multi-Language AST Code Inspection & Anti-Gaming Invariants](02-Math-and-CARVER-V-Engine.md#25-multi-language-ast-code-inspection--anti-gaming-invariants)
    - [2.6 CVSS v3.0 / v3.1 / v4.0 (`EQ1–EQ6`) & Numeric `CBS` Modes](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
    - [2.7 207-CWE Guardrail Feasibility Catalog & 32 Bugcrowd VRT CLI Presets](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--32-bugcrowd-vrt-cli-presets)
-   - [2.8 Official 36-Row 4-Factor CISA SSVC Decision Tree](02-Math-and-CARVER-V-Engine.md#28-official-36-row-4-factor-cisa-ssvc-decision-tree)
+   - [2.8 Vendored SSVC Trees (36-Row CISA Coordinator & 72-Row CERT/CC Deployer)](02-Math-and-CARVER-V-Engine.md#28-vendored-ssvc-trees-36-row-cisa-coordinator--72-row-certcc-deployer)
 3. **[03 — Δt Fusion Center & BYO-API LLM Chain Verifier](03-Fusion-Center-and-BYO-LLM.md)**
    - [3.1 Why Single-Finding Triage Misses Compound Chains](03-Fusion-Center-and-BYO-LLM.md#31-why-single-finding-triage-misses-compound-chains)
    - [3.2 4-Tier Asset Scope Hierarchy (`company → app → repo → surface`)](03-Fusion-Center-and-BYO-LLM.md#32-4-tier-asset-scope-hierarchy-company--app--repo--surface)
@@ -56,7 +56,7 @@
 flowchart LR
     subgraph Inputs["Vulnerability & Target Inputs"]
         A1["CVE / GHSA / CWE / CVSS v3.0-v4.0 / CBS"]
-        A2["Bugcrowd VRT (254 Classes / P1-P5)"]
+        A2["Bugcrowd VRT (32 CLI Presets / 254 Ledger Leaves)"]
         A3["Scanner Reports (Trivy, Grype, OSV, Dependabot, pip-audit, SARIF)"]
         A4["Target Repo / Monorepo Subpath (AST + CI/CD + Guardrails)"]
     end
@@ -64,7 +64,7 @@ flowchart LR
     subgraph Engine["Zero-Dependency Δt Core (Python >=3.10 stdlib)"]
         B1["CARVER-V (C, A, R, V, E, Rz) + MT:1-5"]
         B2["Clock & Survival Math (τ_D, τ_A, Δt, ρ, λ_day)"]
-        B3["Official 36-Row CISA SSVC Tree"]
+        B3["Vendored SSVC Trees (36-Row Coordinator + 72-Row Deployer)"]
     end
 
     subgraph Fusion["Local-First Δt Fusion Center (SQLite + BYO-LLM)"]

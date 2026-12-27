@@ -305,7 +305,7 @@ export function renderHomePage(origin) {
   <div class="container">
     <div class="hero-grid">
       <div>
-        <div class="pill">v0.4.0 · Pure Python Stdlib · Apache-2.0</div>
+        <div class="pill">v0.4.1 · Pure Python Stdlib · Apache-2.0</div>
         <h1 class="hero-h1">
           Can your 80% guardrail land <span class="accent">before</span> an attacker exploits the bug?
         </h1>
@@ -373,7 +373,7 @@ export function renderHomePage(origin) {
         </div>
 
         <div class="race-explain" id="r-explain">
-          <strong>Why SSVC is ACT while Tempo is INSIDE:</strong> Active exploitation demands immediate action, and your verified WAF/middleware guardrail (<code>MT:5 · 15m</code>) can land <em>before</em> automated scanners hit (<code>30m</code>) — cutting 14-day breach risk by <strong>55%</strong> while engineering ships the full patch.
+          <strong>Why SSVC is ACT while Tempo is INSIDE:</strong> Active exploitation demands immediate action, and your verified WAF/middleware guardrail (<code>MT:5 · 15m</code>) can land <em>before</em> automated scanners hit (<code>30m</code>) — cutting modeled 14-day exploitation-activity exposure by <strong>55%</strong> (EPSS pop. prior) while engineering ships the full patch.
         </div>
       </div>
     </div>
@@ -384,8 +384,8 @@ export function renderHomePage(origin) {
         <div class="stat-lbl">Historical CVEs &amp; VRTs indexed (1999–2026)</div>
       </div>
       <div class="stat-tile">
-        <div class="stat-num INSIDE">36/36</div>
-        <div class="stat-lbl">Exact CISA SSVC v2.0.3 &amp; FIRST CVSS v4.0 parity</div>
+        <div class="stat-num INSIDE">36 + 72</div>
+        <div class="stat-lbl">Exact CERT/CC SSVC &amp; FIRST CVSS v4.0 parity</div>
       </div>
       <div class="stat-tile">
         <div class="stat-num" style="color:var(--cyan);">207 / 32</div>
@@ -580,7 +580,7 @@ delta-t assess \\
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-top:14px;">
         <div id="qs-note" style="font-size:13px;color:var(--muted);">
-          Returns <code>Δt</code>, <code>[Δt_p10 .. Δt_p90]</code>, <code>ρ</code>, full <code>CARVER-V/MT</code> vector, <code>CISA SSVC</code> decision, 80% containment guardrail, and line-by-line audit trail.
+          Returns <code>Δt</code>, deterministic <code>tempo_band</code> sensitivity band, <code>ρ</code>, full <code>CARVER-V/MT</code> vector + <code>mt_evidence_level</code>, authentic <code>CISA/CERT/CC SSVC</code> decision, 80% containment guardrail, and line-by-line audit trail.
         </div>
         <a href="/docs" style="font-family:var(--mono);font-size:12.5px;">Full CLI &amp; API Reference →</a>
       </div>
@@ -619,7 +619,7 @@ const RACE_DATA = {
     oodaCls: 'INSIDE',
     ssvc: 'ACT',
     ssvcCls: 'ACT',
-    explain: '<strong>Why SSVC is ACT while Tempo is INSIDE:</strong> Active exploitation demands immediate action, and your verified WAF/middleware guardrail (<code>MT:5 · 15m</code>) can land <em>before</em> automated scanners hit (<code>30m</code>) — cutting 14-day breach risk by <strong>55%</strong> while engineering ships the full patch.'
+    explain: '<strong>Why SSVC is ACT while Tempo is INSIDE:</strong> Active exploitation demands immediate action, and your verified WAF/middleware guardrail (<code>MT:5 · 15m</code>) can land <em>before</em> automated scanners hit (<code>30m</code>) — cutting modeled 14-day exploitation-activity exposure by <strong>55%</strong> (EPSS pop. prior) while engineering ships the full patch.'
   },
   behind: {
     tag: 'CVE-2025-29927 · Legacy HVA',
@@ -688,7 +688,7 @@ delta-t assess \\\\
   --exposure internet \\\\
   --mission-tier prod \\\\
   --intel-mirror ${cleanOrigin}\`,
-    note: 'Returns Δt, [Δt_p10 .. Δt_p90], ρ, full CARVER-V/MT vector, CISA SSVC decision, 80% containment guardrail, and line-by-line audit trail.'
+    note: 'Returns Δt, deterministic tempo_band sensitivity band, ρ, full CARVER-V/MT vector + mt_evidence_level, authentic CISA/CERT/CC SSVC decision, 80% containment guardrail, and line-by-line audit trail.'
   },
   mt: {
     title: 'Keep CVSS in your compliance pipeline — append standalone /MT:1-5',

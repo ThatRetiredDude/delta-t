@@ -23,20 +23,21 @@
 - **CBS (`CBS:x.x/MT:y`):** Numeric-only CVSS Base Score token that never fabricates unknown CIA metrics → [§1.5](01-Quickstart-Guide.md#15-drop-in-standalone-mt-cvss-overlay---mt-only), [§2.6](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
 - **Chain Roles (`ENTRY_PIVOT`, `GUARD_BYPASS`, `CREDENTIAL_LEAK`, `TERMINAL_SINK`):** Deterministic CWE+CVSS role tags in the Fusion Center → [§3.4](03-Fusion-Center-and-BYO-LLM.md#34-chain-roles-8-catalyst-transitions--anti-gaming-rules)
 - **CISA KEV:** Known Exploited Vulnerabilities catalog (`BOD 22-01`), including ransomware campaign velocity floors (`15m`) → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
-- **CISA SSVC (`TRACK`, `TRACK*`, `ATTEND`, `ACT`):** Official 36-row Stakeholder-Specific Vulnerability Categorization tree (coined by CMU SEI / CERT/CC, adopted by CISA) → [§2.8](02-Math-and-CARVER-V-Engine.md#28-official-36-row-4-factor-cisa-ssvc-decision-tree)
+- **CERT/CC Deployer SSVC (`DEFER`, `SCHEDULED`, `OUT-OF-CYCLE`, `IMMEDIATE`):** Official 72-row Deployer Patch Application Priority tree (`--ssvc-role deployer`) paired with the 16-row Human Impact composite (`safety_impact × mission_impact`) → [§2.8](02-Math-and-CARVER-V-Engine.md#28-vendored-ssvc-trees-36-row-cisa-coordinator--72-row-certcc-deployer)
+- **CISA SSVC Coordinator (`TRACK`, `TRACK*`, `ATTEND`, `ACT`):** Official 36-row Stakeholder-Specific Vulnerability Categorization tree (`--ssvc-role coordinator`) → [§2.8](02-Math-and-CARVER-V-Engine.md#28-vendored-ssvc-trees-36-row-cisa-coordinator--72-row-certcc-deployer)
 - **Criticality (`C`, `1–5`):** Mission value, Federal HVA status, safety impact, and AST-verified crown jewels → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
 - **CVSS v4.0 MacroVectors (`EQ1–EQ6`):** Exact FIRST.org equivalence-class scoring engine → [§2.6](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
 - **DeepSeek (`deepseek-chat` / `deepseek-reasoner`):** Dual OpenAI & Anthropic wire-format support with brace-safe `<think>` stripping → [§3.7](03-Fusion-Center-and-BYO-LLM.md#37-deepseek-deepseek-chat--deepseek-reasoner--reasoning-effort---llm-effort)
 - **Delta-t ($\Delta t = \tau_A - \tau_D$):** Signed defender-vs-adversary clock margin in minutes → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
 - **Effect (`E`, `1–5`):** Operational blast radius across services, downstream consumers, or crossed trust boundaries → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
 - **Effort Level (`--llm-effort`):** Unified reasoning control (`auto|none|low|medium|high|max`) across OpenAI, Anthropic, DeepSeek, and Gemini → [§3.7](03-Fusion-Center-and-BYO-LLM.md#37-deepseek-deepseek-chat--deepseek-reasoner--reasoning-effort---llm-effort)
-- **EPSS & Hazard Rate ($\lambda_{\text{day}}$):** FIRST.org 30-day exploitation probability transformed into continuous survival hazard → [§2.2](02-Math-and-CARVER-V-Engine.md#22-epss-survival-hazard--14-day-guardrail-risk-reduction)
-- **Eta ($\eta = 0.80$):** Containment guardrail hazard-reduction efficacy (`80%`) → [§2.2](02-Math-and-CARVER-V-Engine.md#22-epss-survival-hazard--14-day-guardrail-risk-reduction)
+- **EPSS & Hazard Rate ($\lambda_{\text{day}}$):** FIRST.org 30-day population exploitation-activity probability transformed into a constant-hazard prior (not an asset-specific breach probability) → [§2.2](02-Math-and-CARVER-V-Engine.md#22-constant-hazard-epss-exploitation-activity-prior--modeled-exposure-reduction)
+- **Eta ($\eta = 0.80$):** Containment guardrail hazard-reduction efficacy (`80%`, customizable via `.delta-t.toml`) → [§2.2](02-Math-and-CARVER-V-Engine.md#22-constant-hazard-epss-exploitation-activity-prior--modeled-exposure-reduction)
 - **Fusion Center (`ingest`, `fuse`, `ledger`):** Local SQLite multi-submission ledger and LLM-gated chain synthesizer → [Chapter 03](03-Fusion-Center-and-BYO-LLM.md)
-- **Guardrail Classes:** `edge-waf`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`, `rate-limit`, `code-rebuild-only` → [§2.7](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--254-bugcrowd-vrt-mappings)
-- **Mitigation Tempo (`MT:1–5`, $\tau_D$):** Repository speed to ship an 80% containment guardrail (`15m` to `30d`) → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
+- **Guardrail Classes:** `edge-waf`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`, `rate-limit`, `code-rebuild-only` → [§2.7](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--32-bugcrowd-vrt-cli-presets)
+- **Mitigation Tempo (`MT:1–5`, $\tau_D$) & `mt_evidence_level`:** Repository speed to ship an 80% containment guardrail (`15m` to `30d`, customizable via `--tau-d-minutes` / `.delta-t.toml`) paired with 5-tier evidence provenance (`inferred_default` → `effectiveness_measured`) → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
 - **OODA Status (`INSIDE`, `CONTESTED`, `BEHIND`):** Tempo dominance regime from $\rho = \tau_A / \tau_D$ → [§2.1](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
-- **Pre-Exploit Tempo Deficit:** Early warning for reachable `MT:1–2` repos that are `TRACK` today but `BEHIND` once a PoC drops → [§2.3](02-Math-and-CARVER-V-Engine.md#23-uncertainty-confidence-intervals--pre-exploit-tempo-deficit)
+- **Pre-Exploit Tempo Deficit & Sensitivity Band (`tempo_band`):** Deterministic telemetry-completeness spread (`±25%/40%/60%`) plus secondary `readiness_advisory` for reachable `MT:1–2` repos that are `TRACK` today but `BEHIND` once a PoC drops → [§2.3](02-Math-and-CARVER-V-Engine.md#23-deterministic-sensitivity-bands-tempo_band--pre-exploit-tempo-deficit)
 - **Reachability Pruning:** Automatic `devDependency` and unimported package dampening in `delta-t batch` → [§4.4](04-CI-CD-Batch-and-Cloudflare-Companion.md#44-multi-scanner-batch-ingestion--devdependency-reachability-pruning)
 - **Recognizability (`Rz`, `1–5`):** Machine/scanner/LLM discoverability of the target flaw → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
 - **Recuperability (`R`, `1–5`):** Irreversibility of compromise (`5` = key burn/exfil; `1` = stateless restart) → [§2.4](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
@@ -65,7 +66,13 @@
 | `--data` | `auto\|secrets-pii\|regulated\|standard\|public` | Data classification processed by target |
 | `--epss` | `0.0..1.0` | Explicit FIRST EPSS 30-day probability override |
 | `--kev` / `--ransomware` | flag | Confirm CISA KEV listing / KEV ransomware campaign use |
-| `--poc` / `--waf` | flag | Confirm public/verified PoC / confirm edge WAF or feature-flag guardrail |
+| `--poc` / `--waf` | flag | Confirm public/verified PoC / confirm edge WAF or feature-flag guardrail (`configured_verified`) |
+| `--ssvc-role` | `coordinator\|deployer` | Select vendored 36-row CISA Coordinator (default) or 72-row CERT/CC Deployer tree |
+| `--safety-impact` | `auto\|none\|negligible\|minor\|marginal\|major\|critical\|catastrophic` | Explicit Safety Impact input for CERT/CC Deployer Human Impact composite |
+| `--ssvc-exposure` | `auto\|small\|controlled\|open` | Explicit System Exposure override for CERT/CC Deployer tree |
+| `--tau-d-minutes` | positive float | Measured org defender containment latency in minutes (`operational_measured`) |
+| `--mt-evidence-level` | `auto\|inferred_default\|static_primitive\|configured_verified\|operational_measured\|effectiveness_measured` | Explicit 5-tier Mitigation Tempo evidence provenance tag |
+| `--config` | file path | Explicit `.delta-t.toml` config path (auto-discovers repo-root `.delta-t.toml` if omitted) |
 | `--kev-file` | file path | Local CISA KEV JSON catalog for `--offline` enclaves |
 | `--intel-mirror` | base URL | Opt-in Cloudflare D1 mirror URL for 1-round-trip KEV+EPSS lookup |
 | `--telemetry` | flag (`assess` only) | Opt-in anonymous zero-PII CWE/MT calibration ping (off by default) |
@@ -74,8 +81,8 @@
 | `--cvss-version` | `3.0\|3.1\|4.0` | Prefix version used only in `compat` mode (`assess` & `batch`) |
 | `--mt-only` | flag (`assess` only) | Output standalone Mitigation Tempo overlay only |
 | `--format` / `--json` | `text\|json\|sarif\|markdown` | Output renderer (`ingest`/`fuse`/`ledger` support `text\|json\|markdown`) |
-| `--sarif-out` | file path | Write SARIF v2.1.0 file alongside stdout (`assess` & `batch`) |
-| `--fail-on` | `ACT\|ATTEND\|TRACK*\|TRACK` | Exit `2` if CISA SSVC meets or exceeds threshold (`assess` & `batch`) |
+| `--sarif-out` / `--vex-out` / `--html-out` | file path | Write SARIF v2.1.0, OpenVEX v0.2.0 (`assess` & `batch`), or HTML report (`batch`) alongside stdout |
+| `--fail-on` | `ACT\|ATTEND\|TRACK*\|TRACK\|IMMEDIATE\|OUT-OF-CYCLE\|SCHEDULED\|DEFER` | Exit `2` if Coordinator or Deployer SSVC meets or exceeds threshold (`assess` & `batch`) |
 | `--fail-on-tempo` | `BEHIND\|CONTESTED` | Exit `2` if OODA tempo status meets or exceeds threshold (`assess` & `batch`) |
 | `--no-banner` | flag | Suppress centered `Δt` ASCII startup banner |
 

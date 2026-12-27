@@ -5,7 +5,7 @@
 > **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and CISA SSVC scoring — pure zero-dependency Python stdlib.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Status: Pre-Beta 0.4.0](https://img.shields.io/badge/Status-Pre--Beta%200.4.0-orange.svg)](SPEC.md)
+[![Status: Pre-Beta 0.4.1](https://img.shields.io/badge/Status-Pre--Beta%200.4.1-orange.svg)](SPEC.md)
 [![Wiki & Operator Manual](https://img.shields.io/badge/Docs-Comprehensive_Wiki-10b981.svg)](https://github.com/ThatRetiredDude/delta-t/wiki)
 [![Live Ledger: 428k CVEs & VRTs](https://img.shields.io/badge/deltat.dev-428%2C094_Scored-0ea5e9.svg)](https://deltat.dev)
 
@@ -65,7 +65,7 @@ CBS:8.8/MT:4   # Numeric-only CVSS Base Score (never fabricates a CVSS version!)
 | **`MT:1`** | **Architectural** | **`> 30 days`** | Protocol, firmware, or hardware redesign |
 
 ### Mode 2: Full `CARVER-V/MT` + `Δt` Automated Target Matrix
-Point `delta-t` at any GitHub repository (`owner/repo`, URL, or local checkout, with `--path` for monorepos) + a `--cve` / `--ghsa` (or explicit `--cwe` + `--cvss`). Under the hood, **CARVER-V** adapts the U.S. Special Operations / DHS **CARVER** matrix into a deterministic, auditable 6-axis operational vector mapped cleanly to the official 36-row **4-factor CISA SSVC Coordinator/Federal Decision Tree**:
+Point `delta-t` at any GitHub repository (`owner/repo`, URL, or local checkout, with `--path` for monorepos) + a `--cve` / `--ghsa` (or explicit `--cwe` + `--cvss`). Under the hood, **CARVER-V** adapts the U.S. Special Operations / DHS **CARVER** matrix into a deterministic, auditable 6-axis operational vector mapped cleanly to two vendored, cell-for-cell verified SSVC trees: the 36-row **CISA SSVC Coordinator/Federal Decision Tree** (`--ssvc-role coordinator`) and the 72-row **CERT/CC Deployer Patch Application Priority Tree** (`--ssvc-role deployer`, paired with the 16-row Human Impact composite):
 
 ```text
 CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m | ρ=2.00x INSIDE]
@@ -128,13 +128,13 @@ delta-t --version
 ### macOS, Linux & Windows — `uv` / `pipx` / `pip` (No `git` Required)
 ```bash
 # Isolated install with uv (creates native `delta-t` / `delta-t.exe` shim):
-uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
+uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.1/delta_t-0.4.1-py3-none-any.whl
 
 # Or with pipx:
-pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
+pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.1/delta_t-0.4.1-py3-none-any.whl
 
 # Or directly with pip (PowerShell / CMD / Bash — Python 3.10+):
-python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
+python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.1/delta_t-0.4.1-py3-none-any.whl
 ```
 
 ### From Source (Contributors / `dev` Branch)

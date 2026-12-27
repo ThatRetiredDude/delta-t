@@ -125,7 +125,7 @@ globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buff
 import worker from {json.dumps(WORKER_PATH.as_uri())};
 globalThis.fetch = async () => new Response("{{}}", {{ status: 404 }});
 const env = {{
-  APP_VERSION: "0.4.0",
+  APP_VERSION: "0.4.1",
   DB: {{ prepare: () => ({{ bind() {{ return this; }}, first: async () => null, all: async () => ({{ results: [] }}), run: async () => ({{}}) }}) }},
 }};
 const ctx = {{ waitUntil(p) {{ p.catch(() => {{}}); }} }};
