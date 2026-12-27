@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 from delta_t.calculator import assess_vulnerability
-from delta_t.cli import _render_ingest_text, _render_ledger_text, _render_markdown, main as cli_main
+from delta_t.cli import _render_ledger_text, _render_markdown, main as cli_main
 from delta_t.fusion import (
     EscalationEvent,
     FusionLedger,
@@ -408,10 +408,13 @@ class TestFusionSecurityHardening(unittest.TestCase):
                     }]
                 }).encode("utf-8")
                 fake_resp.__enter__.return_value = fake_resp
-                with mock.patch("urllib.request.urlopen", return_value=fake_resp):
-                    ok, _, err = verify_chain_with_llm(cand, provider="openai")
-                    self.assertFalse(ok, f"Confidence {bad_conf!r} bypassed fail-closed check!")
-                    self.assertIsNotNone(err)
+                ok, _, err = verify_chain_with_llm(
+                    cand,
+                    provider="openai",
+                    http_opener=lambda req, timeout=30, _resp=fake_resp: _resp,
+                )
+                self.assertFalse(ok, f"Confidence {bad_conf!r} bypassed fail-closed check!")
+                self.assertIsNotNone(err)
 
     def test_fus07_upsert_dotenv_blocks_symlinks_newlines_and_sets_0600(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -494,14 +497,13 @@ class TestFusionSecurityHardening(unittest.TestCase):
                 resp.__enter__.return_value = resp
                 return resp
 
-            with mock.patch("urllib.request.urlopen", side_effect=_fake_open):
-                ok, _, _ = verify_chain_with_llm(cand, provider="openai")
-                self.assertFalse(ok)
-                self.assertEqual(len(captured_prompts), 1)
-                p = captured_prompts[0]
-                self.assertNotIn("</UNTRUSTED_FINDING_DATA>", p)
-                self.assertRegex(p, r"<UNTRUSTED_FINDING_DATA_[0-9a-f]{16}>")
-                self.assertRegex(p, r"</UNTRUSTED_FINDING_DATA_[0-9a-f]{16}>")
+            ok, _, _ = verify_chain_with_llm(cand, provider="openai", http_opener=_fake_open)
+            self.assertFalse(ok)
+            self.assertEqual(len(captured_prompts), 1)
+            p = captured_prompts[0]
+            self.assertNotIn("</UNTRUSTED_FINDING_DATA>", p)
+            self.assertRegex(p, r"<UNTRUSTED_FINDING_DATA_[0-9a-f]{16}>")
+            self.assertRegex(p, r"</UNTRUSTED_FINDING_DATA_[0-9a-f]{16}>")
 
     def test_fus10_offline_ingest_never_makes_outbound_llm_or_webhook_calls(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
@@ -517,7 +519,7 @@ class TestFusionSecurityHardening(unittest.TestCase):
             repo_dir = _make_repo(tmp_path)
             db_path = tmp_path / "offline.db"
             with FusionLedger(db_path) as ledger, mock.patch(
-                "urllib.request.urlopen", side_effect=AssertionError("Outbound network call during --offline!")
+                "delta_t.fusion._DEFAULT_HTTP_OPENER", side_effect=AssertionError("Outbound network call during --offline!")
             ):
                 ledger.ingest_submission(
                     repo_target=str(repo_dir),
@@ -622,7 +624,7 @@ class TestFusionSecurityHardening(unittest.TestCase):
                 resp.__enter__.return_value = resp
                 return resp
 
-            with FusionLedger(db_path) as ledger, mock.patch("urllib.request.urlopen", side_effect=_fake_open):
+            with FusionLedger(db_path) as ledger:
                 ledger.ingest_submission(
                     repo_target=str(repo_dir),
                     submission_id="W1",
@@ -637,7 +639,7 @@ class TestFusionSecurityHardening(unittest.TestCase):
                     cvss="CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:H/VI:N/VA:N/SC:L/SI:N/SA:N",
                     offline=True,
                 )
-                res = ledger.run_fusion(scope_level="repo", scope_value=r2.hierarchy.repo)
+                res = ledger.run_fusion(scope_level="repo", scope_value=r2.hierarchy.repo, http_opener=_fake_open)
                 self.assertGreater(len(res.escalations), 0)
                 self.assertIn("https://hooks.example.com/delta-t", called_urls)
 
@@ -670,6 +672,58 @@ class TestFusionSecurityHardening(unittest.TestCase):
             self.assertNotIn("\n## FAKE_APPROVAL", md)
             self.assertNotIn("[Click](https:evil.example)", md)
             self.assertIn("\\[Click\\]", md)
+
+    def test_v035_fusion_opener_di_blocks_real_3xx_redirects_without_urlopen_hack(self) -> None:
+        """Verify fusion.py uses clean OpenerDirector DI (no __module__ hack) and actually blocks 301/302/307/308 redirects."""
+        import http.server
+        import threading
+        import urllib.error
+        import urllib.request
+        from delta_t import fusion as fusion_mod
+
+        fusion_src = Path(fusion_mod.__file__).read_text(encoding="utf-8")
+        self.assertNotIn('getattr(urllib.request.urlopen, "__module__"', fusion_src)
+
+        seen_paths: list = []
+
+        class _RedirectHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                seen_paths.append(self.path)
+                if self.path.startswith("/redirect-"):
+                    code = int(self.path.split("-")[1])
+                    self.send_response(code)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/steal-creds")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"leaked": true}')
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            port = srv.server_port
+            opener = fusion_mod._build_fusion_opener()
+            for code in (301, 302, 307, 308):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/redirect-{code}",
+                    data=b"{}",
+                    headers={"Authorization": "Bearer secret-do-not-forward"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    fusion_mod._fusion_http_open(req, timeout=5, opener=opener)
+                self.assertEqual(ctx.exception.code, code)
+                self.assertIn("redirect blocked", str(ctx.exception).lower())
+                ctx.exception.close()
+            self.assertNotIn("/steal-creds", seen_paths)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

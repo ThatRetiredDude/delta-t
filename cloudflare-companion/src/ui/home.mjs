@@ -305,7 +305,7 @@ export function renderHomePage(origin) {
   <div class="container">
     <div class="hero-grid">
       <div>
-        <div class="pill">v0.3.4 · Pure Python Stdlib · Apache-2.0</div>
+        <div class="pill">v0.3.5 · Pure Python Stdlib · Apache-2.0</div>
         <h1 class="hero-h1">
           Can your 80% guardrail land <span class="accent">before</span> an attacker exploits the bug?
         </h1>

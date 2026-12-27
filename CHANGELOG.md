@@ -5,6 +5,20 @@ The project is currently pre-beta (`0.x.y`). Breaking changes within pre-1.0 rel
 
 ---
 
+## [0.3.5] - 2026-12-26
+
+### Added
+- **External-Oracle Conformance Suite (`tests/test_external_oracles.py`):** Independently validated FIRST.org CVSS v3.0 (including v3.0-vs-v3.1 `ModifiedImpact` divergences), CVSS v3.1 (Base + Temporal + Environmental), CVSS v4.0 (Base + Threat + Environmental + Safety `MSI:S`/`MSA:S` + Supplemental), Bugcrowd VRT priority oracle across all 27 classes + 5 tiers, and structural conformance checks against vendored subsets of OASIS SARIF v2.1.0 & OpenVEX v0.2.0 (`tests/fixtures/schemas/`).
+- **50-Case Python ↔ Cloudflare Edge Parity Suite (`tests/test_py_js_parity.py`):** Verifies exact CVSS, CARVER-V 6-axis, SSVC (Coordinator v2.0.3, Deployer v1.0.0, Human Impact v1.0.0, `deployer-legacy`), and OODA/EPSS parity between `src/delta_t/` and `cloudflare-companion/src/worker.mjs`. Fixed 4 edge parity gaps uncovered by the suite (`epss=0/1` honest field names, CVSS v4.0 safety `C=5`/`E=5` override, `E-SUB-LOW` scope adjustment, numeric CBS internet `A=5` floor).
+- **CI Quality Gates (`.github/workflows/ci.yml`):** Enforced `DELTA_T_REQUIRE_NODE=1` across all Node parity/edge tests (zero silent skips in CI), added `scripts/sync_engine_data.py --check` drift gate, and added a dev-only `lint-and-coverage` job (`ruff check src tests scripts` + `coverage report --fail-under=80`, keeping runtime `dependencies = []`).
+
+### Fixed
+- **Fusion Center HTTP Transport Dependency Injection (`src/delta_t/fusion.py`):** Replaced the fragile `getattr(urllib.request.urlopen, "__module__", "")` test-detection branch with explicit `opener=` / `http_opener=` dependency injection and `_build_fusion_opener()`. Added a real loopback HTTP 301/302/307/308 redirect-blocking test confirming `_NoRedirectHandler` prevents cross-host credential forwarding.
+- **SARIF v2.1.0 Deployer Level Mapping (`src/delta_t/sarif.py`):** Mapped authentic Deployer outcomes `IMMEDIATE` / `OUT-OF-CYCLE` → `error`, `SCHEDULED` → `warning`, `DEFER` → `note`.
+- **Latent Typing & Lint Fixes:** Fixed missing `Set` import in `src/delta_t/calculator.py` and resolved all `ruff` `E4/E7/E9/F/B` diagnostics across `src/`, `tests/`, and `scripts/`.
+
+---
+
 ## [0.3.4] - 2026-12-26
 
 ### Breaking Changes (Pre-Beta)

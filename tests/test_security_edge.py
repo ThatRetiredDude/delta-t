@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -40,6 +41,8 @@ import worker from {json.dumps(WORKER_PATH.as_uri())};
 class TestEdgeCompanionSecurity(unittest.TestCase):
     def setUp(self) -> None:
         if not shutil.which("node"):
+            if os.environ.get("DELTA_T_REQUIRE_NODE") == "1":
+                self.fail("node is required when DELTA_T_REQUIRE_NODE=1")
             self.skipTest("node not installed")
 
     def test_edge01_github_ssrf_traversal_blocked(self) -> None:

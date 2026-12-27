@@ -51,7 +51,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install delta-t (zero external runtime deps)
         run: pip install -e .
+      - name: Verify engine_data.mjs parity (zero Python <-> Edge drift)
+        run: python scripts/sync_engine_data.py --check
       - name: Run full unit & adversarial invariant test suite
+        env:
+          DELTA_T_REQUIRE_NODE: "1"
         run: python -m unittest discover -s tests -v
       - name: Verify delta-t CLI + SARIF output (offline deterministic check)
         shell: bash
@@ -74,3 +78,24 @@ jobs:
           cvss: ${{ inputs.cvss || 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y' }}
           offline: "true"
           sarif-file: "action-delta-t.sarif"
+
+  lint-and-coverage:
+    name: Dev Lint (ruff) & Coverage Ratchet (>=80%)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Install delta-t (zero runtime deps) + dev-only lint/coverage tools
+        run: |
+          pip install -e .
+          pip install "ruff>=0.8" "coverage>=7.6"
+      - name: Lint src, tests, and scripts with ruff
+        run: ruff check src tests scripts
+      - name: Enforce coverage ratchet (>=80%) across src/delta_t
+        env:
+          DELTA_T_REQUIRE_NODE: "1"
+        run: |
+          coverage run --source=delta_t -m unittest discover -s tests -q
+          coverage report --skip-empty --fail-under=80

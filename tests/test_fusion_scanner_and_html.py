@@ -119,7 +119,7 @@ class TestFusionScannerAndHtml(unittest.TestCase):
             with FusionLedger(db_path) as ledger, mock.patch(
                 "delta_t.fusion.collect_repo_telemetry", wraps=ri.collect_repo_telemetry
             ) as m_tel, mock.patch(
-                "urllib.request.urlopen", return_value=_mock_llm_ok()
+                "delta_t.fusion._DEFAULT_HTTP_OPENER", return_value=_mock_llm_ok()
             ), mock.patch(
                 "delta_t.fusion.fetch_epss_batch", return_value={}
             ), mock.patch(

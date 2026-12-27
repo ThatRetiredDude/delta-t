@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -131,6 +132,8 @@ class TestAuditFixes(unittest.TestCase):
 
     def test_cloudflare_worker_cvss4_exact_parity(self) -> None:
         if not shutil.which("node"):
+            if os.environ.get("DELTA_T_REQUIRE_NODE") == "1":
+                self.fail("node is required when DELTA_T_REQUIRE_NODE=1")
             self.skipTest("node not installed")
         vectors = [
             "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
@@ -167,7 +170,7 @@ console.log(JSON.stringify(out));
             check=True,
         )
         js_scores = json.loads(proc.stdout.strip())
-        for vec, js_sc in zip(vectors, js_scores):
+        for vec, js_sc in zip(vectors, js_scores, strict=True):
             py_sc = parse_cvss(vec).base_score
             self.assertEqual(js_sc, py_sc, f"CVSS 4.0 mismatch on {vec}: js={js_sc} vs py={py_sc}")
 

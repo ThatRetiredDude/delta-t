@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.3.4 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.3.5 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CERTCC_DEPLOYER_TABLE,
@@ -571,12 +571,31 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
   const log10_rho = Math.log10(Math.max(rho, 1e-6));
   const status = rho >= 1.5 ? "INSIDE" : (rho >= 0.67 ? "CONTESTED" : "BEHIND");
 
+  const survNote = "Constant-hazard FIRST EPSS population-level exploitation-activity prior; not an asset-specific breach probability.";
   let survival = null;
   if (typeof epss === "number" && Number.isFinite(epss) && epss >= 0 && epss <= 1) {
     if (epss === 1) {
-      survival = { lambda_per_day: null, p_breach_14d_unmitigated: 1, p_breach_14d_guarded: 1, relative_14d_risk_reduction: 0 };
+      survival = {
+        lambda_per_day: null,
+        p_exploitation_activity_14d_unmitigated: 1,
+        p_exploitation_activity_14d_guarded: 1,
+        modeled_14d_exposure_reduction: 0,
+        assumption_note: survNote,
+        p_breach_14d_unmitigated: 1,
+        p_breach_14d_guarded: 1,
+        relative_14d_risk_reduction: 0,
+      };
     } else if (epss === 0) {
-      survival = { lambda_per_day: 0, p_breach_14d_unmitigated: 0, p_breach_14d_guarded: 0, relative_14d_risk_reduction: 0 };
+      survival = {
+        lambda_per_day: 0,
+        p_exploitation_activity_14d_unmitigated: 0,
+        p_exploitation_activity_14d_guarded: 0,
+        modeled_14d_exposure_reduction: 0,
+        assumption_note: survNote,
+        p_breach_14d_unmitigated: 0,
+        p_breach_14d_guarded: 0,
+        relative_14d_risk_reduction: 0,
+      };
     } else {
       const lamMin = -Math.log(1 - epss) / 43200.0;
       const p14 = 1 - Math.exp(-lamMin * 20160);
@@ -590,7 +609,7 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
         p_exploitation_activity_14d_unmitigated: pUnmit,
         p_exploitation_activity_14d_guarded: pGuardVal,
         modeled_14d_exposure_reduction: relRed,
-        assumption_note: "Constant-hazard FIRST EPSS population-level exploitation-activity prior; not an asset-specific breach probability.",
+        assumption_note: survNote,
         p_breach_14d_unmitigated: pUnmit,
         p_breach_14d_guarded: pGuardVal,
         relative_14d_risk_reduction: relRed,
@@ -896,10 +915,13 @@ async function runEdgeAssessment(params, env) {
     if ((repo.forks || 0) >= 100) C = Math.max(C, 4);
     if ((repo.forks || 0) >= 2000) C = 5;
     if (dataSens === "secrets-pii") C = 5;
+  } else if (dataSens === "secrets-pii") {
+    C = 2;
   }
+  if (cvss.safety_impact) C = 5;
 
   const avMap = Object.assign(Object.create(null), { N: 5, A: 3, L: 2, P: 1 });
-  let A = cvss.metrics_known ? (ownGet(avMap, cvss.AV) ?? 4) : (cvss.base_score >= 8 ? 4 : 3);
+  let A = cvss.metrics_known ? (ownGet(avMap, cvss.AV) ?? 4) : (cvss.base_score >= 8 ? 4 : (cvss.base_score >= 4 ? 3 : 2));
   if (cvss.metrics_known) {
     if (cvss.PR === "H") A -= 1;
     else if (cvss.PR === "L" && (cvss.UI === "R" || cvss.UI === "A")) A -= 1;
@@ -908,6 +930,7 @@ async function runEdgeAssessment(params, env) {
   if (exposure === "airgapped") A = 1;
   else if (exposure === "internal") A = Math.min(A, 3);
   else if (exposure === "auth-internet") A = Math.min(A, 4);
+  else if (exposure === "internet" && !cvss.metrics_known) A = Math.max(A, 5);
   A = clamp(A);
 
   let R = cweProf.r;
@@ -942,9 +965,12 @@ async function runEdgeAssessment(params, env) {
 
   let E = zeroImpact ? 1 : (lowOnlyImpact ? Math.min(cweProf.e, 3) : cweProf.e);
   if (!zeroImpact) {
-    if (missionTier === "hvasset") E = Math.max(E, cweProf.family === "availability" ? 4 : 5);
-    else if (missionTier === "sandbox") E = Math.min(E, 2);
-    if (cvss.subsequent_high && missionTier !== "sandbox") E = 5;
+    if (missionTier === "hvasset") E = Math.max(E, (dataSens === "secrets-pii" || cweProf.family !== "availability") ? 5 : 4);
+    else if (missionTier === "prod" && (dataSens === "secrets-pii" || dataSens === "regulated")) E = Math.max(E, 4);
+    else if (missionTier === "sandbox") E = Math.min(E, dataSens === "secrets-pii" ? 3 : 2);
+    if (cvss.safety_impact) E = 5;
+    else if (cvss.subsequent_high && missionTier !== "sandbox") E = Math.max(E, 5);
+    else if (cvss.subsequent_any && !cvss.subsequent_high && missionTier !== "sandbox") E = Math.min(4, Math.max(E, E + 1));
     if ((repo.forks || 0) >= 2000 && missionTier !== "sandbox") E = 5;
   }
   E = clamp(E);
@@ -1075,7 +1101,7 @@ async function runEdgeAssessment(params, env) {
 
   return {
     schema_version: "carver-v/1.0-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.4" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.5" },
     target_repo: repo.full_name,
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
@@ -1596,7 +1622,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.3.4",
+          version: env.APP_VERSION || "0.3.5",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,

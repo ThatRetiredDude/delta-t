@@ -382,8 +382,6 @@ class TestSpecAuditRegressions(unittest.TestCase):
 
     def test_sa13_attend_mt1_sla_respects_architectural_redesign(self) -> None:
         # (none, yes, total, high) -> ATTEND with MT:1
-        s = evaluate_manual(c=5, a=5, r=5, v=3, e=5, rz=5, mt=1, epss=0.05)
-        # Override to exact ATTEND with MT:1
         s_att = evaluate_manual(c=5, a=5, r=5, v=4, e=5, rz=5, mt=1, epss=0.05)
         self.assertEqual(s_att.ssvc_decision, "ATTEND")
         self.assertIn(">30d", s_att.bod_22_01_sla)

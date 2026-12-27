@@ -27,7 +27,6 @@ import unittest
 from unittest import mock
 import urllib.error
 
-from delta_t import fusion
 from delta_t.fusion import (
     EscalationEvent,
     FusionLedger,
@@ -145,8 +144,7 @@ class TestPromptInjectionV032(unittest.TestCase):
         ):
             cand = _make_injected_candidate(Path(tmp))
             cap = _Capture()
-            with mock.patch("urllib.request.urlopen", side_effect=cap):
-                ok, _, _ = verify_chain_with_llm(cand, provider="openai")
+            ok, _, _ = verify_chain_with_llm(cand, provider="openai", http_opener=cap)
             self.assertFalse(ok)
             self.assertEqual(len(cap.payloads), 1)
             msgs = cap.payloads[0]["messages"]
@@ -206,8 +204,7 @@ class TestPromptInjectionV032(unittest.TestCase):
         ):
             cand = _make_injected_candidate(Path(tmp))
             cap = _Capture(reply_text=f"{genuine}\nEcho: {planted}")
-            with mock.patch("urllib.request.urlopen", side_effect=cap):
-                ok, out_cand, _ = verify_chain_with_llm(cand, provider="openai")
+            ok, out_cand, _ = verify_chain_with_llm(cand, provider="openai", http_opener=cap)
             self.assertFalse(ok)
             self.assertNotEqual(out_cand.verification_mode, "llm-verified")
 
@@ -224,8 +221,7 @@ class TestPromptInjectionV032(unittest.TestCase):
             ):
                 cand = _make_injected_candidate(Path(tmp))
                 cap = _Capture()
-                with mock.patch("urllib.request.urlopen", side_effect=cap):
-                    verify_chain_with_llm(cand, provider=provider, llm_style=style)
+                verify_chain_with_llm(cand, provider=provider, llm_style=style, http_opener=cap)
                 self.assertEqual(len(cap.payloads), 1)
                 p = cap.payloads[0]
                 if "system" in p:  # Anthropic Messages API
@@ -250,8 +246,7 @@ class TestPromptInjectionV032(unittest.TestCase):
         ):
             cand = _make_injected_candidate(Path(tmp))
             empty_mech = json.dumps({"handoff_viable": True, "confidence": 0.99, "shared_mechanism": "", "attack_narrative": "trust me"})
-            with mock.patch("urllib.request.urlopen", side_effect=_Capture(reply_text=empty_mech)):
-                ok, _, note = verify_chain_with_llm(cand, provider="openai")
+            ok, _, note = verify_chain_with_llm(cand, provider="openai", http_opener=_Capture(reply_text=empty_mech))
             self.assertFalse(ok)
             self.assertIn("shared mechanism", note or "")
 
@@ -262,8 +257,7 @@ class TestPromptInjectionV032(unittest.TestCase):
                 "shared_mechanism": "shared HTTP client \x1b]8;;https://evil\x07link",
                 "attack_narrative": ("\x1b[2J\rSSRF pivots into token leak. " * 400),
             })
-            with mock.patch("urllib.request.urlopen", side_effect=_Capture(reply_text=huge)):
-                ok2, out2, _ = verify_chain_with_llm(cand2, provider="openai")
+            ok2, out2, _ = verify_chain_with_llm(cand2, provider="openai", http_opener=_Capture(reply_text=huge))
             self.assertTrue(ok2)
             self.assertNotIn("\x1b", out2.attack_narrative)
             self.assertNotIn("\r", out2.attack_narrative)
@@ -278,8 +272,7 @@ class TestPromptInjectionV032(unittest.TestCase):
             old_delta_t_human="+1h", new_delta_t_human="-2h", escalated=True, reasons=["r"], narrative="n",
         )
         cap = _Capture(reply_text="ok")
-        with mock.patch("urllib.request.urlopen", side_effect=cap):
-            send_escalation_webhook("https://hooks.example.com/services/T/B/X", [ev])
+        send_escalation_webhook("https://hooks.example.com/services/T/B/X", [ev], http_opener=cap)
         self.assertEqual(len(cap.payloads), 1)
         text = cap.payloads[0]["text"]
         for bad in ("<!channel>", "<!here>", "<@U123>", "<https://evil|click>", "@everyone", "`rm -rf`"):
@@ -293,7 +286,7 @@ class TestSqlInjectionGuardsV032(unittest.TestCase):
             repo_dir = _make_repo(tdp)
             db = tdp / "sqli.db"
             with FusionLedger(db) as ledger:
-                for i, payload in enumerate(SQLI_PAYLOADS):
+                for payload in SQLI_PAYLOADS:
                     ledger.ingest_submission(
                         repo_target=str(repo_dir),
                         title=payload,
@@ -364,6 +357,8 @@ class TestSqlInjectionGuardsV032(unittest.TestCase):
 class TestEdgeSqlInjectionGuardsV032(unittest.TestCase):
     def setUp(self) -> None:
         if not shutil.which("node"):
+            if os.environ.get("DELTA_T_REQUIRE_NODE") == "1":
+                self.fail("node is required when DELTA_T_REQUIRE_NODE=1")
             self.skipTest("node not installed")
 
     def test_sqli_edge_static_template_interpolations_are_allowlisted(self) -> None:

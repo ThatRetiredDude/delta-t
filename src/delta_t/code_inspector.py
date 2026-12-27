@@ -765,7 +765,7 @@ def _eval_const_expr(node: ast.expr, _depth: int = 0) -> Tuple[bool, object]:
         if not ok_l:
             return False, None
         cur = left
-        for op, comp in zip(node.ops, node.comparators):
+        for op, comp in zip(node.ops, node.comparators, strict=True):
             ok_r, right = _eval_const_expr(comp, _depth + 1)
             if not ok_r:
                 return False, None

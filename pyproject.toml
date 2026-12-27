@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "delta-t"
-version = "0.3.4"
+version = "0.3.5"
 description = "Δt (delta-t) — Defender vs. Attacker Time Margin (Δt = τ_A − τ_D). Automated CARVER-V vulnerability triage, Mitigation Tempo (MT), and CISA SSVC scoring (https://deltat.dev)."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -46,3 +46,9 @@ Issues = "https://github.com/ThatRetiredDude/delta-t/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]
