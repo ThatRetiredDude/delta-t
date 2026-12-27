@@ -158,7 +158,7 @@ class TestV042DeployerReporting(unittest.TestCase):
                     self.assertIn("Human Impact=", md)
                     self.assertIn("Coordinator Equivalent=", md)
                     self.assertIn("Config Applied:", md)
-                    self.assertIn(str(cfg_file), md)
+                    self.assertIn(str(cfg_file).replace("\\", "\\\\"), md)
 
                     # 4. SARIF output
                     sarif = assessment_to_sarif(res)
@@ -431,6 +431,8 @@ class TestV042DeployerReporting(unittest.TestCase):
             env = {
                 **os.environ,
                 "PYTHONPATH": str(REPO_ROOT / "src"),
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
                 "RUNNER_TEMP": str(runner_temp),
                 "GITHUB_WORKSPACE": str(tmp_path),
                 "GITHUB_OUTPUT": str(gh_out),
@@ -448,7 +450,14 @@ class TestV042DeployerReporting(unittest.TestCase):
                 "INPUT_SARIF_FILE": "deployer.sarif",
                 "INPUT_FAIL_ON_SSVC": "IMMEDIATE",
             }
-            proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
+            proc = subprocess.run(
+                [sys.executable, "-c", script],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             self.assertEqual(proc.returncode, 2, f"Expected exit 2 (IMMEDIATE gate); stderr={proc.stderr}")
             self.assertNotIn("CISA SSVC", proc.stdout)
             self.assertIn("CERT/CC Deployer SSVC: `IMMEDIATE`", proc.stdout)
@@ -485,7 +494,14 @@ class TestV042DeployerReporting(unittest.TestCase):
                 "INPUT_FAIL_ON_SSVC": "",
                 "INPUT_SARIF_FILE": "batch-deployer.sarif",
             }
-            proc_b = subprocess.run([sys.executable, "-c", script], env=env_batch, capture_output=True, text=True)
+            proc_b = subprocess.run(
+                [sys.executable, "-c", script],
+                env=env_batch,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             self.assertEqual(proc_b.returncode, 0, f"Batch action failed: stdout={proc_b.stdout} stderr={proc_b.stderr}")
             self.assertNotIn("CISA SSVC", proc_b.stdout)
             self.assertIn("CERT/CC Deployer SSVC", proc_b.stdout)
