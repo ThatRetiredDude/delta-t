@@ -31,16 +31,7 @@ from delta_t.sarif import assessment_to_sarif, assessments_to_sarif
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ACTION_YML_PATH = REPO_ROOT / "action.yml"
-
-
-def _extract_action_python() -> str:
-    raw = ACTION_YML_PATH.read_text(encoding="utf-8")
-    m = re.search(r"python3 - <<'PYEOF'\n(.*?)\n\s*PYEOF", raw, re.DOTALL)
-    if not m:
-        raise AssertionError("Could not locate embedded Python script in action.yml")
-    lines = m.group(1).splitlines()
-    min_indent = min((len(ln) - len(ln.lstrip(" ")) for ln in lines if ln.strip()), default=0)
-    return "\n".join(ln[min_indent:] if len(ln) >= min_indent else ln for ln in lines)
+RUN_ACTION_PATH = REPO_ROOT / "scripts" / "run_action.py"
 
 
 def _deployer_case_configs() -> list[tuple[str, dict]]:
@@ -415,13 +406,16 @@ class TestV042DeployerReporting(unittest.TestCase):
         for blk in run_blocks:
             self.assertNotIn("${{ inputs.", blk)
 
-        # 2. Execute extracted Python script from action.yml in Deployer single & batch modes
-        script = _extract_action_python()
+        # 2. Execute isolated scripts/run_action.py (python3 -S) in Deployer single & batch modes
+        #    with config placed OUTSIDE the scanned target repository.
+        self.assertTrue(RUN_ACTION_PATH.is_file())
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
+            repo_dir = tmp_path / "repo"
+            repo_dir.mkdir()
             runner_temp = tmp_path / "runner_temp"
             gh_out = tmp_path / "gh_output.txt"
-            sarif_file = tmp_path / "deployer.sarif"
+            sarif_file = repo_dir / "deployer.sarif"
             cfg = tmp_path / "action-config.toml"
             cfg.write_text(
                 '[ssvc]\nrole = "deployer"\n\n[tempo]\ntau_d_minutes = 45\nmt_evidence_ref = "OPS-7"\n',
@@ -434,9 +428,9 @@ class TestV042DeployerReporting(unittest.TestCase):
                 "PYTHONUTF8": "1",
                 "PYTHONIOENCODING": "utf-8",
                 "RUNNER_TEMP": str(runner_temp),
-                "GITHUB_WORKSPACE": str(tmp_path),
+                "GITHUB_WORKSPACE": str(repo_dir),
                 "GITHUB_OUTPUT": str(gh_out),
-                "INPUT_TARGET_REPO": str(tmp_path),
+                "INPUT_TARGET_REPO": str(repo_dir),
                 "INPUT_CWE": "CWE-78",
                 "INPUT_CVSS": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y",
                 "INPUT_KEV": "true",
@@ -451,7 +445,8 @@ class TestV042DeployerReporting(unittest.TestCase):
                 "INPUT_FAIL_ON_SSVC": "IMMEDIATE",
             }
             proc = subprocess.run(
-                [sys.executable, "-c", script],
+                [sys.executable, "-S", str(RUN_ACTION_PATH)],
+                cwd=str(repo_dir),
                 env=env,
                 capture_output=True,
                 text=True,
@@ -476,7 +471,7 @@ class TestV042DeployerReporting(unittest.TestCase):
             self.assertIsNone(s_props["cisa_ssvc_decision"])
             self.assertEqual(s_props["config_applied"]["source_path"], str(cfg))
 
-            # Batch mode via action.yml
+            # Batch mode via scripts/run_action.py
             scanner_file = tmp_path / "scan.json"
             scanner_file.write_text(
                 json.dumps([
@@ -495,7 +490,8 @@ class TestV042DeployerReporting(unittest.TestCase):
                 "INPUT_SARIF_FILE": "batch-deployer.sarif",
             }
             proc_b = subprocess.run(
-                [sys.executable, "-c", script],
+                [sys.executable, "-S", str(RUN_ACTION_PATH)],
+                cwd=str(repo_dir),
                 env=env_batch,
                 capture_output=True,
                 text=True,

@@ -21,6 +21,7 @@ import tempfile
 import unittest
 
 from delta_t import assess_vulnerability
+from delta_t.cvss import parse_cvss
 from delta_t.model import MT_TAU_D_MINUTES, compute_ooda_metrics
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -125,7 +126,7 @@ globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buff
 import worker from {json.dumps(WORKER_PATH.as_uri())};
 globalThis.fetch = async () => new Response("{{}}", {{ status: 404 }});
 const env = {{
-  APP_VERSION: "0.4.2",
+  APP_VERSION: "0.4.3",
   DB: {{ prepare: () => ({{ bind() {{ return this; }}, first: async () => null, all: async () => ({{ results: [] }}), run: async () => ({{}}) }}) }},
 }};
 const ctx = {{ waitUntil(p) {{ p.catch(() => {{}}); }} }};
@@ -375,7 +376,7 @@ globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buff
 import worker, {{ lookupHumanImpactEdge }} from {json.dumps(WORKER_PATH.as_uri())};
 globalThis.fetch = async () => new Response("{{}}", {{ status: 404 }});
 const env = {{
-  APP_VERSION: "0.4.2",
+  APP_VERSION: "0.4.3",
   DB: {{ prepare: () => ({{ bind() {{ return this; }}, first: async () => null, all: async () => ({{ results: [] }}), run: async () => ({{}}) }}) }},
 }};
 const ctx = {{ waitUntil(p) {{ p.catch(() => {{}}); }} }};
@@ -471,6 +472,127 @@ console.log(JSON.stringify({{ cases: out, hiError }}));
             self.assertEqual(js_map["2b-auto-avl"]["body"]["carver_v"]["ssvc_decision_tree"]["exposure"], "controlled")
             self.assertEqual(js_map["2b-auto-avp"]["body"]["carver_v"]["ssvc_decision_tree"]["exposure"], "small")
             self.assertEqual(js_map["coord-role-neutral"]["body"]["carver_v"]["gov_cisa_ssvc_decision"], "ACT")
+
+    def test_v043_negative_cvss_and_input_parity(self) -> None:
+        """Perplexity N1 & ChatGPT F1/F3: exact negative CVSS + input validation parity across Python & Edge JS."""
+        malformed_vectors = [
+            # Incomplete CVSS v3.0 / v3.1 (missing mandatory base metrics)
+            "CVSS:3.1/AV:N",
+            "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H",
+            # Duplicate mandatory & optional CVSS v3 metrics
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/AV:L",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:P/E:H",
+            # Unknown CVSS v3 metric & invalid optional temporal/env values
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/FOO:BAR",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/RL:Z",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MAV:Z",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/AT:N",
+            # Incomplete CVSS v4.0 (missing mandatory base metrics)
+            "CVSS:4.0/AV:N",
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N",
+            # Duplicate mandatory & optional CVSS v4 metrics
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/VC:L",
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:A/E:P",
+            # Unknown CVSS v4 metric & invalid U: value
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/RL:O",
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/U:Blue",
+            # Empty path segments & leading/trailing slashes
+            "CVSS:3.1/AV:N//AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/",
+            "/CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            # Duplicate / non-trailing /MT: tokens
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MT:3/MT:4",
+            "CVSS:3.1/MT:4/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            # Misplaced / duplicate / unsupported CVSS: prefixes & out-of-range CBS
+            "AV:N/CVSS:3.1/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "CVSS:3.1/CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "CVSS:2.0/AV:N/AC:L/Au:N/C:P/I:P/A:P",
+            "CVSS:4/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+            "CBS:10.5",
+        ]
+        invalid_enum_cases = [
+            {"id": "bad-exposure", "py_kw": {"exposure": "dmz"}, "js_payload": {"exposure": "dmz"}},
+            {"id": "bad-mission", "py_kw": {"mission_tier": "staging"}, "js_payload": {"mission_tier": "staging"}},
+            {"id": "bad-data", "py_kw": {"data_sensitivity": "regulared"}, "js_payload": {"data": "regulared"}},
+        ]
+
+        # 1. Python must reject every malformed vector and invalid enum
+        for vec in malformed_vectors:
+            with self.subTest(engine="python", cvss=vec):
+                with self.assertRaises(ValueError, msg=f"Python parse_cvss unexpectedly accepted {vec!r}"):
+                    parse_cvss(vec)
+
+        with tempfile.TemporaryDirectory() as td:
+            for item in invalid_enum_cases:
+                with self.subTest(engine="python", case=item["id"]):
+                    with self.assertRaises(ValueError):
+                        assess_vulnerability(
+                            repo_target=td,
+                            cwe="CWE-89",
+                            cvss="8.8",
+                            offline=True,
+                            **item["py_kw"],
+                        )
+
+        # 2. Cloudflare Edge worker must reject the exact same vectors (parseCvssEdge + HTTP 400) & enums (HTTP 400)
+        js_script = f"""
+import crypto from "node:crypto";
+globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+import worker, {{ parseCvssEdge }} from {json.dumps(WORKER_PATH.as_uri())};
+globalThis.fetch = async () => new Response("{{}}", {{ status: 404 }});
+const env = {{
+  APP_VERSION: "0.4.3",
+  DB: {{ prepare: () => ({{ bind() {{ return this; }}, first: async () => null, all: async () => ({{ results: [] }}), run: async () => ({{}}) }}) }},
+}};
+const ctx = {{ waitUntil(p) {{ p.catch(() => {{}}); }} }};
+
+const vecs = {json.dumps(malformed_vectors)};
+const vecResults = [];
+for (const v of vecs) {{
+  let parseThrew = false;
+  try {{
+    parseCvssEdge(v);
+  }} catch (_) {{
+    parseThrew = true;
+  }}
+  const resp = await worker.fetch(new Request("https://deltat.dev/api/v1/assess", {{
+    method: "POST",
+    headers: {{ "Content-Type": "application/json" }},
+    body: JSON.stringify({{ repo: "local/parity-target", cwe: "CWE-89", cvss: v }}),
+  }}), env, ctx);
+  vecResults.push({{ vec: v, parseThrew, httpStatus: resp.status }});
+}}
+
+const enumCases = {json.dumps([{"id": x["id"], "js_payload": x["js_payload"]} for x in invalid_enum_cases])};
+const enumResults = [];
+for (const ec of enumCases) {{
+  const resp = await worker.fetch(new Request("https://deltat.dev/api/v1/assess", {{
+    method: "POST",
+    headers: {{ "Content-Type": "application/json" }},
+    body: JSON.stringify({{ repo: "local/parity-target", cwe: "CWE-89", cvss: "8.8", ...ec.js_payload }}),
+  }}), env, ctx);
+  enumResults.push({{ id: ec.id, httpStatus: resp.status }});
+}}
+console.log(JSON.stringify({{ vecResults, enumResults }}));
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", js_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        res = json.loads(proc.stdout.strip().splitlines()[-1])
+
+        self.assertEqual(len(res["vecResults"]), len(malformed_vectors))
+        for row in res["vecResults"]:
+            with self.subTest(engine="edge", cvss=row["vec"]):
+                self.assertTrue(row["parseThrew"], f"parseCvssEdge unexpectedly accepted {row['vec']!r}")
+                self.assertEqual(row["httpStatus"], 400, f"/api/v1/assess did not return 400 for {row['vec']!r}")
+
+        for row in res["enumResults"]:
+            with self.subTest(engine="edge", case=row["id"]):
+                self.assertEqual(row["httpStatus"], 400, f"/api/v1/assess did not return 400 for {row['id']!r}")
 
 
 if __name__ == "__main__":

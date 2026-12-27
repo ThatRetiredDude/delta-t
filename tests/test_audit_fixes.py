@@ -109,10 +109,12 @@ class TestAuditFixes(unittest.TestCase):
         act = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
         self.assertIn("intel-mirror:", act)
         self.assertIn("INPUT_INTEL_MIRROR", act)
+        self.assertIn('python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"', act)
+        runner = (REPO_ROOT / "scripts" / "run_action.py").read_text(encoding="utf-8")
         # Ensure batch branch writes GITHUB_OUTPUT before sys.exit(0)
-        batch_start = act.index("if scanner_report:")
-        batch_end = act.index("sys.exit(0)", batch_start)
-        batch_block = act[batch_start:batch_end]
+        batch_start = runner.index("if scanner_report:")
+        batch_end = runner.index("sys.exit(0)", batch_start)
+        batch_block = runner[batch_start:batch_end]
         self.assertIn('os.environ.get("GITHUB_OUTPUT")', batch_block)
         self.assertIn('"sarif_path": sarif_resolved', batch_block)
         self.assertIn('"json_path": str(json_path)', batch_block)

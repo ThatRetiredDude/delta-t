@@ -20,8 +20,8 @@ Legacy severity scores (`CVSS 0–10`) measure *static severity* while ignoring 
 
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D} \qquad \log_{10}(\rho) = \log_{10}(\tau_A) - \log_{10}(\tau_D)$$
 
-### Defender Time Constant ($\tau_D$, Minutes to 80% Containment Guardrail) & Canonical 5-Tier `mt_evidence_level`
-Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1–5`)** (hand-authored ordinal anchors; customizable per organization via explicit `--config <path>` `.delta-t.toml` or `--tau-d-minutes >= 1.0` — `.delta-t.toml` is **never** auto-loaded from untrusted scanned repos, and explicit CLI flags always override `--config`):
+### Defender Time Constant ($\tau_D$, Minutes to 80% Containment Guardrail), 5-Tier `mt_evidence_level` & `evidence_provenance`
+Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1–5`)** (hand-authored ordinal anchors; customizable per organization via explicit `--config <path>` `.delta-t.toml` — loaded via descriptor-safe `O_NOFOLLOW` + `fstat` regular-file/size checks, **never** auto-loaded from untrusted scanned repos — or `--tau-d-minutes >= 1.0`, with explicit CLI flags always overriding `--config`):
 
 | `MT` Score | Tier Label | Default $\tau_D$ (Minutes) | Human Duration | Operational Meaning |
 | :---: | :--- | :---: | :---: | :--- |
@@ -31,12 +31,14 @@ Mapped deterministically from the target repository's **Mitigation Tempo (`MT:1�
 | **`MT:2`** | `HEAVY` | `14,400` | `10d` | Coordinated multi-service dependency bump or DB migration |
 | **`MT:1`** | `ARCHITECTURAL` | `43,200` | `30d` | Protocol, firmware, memory-layout, or hardware redesign |
 
-Every assessment reports **`mt_evidence_level`** (`standalone_mitigation_tempo.evidence_level`) using the exact canonical 5-tier vocabulary: **`static`** → **`configured`** → **`tested`** → **`operational-measured`** → **`effectiveness-verified`**:
-- `static` — Default ordinal anchors or pure static repo/AST/CI/guardrail inspection (static inspection alone always caps at `static`).
-- `configured` — Operator confirmed a guardrail (`--waf`) or supplied an unreferenced `--tau-d-minutes` / `tau_d_ladder` override.
-- `tested` — Operator explicitly declared tested guardrail deployment/failover (`--mt-evidence-level tested`).
-- `operational-measured` — Measured org latency (`--tau-d-minutes >= 1.0` or explicit `--config` `tau_d_ladder`) backed by `--mt-evidence-ref`.
-- `effectiveness-verified` — Measured org latency **plus** explicit `--eta` (not the default `0.80` fallback) **and** non-empty `--mt-evidence-ref` (fails closed if either is omitted).
+Every assessment reports **`mt_evidence_level`** (`standalone_mitigation_tempo.evidence_level`) using the exact canonical 5-tier vocabulary **`static`** → **`configured`** → **`tested`** → **`operational-measured`** → **`effectiveness-verified`**, paired with explicit **`evidence_provenance`** (`standalone_mitigation_tempo.evidence_provenance`: **`static_analysis`** | **`operator_asserted`**):
+- `static` (`evidence_provenance = "static_analysis"`) — Default ordinal anchors or pure static repo/AST/CI/guardrail inspection (static inspection alone always caps at `static`).
+- `configured` (`evidence_provenance = "operator_asserted"`) — Operator confirmed a guardrail (`--waf`) or supplied an unreferenced `--tau-d-minutes` / `tau_d_ladder` override.
+- `tested` (`evidence_provenance = "operator_asserted"`) — Operator explicitly declared tested guardrail deployment/failover (`--mt-evidence-level tested`).
+- `operational-measured` (`evidence_provenance = "operator_asserted"`) — Operator-supplied measured org latency (`--tau-d-minutes >= 1.0` or explicit `--config` `tau_d_ladder`) backed by `--mt-evidence-ref`.
+- `effectiveness-verified` (`evidence_provenance = "operator_asserted"`) — Operator-supplied measured org latency **plus** explicit `--eta` (not the default `0.80` fallback) **and** non-empty `--mt-evidence-ref` (fails closed if either is omitted).
+
+*(All elevated tiers above `static` are **operator-asserted** declarations — `delta-t` records and structurally validates them, but does not independently verify external runtime telemetry or production containment efficacy.)*
 
 ### Adversary Time Constant ($\tau_A$, Ordinal Anchors)
 Computed by log-linear interpolation over the Adversary Tempo index $T_A \in [1.0, 5.0]$ derived equally from **`A` (Accessibility)**, **`V` (Vulnerability)**, and **`Rz` (Recognizability)** (yielding `18` discrete $\tau_A$ values and `86` discrete $\Delta t$ margins with threat-intel caps; `14` / `67` without overrides — hand-authored ordinal operational anchors, not fitted attacker stopwatches):
@@ -51,10 +53,11 @@ $$T_A = \frac{A + V + Rz}{3}$$
 | `4.0` | `240` | `4h` | Fast PoC / scanner-exposed endpoint |
 | `5.0` | `60` | `1h` | Active **CISA KEV** (`A >= 4`) compresses further to **`30m`**; confirmed **KEV Ransomware** (`A >= 4`) compresses to **`15m`** |
 
-### OODA Loop Dominance Regimes ($\rho = \tau_A / \tau_D$)
+### OODA Loop Dominance Regimes ($\rho = \tau_A / \tau_D$) & `--fail-on-tempo` Safety Floor
 - **`INSIDE` ($\rho \ge 1.50\times$):** Defender lands an 80% containment guardrail comfortably inside the adversary's exploit cycle.
 - **`CONTESTED` ($0.67\times \le \rho < 1.50\times$):** Clock parity — trigger emergency containment guardrail immediately before adversary weaponization pulls ahead.
 - **`BEHIND` ($\rho < 0.67\times$):** Adversary operates inside the defender's OODA loop — standard 14-day patch queues will be overrun.
+- **CI Tempo Gate Static-Evidence Floor (`--fail-on-tempo` / `--allow-static-tempo-gate`):** When evaluating `--fail-on-tempo BEHIND|CONTESTED`, if `mt_evidence_level == "static"` (`evidence_provenance == "static_analysis"`), effective $\tau_D$ is floored at **`MT:3` (`2,880m` / `48h`)** so unverified static repo files cannot elevate `MT` to `4`–`5` and bypass CI tempo gates. Satisfy the gate via operator confirmation (`--waf`, `--tau-d-minutes`, or explicit `--config`), or pass `--allow-static-tempo-gate` to opt into trusting static-only `MT:4`–`5`.
 
 ---
 

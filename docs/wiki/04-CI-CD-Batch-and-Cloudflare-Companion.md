@@ -13,7 +13,7 @@
 
 ## 4.1 Reusable GitHub Action (`action.yml`) Reference
 
-`ThatRetiredDude/delta-t@main` runs natively on GitHub-hosted and self-hosted runners with zero third-party `pip` dependencies, posting sticky Markdown PR summaries, exporting SARIF v2.1.0, and enforcing 2D SSVC + OODA tempo gates.
+`ThatRetiredDude/delta-t@main` runs natively on GitHub-hosted and self-hosted runners with zero third-party `pip` dependencies, posting sticky Markdown PR summaries, exporting SARIF v2.1.0, and enforcing 2D SSVC + OODA tempo gates. For PR supply-chain safety, `action.yml` executes inside an isolated runner script (`python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"`) that skips `site` initialization and strips `""`/`.` from `sys.path` before stdlib/package imports—preventing untrusted PR checkouts from shadowing `delta_t/`, `json.py`, `os.py`, or `sitecustomize.py`—and passes all Action inputs via environment variables rather than raw shell interpolation.
 
 ### Example Workflow (Trivy Scan → `delta-t` Batch Gate → GitHub Code Scanning)
 ```yaml
@@ -80,10 +80,16 @@ jobs:
 | `mt-overlay-mode` | `"hybrid"` | Numeric `CBS` formatting mode: `hybrid` · `prefix` · `compat` |
 | `cvss-version` | `"3.1"` | Version prefix used only with `mt-overlay-mode: compat` (`3.0` · `3.1` · `4.0`) |
 | `mt-only` / `offline` | `"false"` | Standalone `/MT` output mode / zero-network air-gapped mode |
+| `ssvc-role` | `""` | SSVC tree: `coordinator` (CISA v2.0.3) or `deployer` (CERT/CC 72-row v1.0.0); empty inherits from explicit `config` or defaults to `coordinator` |
+| `ssvc-exposure` / `safety-impact` / `mission-impact` / `strict-ssvc` | `""` | CERT/CC Deployer inputs (`small\|controlled\|open`, safety/mission impact overrides, and fail-closed `strict-ssvc: "true"`) |
+| `tau-d-minutes` / `mt-evidence-level` / `mt-evidence-ref` / `eta` | `""` | Operator-asserted (`evidence_provenance: "operator_asserted"`) defender latency override, canonical 5-tier evidence level, reference ID, and containment factor $\eta$ |
+| `config` | `""` | Explicit path to a `.delta-t.toml` config file (never auto-loaded; loaded via descriptor-safe `O_NOFOLLOW` + `fstat`; rejected fail-closed if resolving inside the scanned repo unless `trust-repo-config: "true"`) |
+| `trust-repo-config` | `"false"` | Explicit opt-in (`"true"`) required before `action.yml` permits `config` to resolve inside the scanned target repository checkout |
 | `sarif-file` | `"delta-t.sarif"` | Output path for SARIF v2.1.0 artifact |
 | `comment` | `"false"` | Post/update sticky Markdown triage table on PRs or Issues |
-| `fail-on-ssvc` | `""` | Fail step (`exit 2`) if SSVC $\ge$ `ACT` · `ATTEND` · `TRACK*` · `TRACK` |
-| `fail-on-tempo` | `""` | Fail step (`exit 2`) if OODA tempo $\ge$ `BEHIND` · `CONTESTED` |
+| `fail-on-ssvc` | `""` | Fail step (`exit 2`) if SSVC $\ge$ `ACT` · `ATTEND` · `TRACK*` · `TRACK` (or Deployer `IMMEDIATE` · `OUT-OF-CYCLE` · `SCHEDULED` · `DEFER`) |
+| `fail-on-tempo` | `""` | Fail step (`exit 2`) if OODA tempo $\ge$ `BEHIND` · `CONTESTED` (caps `evidence_level == "static"` at `MT:3` / `48h` by default) |
+| `allow-static-tempo-gate` | `"false"` | Explicit opt-in (`"true"`) allowing static-only repo evidence (`MT:4`–`5`) to satisfy `fail-on-tempo` without operator confirmation (`waf` / `tau-d-minutes` / `config`) |
 | `github-token` / `nvd-api-key` | `${{ github.token }}` / `""` | Optional API tokens for higher rate limits |
 
 ### Action Outputs
@@ -94,8 +100,8 @@ jobs:
 ## 4.2 2D Policy Gates (`--fail-on` SSVC + `--fail-on-tempo` OODA)
 
 `delta-t` separates **regulatory urgency (`CISA SSVC`)** from **operational clock margin (`OODA / Δt`)**:
-- `--fail-on ACT` — Blocks deploys only when an actively exploited / high-impact threat demands immediate `< 24h` action (`exit 2`).
-- `--fail-on-tempo BEHIND` — Blocks deploys whenever adversary weaponization speed outpaces the repository's 80% guardrail deployment speed ($\rho < 0.67\times$, `exit 2`).
+- `--fail-on ACT` — Blocks deploys only when an actively exploited / high-impact threat demands immediate `< 24h` action (`exit 2`). Accepts both Coordinator (`ACT|ATTEND|TRACK*|TRACK`) and Deployer (`IMMEDIATE|OUT-OF-CYCLE|SCHEDULED|DEFER`) verbs.
+- `--fail-on-tempo BEHIND` — Blocks deploys whenever adversary weaponization speed outpaces the repository's 80% guardrail deployment speed ($\rho < 0.67\times$, `exit 2`). To prevent PRs from bypassing tempo gates with unverified static files, static-only repo evidence (`evidence_level == "static"`) is floored at **`MT:3` (`48h` / `2,880m`)** during `--fail-on-tempo` evaluation unless explicitly opted in via `--allow-static-tempo-gate` (Action input `allow-static-tempo-gate: "true"`) or operator-confirmed (`--waf` / `--tau-d-minutes` / `--config`).
 - `--fail-on-escalation` (on `ingest` / `fuse`) — Fails triage pipelines (`exit 3`) when a new submission chains with a prior stored finding to worsen `CVSS`, `CARVER-V`, `SSVC`, or `OODA`.
 
 ---
@@ -131,7 +137,7 @@ Before scoring, `delta-t` cross-references vulnerable package names against `pac
 `delta-t` has **zero default phone-home**. For teams wanting sub-10ms edge threat-intel caching, a searchable historical observatory, dynamic README SVG badges, and encrypted artifact storage, [`cloudflare-companion/`](../../cloudflare-companion/README.md) deploys on Cloudflare Workers (`D1` + private `R2` + Cron Triggers):
 
 - **Live All-Time Historical Findings Explorer (`1999–2026`, `428,094` Entries):** https://deltat.dev
-  - Sub-5ms SQLite `FTS5` search across **Hall of Infamy (`43`)**, **Silent Killers (`551` `CVSS < 7.0` KEVs)**, **Paper Tigers (`8,146` `CVSS >= 9.0` low-EPSS `TRACK` findings)**, **Ransomware KEVs**, and **`254` Bugcrowd VRT** classes across `Prod (MT:4)` vs. `Federal HVA / Legacy (MT:2)`.
+  - Sub-5ms SQLite `FTS5` search across **Hall of Infamy (`43`)**, **current-snapshot threat-intel-assisted ledger groupings** of **Silent Killers (`551` `CVSS < 7.0` KEVs)** and **Paper Tigers (`8,146` `CVSS >= 9.0` low-EPSS `TRACK` findings)** (reflecting current CISA KEV / FIRST EPSS feeds rather than absolute proofs of non-exploitation or zero-intel prospective predictions), **Ransomware KEVs**, and **`254` Bugcrowd VRT** classes across `Prod (MT:4)` vs. `Federal HVA / Legacy (MT:2)`.
 - **Opt-In 1-Round-Trip Intel Mirror:** `delta-t assess --repo owner/repo --cve CVE-2025-29927 --intel-mirror https://deltat.dev`
 - **Dynamic SVG Tempo Badges:** `https://deltat.dev/badge/<owner>/<repo>/<CVE>.svg`
 - **Private Encrypted R2 Vault (`/api/v1/vault/*`):** Public `r2.dev` disabled; protected by constant-time Web Crypto SHA-256 `timingSafeEqual` Bearer authentication.

@@ -21,7 +21,6 @@ import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import gzip
-import io
 import json
 import multiprocessing as mp
 import os
@@ -32,7 +31,7 @@ import statistics
 import sys
 import tempfile
 import time
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 import urllib.error
 import urllib.request
 import zipfile
@@ -42,7 +41,6 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from delta_t.calculator import assess_vulnerability  # noqa: E402
-from delta_t.cvss import parse_cvss  # noqa: E402
 from delta_t.cwe import _PROFILES  # noqa: E402
 CWE_CATALOG = {f"CWE-{num}" for num in _PROFILES}
 from delta_t.repo_intel import RepoTelemetry, collect_repo_telemetry  # noqa: E402
@@ -818,7 +816,7 @@ def spearman_corr(xs: Sequence[float], ys: Sequence[float]) -> float:
     ry = _rank_data(ys)
     mx = sum(rx) / len(rx)
     my = sum(ry) / len(ry)
-    num = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
+    num = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=False))
     den_x = sum((a - mx) ** 2 for a in rx) ** 0.5
     den_y = sum((b - my) ** 2 for b in ry) ** 0.5
     return num / (den_x * den_y) if den_x > 0 and den_y > 0 else 0.0

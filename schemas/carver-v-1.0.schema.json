@@ -191,6 +191,10 @@
           "type": "string",
           "enum": ["static", "configured", "tested", "operational-measured", "effectiveness-verified"]
         },
+        "evidence_provenance": {
+          "type": "string",
+          "enum": ["static_analysis", "operator_asserted"]
+        },
         "evidence_ref": { "type": ["string", "null"] },
         "overlay_mode": { "type": "string", "enum": ["hybrid", "prefix", "compat"] },
         "cvss_plus_mt_vector": {

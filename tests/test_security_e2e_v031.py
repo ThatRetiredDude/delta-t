@@ -22,20 +22,10 @@ HOME_UI_PATH = REPO_ROOT / "cloudflare-companion" / "src" / "ui" / "home.mjs"
 TRIAGE_UI_PATH = REPO_ROOT / "cloudflare-companion" / "src" / "ui" / "triage.mjs"
 DOCS_UI_PATH = REPO_ROOT / "cloudflare-companion" / "src" / "ui" / "docs.mjs"
 ACTION_YML_PATH = REPO_ROOT / "action.yml"
+RUN_ACTION_PATH = REPO_ROOT / "scripts" / "run_action.py"
 CI_YML_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_YML_PATH = REPO_ROOT / ".github" / "workflows" / "release.yml"
 SYNC_WIKI_PATH = REPO_ROOT / "scripts" / "sync_github_wiki.py"
-
-
-def _extract_action_python() -> str:
-    """Extract the embedded python3 heredoc from action.yml."""
-    raw = ACTION_YML_PATH.read_text(encoding="utf-8")
-    m = re.search(r"python3 - <<'PYEOF'\n(.*?)\n\s*PYEOF", raw, re.DOTALL)
-    if not m:
-        raise AssertionError("Could not locate embedded Python script in action.yml")
-    lines = m.group(1).splitlines()
-    min_indent = min((len(ln) - len(ln.lstrip(" ")) for ln in lines if ln.strip()), default=0)
-    return "\n".join(ln[min_indent:] if len(ln) >= min_indent else ln for ln in lines)
 
 
 def _run_node_harness(js_body: str) -> dict:
@@ -389,7 +379,8 @@ class TestCiAndActionV031Security(unittest.TestCase):
         self.assertIn(r"[0-9]+\.[0-9]+\.[0-9]+", rel_txt)
 
     def test_e2e_ci05_action_blocks_grandparent_symlink_and_runner_temp_root(self) -> None:
-        action_py = _extract_action_python()
+        self.assertIn('python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"', ACTION_YML_PATH.read_text(encoding="utf-8"))
+        self.assertTrue(RUN_ACTION_PATH.is_file())
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
             ws = tdp / "ws"
@@ -406,6 +397,8 @@ class TestCiAndActionV031Security(unittest.TestCase):
             env_base = {
                 **os.environ,
                 "PYTHONPATH": str(REPO_ROOT / "src"),
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
                 "RUNNER_TEMP": str(rtemp),
                 "GITHUB_WORKSPACE": str(ws),
                 "INPUT_TARGET_REPO": str(ws),
@@ -416,7 +409,7 @@ class TestCiAndActionV031Security(unittest.TestCase):
 
             # 1. Arbitrary file in $RUNNER_TEMP root must be rejected
             cp_rtemp = subprocess.run(
-                [sys.executable, "-c", action_py],
+                [sys.executable, "-S", str(RUN_ACTION_PATH)],
                 env={**env_base, "INPUT_SARIF_FILE": str(other_state)},
                 capture_output=True,
                 text=True,
@@ -429,7 +422,7 @@ class TestCiAndActionV031Security(unittest.TestCase):
             # 2. Dedicated $RUNNER_TEMP/delta-t subdir IS permitted
             dedicated_sarif = rtemp / "delta-t" / "out.sarif"
             cp_ok = subprocess.run(
-                [sys.executable, "-c", action_py],
+                [sys.executable, "-S", str(RUN_ACTION_PATH)],
                 env={**env_base, "INPUT_SARIF_FILE": str(dedicated_sarif)},
                 capture_output=True,
                 text=True,
@@ -445,7 +438,7 @@ class TestCiAndActionV031Security(unittest.TestCase):
                 os.symlink(outside, gp_sym)
                 env_no_ws = {k: v for k, v in env_base.items() if k != "GITHUB_WORKSPACE"}
                 cp_gp = subprocess.run(
-                    [sys.executable, "-c", action_py],
+                    [sys.executable, "-S", str(RUN_ACTION_PATH)],
                     env={**env_no_ws, "INPUT_SARIF_FILE": str(gp_sym / "sub" / "evil.sarif")},
                     capture_output=True,
                     text=True,

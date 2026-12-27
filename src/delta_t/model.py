@@ -43,6 +43,14 @@ MT_EVIDENCE_LEVELS: Tuple[str, ...] = (
     "effectiveness-verified",
 )
 
+# Evidence provenance distinguishing static repo inspection from operator assertions (v0.4.3)
+MT_EVIDENCE_PROVENANCE: Tuple[str, ...] = (
+    "static_analysis",
+    "operator_asserted",
+)
+
+STATIC_TEMPO_GATE_FLOOR_MT: int = 3  # 2,880m (48h) floor for --fail-on-tempo when evidence_level == "static"
+
 # Matching log-time ladder for Adversary tempo T_A in [1.0, 5.0] -> τ_A in minutes
 _ADVERSARY_LADDER: Tuple[Tuple[float, float], ...] = (
     (1.0, 43200.0),  # 30d
@@ -668,6 +676,28 @@ def compute_ooda_metrics(
     )
 
 
+def evaluate_tempo_gate_status(
+    ooda: OODATempoMetrics,
+    evidence_level: str,
+    *,
+    allow_static: bool = False,
+) -> Tuple[str, bool]:
+    """Evaluate OODA tempo regime for CI --fail-on-tempo gates.
+
+    When evidence_level == 'static' and allow_static is False, clamps effective tau_d
+    to at least MT:3 (2880m) so unverified static repo files cannot bypass tempo gates.
+    Returns (effective_status, was_static_capped).
+    """
+    if evidence_level == "static" and not allow_static:
+        floor_tau_d = float(MT_TAU_D_MINUTES[STATIC_TEMPO_GATE_FLOOR_MT])
+        gate_tau_d = max(float(ooda.tau_d_minutes), floor_tau_d)
+        was_capped = gate_tau_d > float(ooda.tau_d_minutes)
+        rho = float(ooda.tau_a_minutes) / gate_tau_d
+        status = "INSIDE" if rho >= 1.5 else ("CONTESTED" if rho >= 0.67 else "BEHIND")
+        return status, was_capped
+    return ooda.status, False
+
+
 @dataclass
 class MitigationTempo:
     """Standalone Mitigation Tempo (MT) overlay compatible with CVSS 3.0/3.1/4.0, EPSS, and SSVC."""
@@ -680,6 +710,7 @@ class MitigationTempo:
     eta: float = 0.80
     evidence_level: str = "static"   # static | configured | tested | operational-measured | effectiveness-verified
     evidence_ref: Optional[str] = None
+    evidence_provenance: str = "static_analysis"  # static_analysis | operator_asserted
 
     def __post_init__(self) -> None:
         if not (1 <= self.score <= 5):
@@ -689,6 +720,11 @@ class MitigationTempo:
         if self.evidence_level not in MT_EVIDENCE_LEVELS:
             raise ValueError(
                 f"Invalid evidence_level {self.evidence_level!r}; expected one of {', '.join(MT_EVIDENCE_LEVELS)}"
+            )
+        if self.evidence_provenance not in MT_EVIDENCE_PROVENANCE:
+            raise ValueError(
+                f"Invalid evidence_provenance {self.evidence_provenance!r}; "
+                f"expected one of {', '.join(MT_EVIDENCE_PROVENANCE)}"
             )
 
     @property
@@ -911,6 +947,7 @@ def evaluate_manual(
         est_80pct_minutes=tau_d,
         guardrail_type=guardrail_type,
         recommended_80pct_action=recommended_80pct_action,
+        evidence_provenance="operator_asserted",
     )
 
     if in_kev or (epss_f is not None and epss_f >= 0.70):

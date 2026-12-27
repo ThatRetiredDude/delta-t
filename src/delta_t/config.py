@@ -18,10 +18,12 @@ comments). Symlinks and files > 64 KiB are rejected fail-closed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import errno
 import math
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 from typing import Any, Dict, Optional, Union
 
@@ -344,8 +346,6 @@ def load_delta_t_config(
     explicit = config_path is not None
     if config_path is not None:
         target = Path(config_path).expanduser()
-        if not target.exists():
-            raise ValueError(f"Configuration file not found: {config_path!r}")
     elif trust_repo_config and repo_root is not None:
         root_p = Path(repo_root).expanduser()
         if root_p.is_dir():
@@ -357,13 +357,63 @@ def load_delta_t_config(
         return DeltaTConfig()
 
     _check_no_symlink(target)
-    if not target.is_file():
-        if explicit:
-            raise ValueError(f"Configuration path is not a regular file: {target}")
-        return DeltaTConfig()
 
-    raw_bytes = target.read_bytes()
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    symlink_errnos = {errno.ELOOP}
+    for _err_name in ("EMLINK", "EFTYPE"):
+        _err_val = getattr(errno, _err_name, None)
+        if _err_val is not None:
+            symlink_errnos.add(_err_val)
+
+    try:
+        fd = os.open(str(target), flags)
+    except FileNotFoundError:
+        if explicit:
+            raise ValueError(f"Configuration file not found: {config_path!r}") from None
+        return DeltaTConfig()
+    except IsADirectoryError:
+        if explicit:
+            raise ValueError(f"Configuration path is not a regular file: {target}") from None
+        return DeltaTConfig()
+    except OSError as exc:
+        if exc.errno in symlink_errnos:
+            raise ValueError(f"Refusing symlink configuration file: {target}") from exc
+        if exc.errno in (errno.EISDIR, errno.ENXIO) or (
+            exc.errno == errno.EACCES and target.is_dir()
+        ):
+            if explicit:
+                raise ValueError(f"Configuration path is not a regular file: {target}") from exc
+            return DeltaTConfig()
+        raise ValueError(f"Unable to open configuration file {target}: {exc}") from exc
+
+    fd_owned = True
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            if explicit:
+                raise ValueError(f"Configuration path is not a regular file: {target}")
+            return DeltaTConfig()
+        if st.st_size > _MAX_CONFIG_BYTES:
+            raise ValueError(f"Configuration file exceeds {_MAX_CONFIG_BYTES} bytes: {target}")
+        fh = os.fdopen(fd, "rb")
+        fd_owned = False
+    finally:
+        if fd_owned:
+            os.close(fd)
+
+    with fh:
+        raw_bytes = fh.read(_MAX_CONFIG_BYTES + 1)
+
     if len(raw_bytes) > _MAX_CONFIG_BYTES:
         raise ValueError(f"Configuration file exceeds {_MAX_CONFIG_BYTES} bytes: {target}")
-    parsed = _parse_toml_text(raw_bytes.decode("utf-8"))
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Configuration file is not valid UTF-8: {target}: {exc}") from exc
+    parsed = _parse_toml_text(text)
     return parse_delta_t_config_dict(parsed, source_path=str(target))

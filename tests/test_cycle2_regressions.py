@@ -7,7 +7,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -363,10 +362,9 @@ class TestCycle2SpecAuditRegressions(unittest.TestCase):
         action_text = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
         self.assertIn("--paginate --slurp", action_text)
         self.assertNotIn("| head -n 1 || true", action_text)
-
-        m = re.search(r"python3 - <<'PYEOF'\n(.*?)\n\s*PYEOF", action_text, re.S)
-        self.assertIsNotNone(m)
-        script = "\n".join(line[8:] if line.startswith("        ") else line for line in m.group(1).splitlines())
+        self.assertIn('python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"', action_text)
+        run_action = REPO_ROOT / "scripts" / "run_action.py"
+        self.assertTrue(run_action.is_file())
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -378,6 +376,8 @@ class TestCycle2SpecAuditRegressions(unittest.TestCase):
             base_env = {
                 **os.environ,
                 "PYTHONPATH": str(REPO_ROOT / "src"),
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
                 "RUNNER_TEMP": str(runner_temp),
                 "INPUT_TARGET_REPO": tmp,
                 "INPUT_CWE": "CWE-89",
@@ -385,7 +385,14 @@ class TestCycle2SpecAuditRegressions(unittest.TestCase):
                 "INPUT_OFFLINE": "yes",  # invalid boolean MUST fail closed AND unlink stale summary!
                 "INPUT_MT_ONLY": "false",
             }
-            proc_offline = subprocess.run([sys.executable, "-c", script], env=base_env, capture_output=True, text=True)
+            proc_offline = subprocess.run(
+                [sys.executable, "-S", str(run_action)],
+                env=base_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             self.assertEqual(proc_offline.returncode, 1)
             self.assertIn("Invalid boolean for INPUT_OFFLINE", proc_offline.stdout)
             self.assertFalse(stale_summary.exists(), "Stale delta-t-summary.md MUST be unlinked before validation")
@@ -393,7 +400,14 @@ class TestCycle2SpecAuditRegressions(unittest.TestCase):
             # Also verify INPUT_MT_ONLY fails closed on "1"
             stale_summary.write_text("STALE 2\n", encoding="utf-8")
             env_mt = {**base_env, "INPUT_OFFLINE": "true", "INPUT_MT_ONLY": "1"}
-            proc_mt = subprocess.run([sys.executable, "-c", script], env=env_mt, capture_output=True, text=True)
+            proc_mt = subprocess.run(
+                [sys.executable, "-S", str(run_action)],
+                env=env_mt,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             self.assertEqual(proc_mt.returncode, 1)
             self.assertIn("Invalid boolean for INPUT_MT_ONLY", proc_mt.stdout)
             self.assertFalse(stale_summary.exists())

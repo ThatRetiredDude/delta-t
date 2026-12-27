@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.4.2 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.4.3 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CERTCC_DEPLOYER_TABLE,
@@ -90,7 +90,6 @@ const VRT_PERMALINK_RE = /^VRT:[A-Za-z0-9._:/-]{1,120}$/;
 const GH_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const GH_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const CWE_STRICT_RE = /^CWE-\d{1,5}$/i;
-const CVSS_TOKEN_RE = /^(?:\d{1,2}(?:\.\d+)?|CBS:\d{1,2}(?:\.\d+)?|CVSS:(?:3\.0|3\.1|4\.0)\/[A-Za-z0-9:./_-]+)$/i;
 const VAULT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const TELEMETRY_MAX_BODY_BYTES = 4096;
 const VAULT_SAFE_CONTENT_TYPES = new Set([
@@ -121,13 +120,44 @@ const PIXEL_1X1_GIF = new Uint8Array([
   0x44, 0x01, 0x00, 0x3b,
 ]);
 
-function parseOptionalBool(raw) {
-  if (raw === undefined || raw === null || raw === "") return undefined;
+const ALLOWED_EXPOSURES = new Set(["auto", "internet", "auth-internet", "internal", "airgapped"]);
+const ALLOWED_MISSION_TIERS = new Set(["auto", "hvasset", "prod", "internal", "sandbox"]);
+const ALLOWED_DATA_SENS = new Set(["auto", "secrets-pii", "regulated", "standard", "public"]);
+const EDGE_SKIP_DIRS = new Set([
+  ".git", "node_modules", ".venv", "venv", "env", "dist", "build", "target",
+  "__pycache__", "vendor", ".tox", ".mypy_cache", ".pytest_cache", ".next", ".nuxt", "coverage",
+]);
+const EDGE_NON_PROD_DIRS = new Set([
+  "examples", "example", "bench", "benchmarks", "benchmark", "evals", "eval",
+  "fixtures", "fixture", "demos", "demo", "samples", "sample", "docs", "doc",
+  "errors", "storybook", "stories", "testdata",
+]);
+const EDGE_TEST_FILE_RE = /^(?:test_[^/]+\.py|[^/]+_test\.(?:py|go|rs)|[^/]+\.(?:test|spec)\.(?:js|ts|jsx|tsx|mjs|cjs)|[^/]+Test\.(?:java|kt|cs))$/i;
+const EDGE_SUPPORT_FILE_RE = /^(?:__init__\.py|conftest\.py|compat\.py|common\.(?:py|rs)|mod\.rs|setup\.(?:py|js|ts)|(?:helpers?|utils?|fixtures?)\.[A-Za-z0-9]+)$/i;
+
+export function parseOptionalBool(raw, fieldName = "boolean") {
+  if (raw === undefined || raw === null) return undefined;
   if (typeof raw === "boolean") return raw;
-  const s = String(raw).trim().toLowerCase();
-  if (s === "true" || s === "1" || s === "yes") return true;
-  if (s === "false" || s === "0" || s === "no") return false;
-  return undefined;
+  if (typeof raw === "string") {
+    const s = raw.trim().toLowerCase();
+    if (s === "") return undefined;
+    if (s === "true" || s === "1" || s === "yes") return true;
+    if (s === "false" || s === "0" || s === "no") return false;
+  }
+  throw new Error(`Invalid boolean for ${fieldName} (expected true|false|1|0|yes|no)`);
+}
+
+function parseEnumParam(raw, defaultValue, allowedSet, fieldName, allowedDesc) {
+  if (raw === undefined || raw === null) return defaultValue;
+  if (typeof raw !== "string") {
+    throw new Error(`Invalid ${fieldName} (expected ${allowedDesc})`);
+  }
+  const norm = raw.trim().toLowerCase();
+  if (norm === "") return defaultValue;
+  if (!allowedSet.has(norm)) {
+    throw new Error(`Invalid ${fieldName} (expected ${allowedDesc})`);
+  }
+  return norm;
 }
 
 function escapeXml(raw) {
@@ -211,22 +241,60 @@ function safeDecodeParam(raw) {
   }
 }
 
-async function readJsonObject(request, maxBytes = 65536) {
+export async function readJsonObject(request, maxBytes = 65536) {
   const cl = request.headers.get("Content-Length");
   if (cl !== null) {
-    const n = Number(cl);
+    const clTrim = cl.trim();
+    const n = clTrim === "" ? NaN : Number(clTrim);
     if (!Number.isFinite(n) || n < 0 || n > maxBytes) {
       return { ok: false, status: 413, error: `Request body exceeds maximum size (${maxBytes} bytes)` };
     }
   }
-  let text;
-  try {
-    text = await request.text();
-  } catch (_) {
-    return { ok: false, status: 400, error: "Invalid request body" };
-  }
-  if (new TextEncoder().encode(text).byteLength > maxBytes) {
-    return { ok: false, status: 413, error: `Request body exceeds maximum size (${maxBytes} bytes)` };
+  let text = "";
+  if (request.body) {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    const parts = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunkBytes = value instanceof Uint8Array
+          ? value
+          : (ArrayBuffer.isView(value)
+            ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+            : new Uint8Array(value));
+        totalBytes += chunkBytes.byteLength;
+        if (totalBytes > maxBytes) {
+          try {
+            await reader.cancel("Payload too large");
+          } catch (_) {}
+          return { ok: false, status: 413, error: `Request body exceeds maximum size (${maxBytes} bytes)` };
+        }
+        parts.push(decoder.decode(chunkBytes, { stream: true }));
+      }
+      parts.push(decoder.decode());
+      text = parts.join("");
+    } catch (_) {
+      try {
+        await reader.cancel("Read error");
+      } catch (__) {}
+      return { ok: false, status: 400, error: "Invalid request body" };
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch (_) {}
+    }
+  } else {
+    try {
+      text = await request.text();
+    } catch (_) {
+      return { ok: false, status: 400, error: "Invalid request body" };
+    }
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      return { ok: false, status: 413, error: `Request body exceeds maximum size (${maxBytes} bytes)` };
+    }
   }
   let parsed;
   try {
@@ -298,15 +366,66 @@ function roundup31(val) {
   return (Math.floor(intInput / 10000) + 1) / 10.0;
 }
 
+function roundup30(val) {
+  if (val <= 0) return 0.0;
+  const fixed = val.toFixed(10);
+  const [intPart, fracPart] = fixed.split(".");
+  const tenths = parseInt(intPart, 10) * 10 + parseInt(fracPart[0], 10);
+  const hasRem = /[1-9]/.test(fracPart.slice(1));
+  return (tenths + (hasRem ? 1 : 0)) / 10.0;
+}
+
+function roundHalfUp1dp(numStr) {
+  const [intPartRaw, fracPartRaw = ""] = String(numStr).split(".");
+  const intVal = Number(intPartRaw);
+  const d1 = fracPartRaw.length >= 1 ? Number(fracPartRaw[0]) : 0;
+  const d2 = fracPartRaw.length >= 2 ? Number(fracPartRaw[1]) : 0;
+  const tenths = intVal * 10 + d1 + (d2 >= 5 ? 1 : 0);
+  return Math.max(0, Math.min(100, tenths)) / 10.0;
+}
+
 const CVSS3_AV = Object.assign(Object.create(null), { N: 0.85, A: 0.62, L: 0.55, P: 0.2 });
 const CVSS3_AC = Object.assign(Object.create(null), { L: 0.77, H: 0.44 });
 const CVSS3_PR_U = Object.assign(Object.create(null), { N: 0.85, L: 0.62, H: 0.27 });
 const CVSS3_PR_C = Object.assign(Object.create(null), { N: 0.85, L: 0.68, H: 0.5 });
 const CVSS3_UI = Object.assign(Object.create(null), { N: 0.85, R: 0.62 });
-const CVSS3_S = Object.assign(Object.create(null), { U: true, C: true });
 const CVSS3_CIA = Object.assign(Object.create(null), { H: 0.56, L: 0.22, N: 0 });
-const CVSS3_E = Object.assign(Object.create(null), { X: true, U: true, P: true, F: true, H: true });
-const CVSS4_ENUMS = Object.assign(Object.create(null), {
+const CVSS3_BASE_KEYS = ["AV", "AC", "PR", "UI", "S", "C", "I", "A"];
+const CVSS3_BASE_VALID = Object.assign(Object.create(null), {
+  AV: new Set(["N", "A", "L", "P"]),
+  AC: new Set(["L", "H"]),
+  PR: new Set(["N", "L", "H"]),
+  UI: new Set(["N", "R"]),
+  S: new Set(["U", "C"]),
+  C: new Set(["N", "L", "H"]),
+  I: new Set(["N", "L", "H"]),
+  A: new Set(["N", "L", "H"]),
+});
+const CVSS3_OPT_VALID = Object.assign(Object.create(null), {
+  E: new Set(["X", "U", "P", "F", "H"]),
+  RL: new Set(["X", "O", "T", "W", "U"]),
+  RC: new Set(["X", "U", "R", "C"]),
+  CR: new Set(["X", "L", "M", "H"]),
+  IR: new Set(["X", "L", "M", "H"]),
+  AR: new Set(["X", "L", "M", "H"]),
+  MAV: new Set(["X", "N", "A", "L", "P"]),
+  MAC: new Set(["X", "L", "H"]),
+  MPR: new Set(["X", "N", "L", "H"]),
+  MUI: new Set(["X", "N", "R"]),
+  MS: new Set(["X", "U", "C"]),
+  MC: new Set(["X", "N", "L", "H"]),
+  MI: new Set(["X", "N", "L", "H"]),
+  MA: new Set(["X", "N", "L", "H"]),
+});
+const CVSS3_ENV_KEYS = ["CR", "IR", "AR", "MAV", "MAC", "MPR", "MUI", "MS", "MC", "MI", "MA"];
+const CVSS3_E_MULT = Object.assign(Object.create(null), { X: 1.0, H: 1.0, F: 0.97, P: 0.94, U: 0.91 });
+const CVSS3_RL_MULT = Object.assign(Object.create(null), { X: 1.0, U: 1.0, W: 0.97, T: 0.96, O: 0.95 });
+const CVSS3_RC_MULT = Object.assign(Object.create(null), { X: 1.0, C: 1.0, R: 0.96, U: 0.92 });
+const CVSS3_REQ_MULT = Object.assign(Object.create(null), { X: 1.0, M: 1.0, L: 0.5, H: 1.5 });
+const CVSS3_EXP_MAT = Object.assign(Object.create(null), { H: "A", F: "A", P: "P", U: "U" });
+
+const CVSS4_BASE_KEYS = ["AV", "AC", "AT", "PR", "UI", "VC", "VI", "VA", "SC", "SI", "SA"];
+const CVSS4_BASE_VALID = Object.assign(Object.create(null), {
   AV: new Set(["N", "A", "L", "P"]),
   AC: new Set(["L", "H"]),
   AT: new Set(["N", "P"]),
@@ -318,6 +437,8 @@ const CVSS4_ENUMS = Object.assign(Object.create(null), {
   SC: new Set(["H", "L", "N"]),
   SI: new Set(["H", "L", "N"]),
   SA: new Set(["H", "L", "N"]),
+});
+const CVSS4_OPT_VALID = Object.assign(Object.create(null), {
   E: new Set(["X", "A", "P", "U"]),
   CR: new Set(["X", "H", "M", "L"]),
   IR: new Set(["X", "H", "M", "L"]),
@@ -340,109 +461,312 @@ const CVSS4_ENUMS = Object.assign(Object.create(null), {
   RE: new Set(["X", "L", "M", "H"]),
   U: new Set(["X", "Clear", "Green", "Amber", "Red"]),
 });
-const CVSS4_EQ5 = Object.assign(Object.create(null), { A: 0, P: 1, U: 2 });
+const CVSS4_U_CANON = Object.assign(Object.create(null), {
+  X: "X",
+  CLEAR: "Clear",
+  GREEN: "Green",
+  AMBER: "Amber",
+  RED: "Red",
+});
+const CVSS4_INFER_KEYS = ["AT", "VC", "VI", "VA", "SC", "SI", "SA"];
+const CBS_NUMERIC_RE = /^(?:CVSS:(?:3\.0|3\.1|4\.0)\/CBS:|CBS:)?(\d+(?:\.\d+)?)$/i;
 
-function parseCvssEdge(rawInput) {
-  const raw = String(rawInput || "").trim().replace(/\/MT:[1-5]$/i, "");
-  const cleanRaw = raw.replace(/^CBS:/i, "");
-  if (/^\d{1,2}(\.\d+)?$/.test(cleanRaw)) {
-    const sc = parseFloat(cleanRaw);
-    if (!Number.isFinite(sc) || sc < 0 || sc > 10) {
-      throw new Error("Invalid numeric CVSS score (expected 0.0..10.0)");
+function computeCvss3ScoresEdge(m, version) {
+  const roundup = version === "3.0" ? roundup30 : roundup31;
+  const av = ownGet(CVSS3_AV, m.AV);
+  const ac = ownGet(CVSS3_AC, m.AC);
+  const scChanged = m.S === "C";
+  const pr = ownGet(scChanged ? CVSS3_PR_C : CVSS3_PR_U, m.PR);
+  const ui = ownGet(CVSS3_UI, m.UI);
+  const c = ownGet(CVSS3_CIA, m.C);
+  const integ = ownGet(CVSS3_CIA, m.I);
+  const a = ownGet(CVSS3_CIA, m.A);
+
+  const iss = 1.0 - (1.0 - c) * (1.0 - integ) * (1.0 - a);
+  let baseScore = 0.0;
+  if (iss > 0.0) {
+    const impact = scChanged
+      ? 7.52 * (iss - 0.029) - 3.25 * Math.pow(Math.max(0.0, iss - 0.02), 15)
+      : 6.42 * iss;
+    if (impact > 0.0) {
+      const expl = 8.22 * av * ac * pr * ui;
+      const rawScore = scChanged ? 1.08 * (impact + expl) : impact + expl;
+      baseScore = roundup(Math.min(rawScore, 10.0));
     }
-    return { raw: String(sc), version: "numeric", base_score: sc, metrics_known: false, metrics: {} };
   }
-  if (!/^CVSS:(?:3\.0|3\.1|4\.0)\/[A-Za-z0-9:./_-]+$/i.test(raw) && !/^[A-Za-z]{1,3}:[A-Za-z0-9]+(?:\/[A-Za-z]{1,3}:[A-Za-z0-9]+)*$/.test(raw)) {
-    throw new Error("Invalid CVSS vector or numeric score");
+
+  const eMult = ownGet(CVSS3_E_MULT, m.E || "X") ?? 1.0;
+  const rlMult = ownGet(CVSS3_RL_MULT, m.RL || "X") ?? 1.0;
+  const rcMult = ownGet(CVSS3_RC_MULT, m.RC || "X") ?? 1.0;
+  const hasEnv = CVSS3_ENV_KEYS.some(k => (m[k] || "X") !== "X");
+  let effectiveScore = baseScore;
+  if (hasEnv) {
+    const cr = ownGet(CVSS3_REQ_MULT, m.CR || "X");
+    const ir = ownGet(CVSS3_REQ_MULT, m.IR || "X");
+    const ar = ownGet(CVSS3_REQ_MULT, m.AR || "X");
+    const msVal = (m.MS && m.MS !== "X") ? m.MS : m.S;
+    const modScChanged = msVal === "C";
+    const mavVal = (m.MAV && m.MAV !== "X") ? m.MAV : m.AV;
+    const macVal = (m.MAC && m.MAC !== "X") ? m.MAC : m.AC;
+    const mprVal = (m.MPR && m.MPR !== "X") ? m.MPR : m.PR;
+    const muiVal = (m.MUI && m.MUI !== "X") ? m.MUI : m.UI;
+    const mcVal = (m.MC && m.MC !== "X") ? m.MC : m.C;
+    const miVal = (m.MI && m.MI !== "X") ? m.MI : m.I;
+    const maVal = (m.MA && m.MA !== "X") ? m.MA : m.A;
+
+    const mav = ownGet(CVSS3_AV, mavVal);
+    const mac = ownGet(CVSS3_AC, macVal);
+    const mpr = ownGet(modScChanged ? CVSS3_PR_C : CVSS3_PR_U, mprVal);
+    const mui = ownGet(CVSS3_UI, muiVal);
+    const mc = ownGet(CVSS3_CIA, mcVal);
+    const mi = ownGet(CVSS3_CIA, miVal);
+    const ma = ownGet(CVSS3_CIA, maVal);
+
+    const miss = Math.min(1.0 - (1.0 - cr * mc) * (1.0 - ir * mi) * (1.0 - ar * ma), 0.915);
+    if (miss <= 0.0) {
+      effectiveScore = 0.0;
+    } else {
+      let modImpact;
+      if (!modScChanged) {
+        modImpact = 6.42 * miss;
+      } else if (version === "3.0") {
+        modImpact = 7.52 * (miss - 0.029) - 3.25 * Math.pow(miss - 0.02, 15);
+      } else {
+        modImpact = 7.52 * (miss - 0.029) - 3.25 * Math.pow(miss * 0.9731 - 0.02, 13);
+      }
+      if (modImpact <= 0.0) {
+        effectiveScore = 0.0;
+      } else {
+        const modExpl = 8.22 * mav * mac * mpr * mui;
+        const modRaw = modScChanged ? 1.08 * (modImpact + modExpl) : (modImpact + modExpl);
+        const modBaseRounded = roundup(Math.min(modRaw, 10.0));
+        effectiveScore = roundup(modBaseRounded * eMult * rlMult * rcMult);
+      }
+    }
+  } else if (eMult !== 1.0 || rlMult !== 1.0 || rcMult !== 1.0) {
+    effectiveScore = roundup(baseScore * eMult * rlMult * rcMult);
   }
-  const parts = raw.split("/");
-  const head = parts[0] || "";
-  const ver = head.startsWith("CVSS:") ? head.slice(5) : "3.1";
-  const m = Object.create(null);
-  for (let i = head.startsWith("CVSS:") ? 1 : 0; i < parts.length; i++) {
-    const seg = parts[i].split(":");
-    if (seg.length !== 2 || !seg[0] || !seg[1]) {
-      throw new Error(`Malformed CVSS metric segment: ${parts[i]}`);
-    }
-    m[seg[0]] = seg[1];
+  return {
+    base_score: Number(baseScore.toFixed(1)),
+    effective_score: Number(effectiveScore.toFixed(1)),
+  };
+}
+
+export function parseCvssEdge(rawInput) {
+  if (rawInput === undefined || rawInput === null) {
+    throw new Error("CVSS input cannot be empty; provide a CVSS v3.0/v3.1/v4.0 vector or 0.0-10.0 score.");
   }
-  if (ver === "3.1" || ver === "3.0") {
-    const avKey = m.AV || "N";
-    const acKey = m.AC || "L";
-    const sKey = m.S || "U";
-    const prKey = m.PR || "N";
-    const uiKey = m.UI || "N";
-    const cKey = m.C || "N";
-    const iKey = m.I || "N";
-    const aKey = m.A || "N";
-    const av = ownGet(CVSS3_AV, avKey);
-    const ac = ownGet(CVSS3_AC, acKey);
-    if (!ownGet(CVSS3_S, sKey)) throw new Error(`Invalid CVSS v3 metric S:${sKey}`);
-    const scChanged = sKey === "C";
-    const pr = ownGet(scChanged ? CVSS3_PR_C : CVSS3_PR_U, prKey);
-    const ui = ownGet(CVSS3_UI, uiKey);
-    const c = ownGet(CVSS3_CIA, cKey);
-    const integ = ownGet(CVSS3_CIA, iKey);
-    const a = ownGet(CVSS3_CIA, aKey);
-    if (av === undefined || ac === undefined || pr === undefined || ui === undefined || c === undefined || integ === undefined || a === undefined) {
-      throw new Error("Invalid CVSS v3 base metric value");
+  const rawText = String(rawInput).trim();
+  if (!rawText) {
+    throw new Error("CVSS input cannot be empty; provide a CVSS v3.0/v3.1/v4.0 vector or 0.0-10.0 score.");
+  }
+  if (/[\x00-\x1f\x7f]/.test(rawText)) {
+    throw new Error("Invalid CVSS vector or numeric score (control characters not permitted)");
+  }
+  if (rawText.includes("//") || rawText.startsWith("/") || rawText.endsWith("/")) {
+    throw new Error(`Malformed CVSS vector (empty path segment): '${rawText}'`);
+  }
+  const rawParts = rawText.split("/");
+  if (rawParts.some(p => !p.trim())) {
+    throw new Error(`Malformed CVSS vector (empty token): '${rawText}'`);
+  }
+
+  // Strict MT token validation: trailing-only, no duplicates, value 1..5
+  const mtIndices = [];
+  for (let idx = 0; idx < rawParts.length; idx++) {
+    const p = rawParts[idx].trim();
+    if (/^MT:/i.test(p)) {
+      if (!/^MT:[1-5]$/i.test(p)) {
+        throw new Error(`Invalid MT token '${p}'; expected MT:1..MT:5`);
+      }
+      mtIndices.push(idx);
     }
-    if (m.E !== undefined && !ownGet(CVSS3_E, m.E)) {
-      throw new Error(`Invalid CVSS v3 metric E:${m.E}`);
+  }
+  if (mtIndices.length > 1) {
+    throw new Error(`Duplicate MT token in CVSS vector: '${rawText}'`);
+  }
+  if (mtIndices.length === 1 && mtIndices[0] !== rawParts.length - 1) {
+    throw new Error(`MT token must appear only as a trailing suffix: '${rawText}'`);
+  }
+  if (mtIndices.length === 1 && rawParts.length === 1) {
+    throw new Error(`Bare MT token without CVSS vector or score: '${rawText}'`);
+  }
+
+  let existingMt = null;
+  let cleanParts = rawParts.map(p => p.trim());
+  if (mtIndices.length === 1) {
+    existingMt = parseInt(cleanParts[cleanParts.length - 1].slice(3), 10);
+    cleanParts = cleanParts.slice(0, -1);
+  }
+  const cleanText = cleanParts.join("/");
+
+  // Support bare numeric "8.8", "CBS:8.8", and compat "CVSS:(3.0|3.1|4.0)/CBS:8.8(/MT:x)"
+  const cbsMatch = cleanText.match(CBS_NUMERIC_RE);
+  if (cbsMatch) {
+    const num = parseFloat(cbsMatch[1]);
+    if (!Number.isFinite(num) || num < 0.0 || num > 10.0) {
+      throw new Error(`Invalid numeric CVSS score (expected 0.0..10.0), got ${cbsMatch[1]}`);
     }
-    const iss = 1 - (1 - c) * (1 - integ) * (1 - a);
-    const impact = scChanged ? 7.52 * (iss - 0.029) - 3.25 * Math.pow(iss - 0.02, 15) : 6.42 * iss;
-    const expl = 8.22 * av * ac * pr * ui;
-    const base = impact <= 0 ? 0.0 : roundup31(Math.min(scChanged ? 1.08 * (impact + expl) : impact + expl, 10));
+    const sc = roundHalfUp1dp(cbsMatch[1]);
     return {
-      raw: head.startsWith("CVSS:") ? raw : `CVSS:3.1/${raw}`,
-      version: ver,
-      base_score: Number(base.toFixed(1)),
-      metrics_known: true,
-      AV: avKey,
-      AC: acKey,
-      PR: prKey,
-      UI: uiKey,
-      C: cKey,
-      I: iKey,
-      A: aKey,
-      subsequent_high: scChanged && (cKey === "H" || iKey === "H"),
-      subsequent_any: scChanged && (cKey !== "N" || iKey !== "N" || aKey !== "N"),
-      safety_impact: false,
-      AU: null,
-      E: m.E === "H" || m.E === "F" ? "A" : (m.E === "P" ? "P" : null),
+      raw: String(sc),
+      version: "numeric",
+      base_score: sc,
+      effective_score: sc,
+      metrics_known: false,
+      metrics: {},
+      existing_mt: existingMt,
     };
   }
+
+  if (!cleanParts.length || cleanParts.some(p => !p.includes(":"))) {
+    throw new Error(`Invalid CVSS vector syntax: '${rawText}'`);
+  }
+
+  let ver = null;
+  const m = Object.create(null);
+  const canonicalParts = [];
+  for (let idx = 0; idx < cleanParts.length; idx++) {
+    const part = cleanParts[idx];
+    const colonIdx = part.indexOf(":");
+    const ku = part.slice(0, colonIdx).trim().toUpperCase();
+    const vu = part.slice(colonIdx + 1).trim().toUpperCase();
+    if (!ku || !vu) {
+      throw new Error(`Malformed CVSS metric segment: '${part}'`);
+    }
+    if (ku === "CVSS") {
+      if (idx !== 0 || ver !== null) {
+        throw new Error(`CVSS version prefix must appear only once at index 0: '${rawText}'`);
+      }
+      ver = vu;
+      canonicalParts.push(`CVSS:${vu}`);
+    } else {
+      if (Object.prototype.hasOwnProperty.call(m, ku)) {
+        throw new Error(`Duplicate CVSS metric '${ku}' in '${rawText}'`);
+      }
+      m[ku] = vu;
+      canonicalParts.push(`${ku}:${vu}`);
+    }
+  }
+
+  if (ver === null) {
+    ver = CVSS4_INFER_KEYS.some(k => Object.prototype.hasOwnProperty.call(m, k)) ? "4.0" : "3.1";
+    canonicalParts.unshift(`CVSS:${ver}`);
+  }
+  if (ver !== "3.0" && ver !== "3.1" && ver !== "4.0") {
+    throw new Error(`Unsupported CVSS version '${ver}'; supported versions are 3.0, 3.1, 4.0.`);
+  }
+
+  if (ver === "4.0" && Object.prototype.hasOwnProperty.call(m, "U")) {
+    const uCanon = ownGet(CVSS4_U_CANON, m.U);
+    if (uCanon !== undefined) {
+      m.U = uCanon;
+      for (let i = 0; i < canonicalParts.length; i++) {
+        if (canonicalParts[i].startsWith("U:")) {
+          canonicalParts[i] = `U:${uCanon}`;
+        }
+      }
+    }
+  }
+
+  const canonicalVector = canonicalParts.join("/");
+
+  if (ver === "3.1" || ver === "3.0") {
+    const missing = CVSS3_BASE_KEYS.filter(k => !Object.prototype.hasOwnProperty.call(m, k));
+    if (missing.length > 0) {
+      throw new Error(`CVSS ${ver} vector missing mandatory base metrics: ${missing.join(", ")}`);
+    }
+    for (const [k, v] of Object.entries(m)) {
+      const allowed = ownGet(CVSS3_BASE_VALID, k) || ownGet(CVSS3_OPT_VALID, k);
+      if (!allowed) {
+        throw new Error(`Unknown CVSS ${ver} metric '${k}'`);
+      }
+      if (!allowed.has(v)) {
+        throw new Error(`Invalid CVSS ${ver} value ${k}:${v}`);
+      }
+    }
+
+    const scores = computeCvss3ScoresEdge(m, ver);
+    const m3 = (key) => {
+      const mod = ownGet(m, `M${key}`);
+      return (mod !== undefined && mod !== "X") ? mod : m[key];
+    };
+    const sc3 = m3("S") === "C";
+    const mc3 = m3("C");
+    const mi3 = m3("I");
+    return {
+      raw: canonicalVector,
+      version: ver,
+      base_score: scores.base_score,
+      effective_score: scores.effective_score,
+      metrics_known: true,
+      metrics: { ...m },
+      AV: m3("AV"),
+      AC: m3("AC"),
+      PR: m3("PR"),
+      UI: m3("UI"),
+      C: mc3,
+      I: mi3,
+      A: m3("A"),
+      subsequent_high: sc3 && (mc3 === "H" || mi3 === "H"),
+      subsequent_any: sc3,
+      safety_impact: false,
+      AU: null,
+      RE: null,
+      E: ownGet(CVSS3_EXP_MAT, m.E || "X") || null,
+      existing_mt: existingMt,
+    };
+  }
+
+  // CVSS v4.0 strict validation
+  if (!canonicalVector.startsWith("CVSS:4.0/")) {
+    throw new Error(`Invalid CVSS 4.0 vector prefix: '${rawText}'`);
+  }
+  const missing4 = CVSS4_BASE_KEYS.filter(k => !Object.prototype.hasOwnProperty.call(m, k));
+  if (missing4.length > 0) {
+    throw new Error(`CVSS 4.0 vector missing mandatory base metrics: ${missing4.join(", ")}`);
+  }
   for (const [k, v] of Object.entries(m)) {
-    const allowed = ownGet(CVSS4_ENUMS, k);
-    if (!allowed || !allowed.has(v)) {
-      throw new Error(`Invalid CVSS v4 metric ${k}:${v}`);
+    const allowed = ownGet(CVSS4_BASE_VALID, k) || ownGet(CVSS4_OPT_VALID, k);
+    if (!allowed) {
+      throw new Error(`Unknown CVSS 4.0 metric '${k}'`);
+    }
+    if (!allowed.has(v)) {
+      throw new Error(`Invalid CVSS 4.0 value ${k}:${v}`);
     }
   }
   // Exact FIRST.org CVSS v4.0 MacroVector (EQ1-EQ6) + max-severity distance interpolation
   const cvss4Score = computeCvss4Edge(m);
-  const vc = m.VC || "N", vi = m.VI || "N", va = m.VA || "N";
-  const sc = m.SC || "N", si = m.SI || "N", sa = m.SA || "N";
+  const vc = cvss4Metric(m, "VC");
+  const vi = cvss4Metric(m, "VI");
+  const va = cvss4Metric(m, "VA");
+  const sc = cvss4Metric(m, "SC");
+  const si = cvss4Metric(m, "SI");
+  const sa = cvss4Metric(m, "SA");
   const safety = m.S === "P" || m.MSI === "S" || m.MSA === "S";
   return {
-    raw,
+    raw: canonicalVector,
     version: "4.0",
     base_score: cvss4Score.score,
+    effective_score: cvss4Score.score,
     macro_vector: cvss4Score.macro,
     metrics_known: true,
-    AV: m.AV || "N",
-    AC: m.AC || "L",
-    AT: m.AT || "N",
-    PR: m.PR || "N",
-    UI: m.UI || "N",
+    metrics: { ...m },
+    AV: cvss4Metric(m, "AV"),
+    AC: cvss4Metric(m, "AC"),
+    AT: cvss4Metric(m, "AT"),
+    PR: cvss4Metric(m, "PR"),
+    UI: cvss4Metric(m, "UI"),
     C: vc,
     I: vi,
     A: va,
-    subsequent_high: sc === "H" || si === "H" || safety,
+    subsequent_high: sc === "H" || si === "H" || si === "S" || sa === "S",
     subsequent_any: sc !== "N" || si !== "N" || sa !== "N",
     safety_impact: safety,
-    AU: m.AU || null,
-    E: m.E || null,
+    AU: (m.AU === "Y" || m.AU === "N") ? m.AU : null,
+    RE: (m.RE === "L" || m.RE === "M" || m.RE === "H") ? m.RE : null,
+    E: (m.E === "A" || m.E === "P" || m.E === "U") ? m.E : null,
+    existing_mt: existingMt,
   };
 }
 
@@ -774,10 +1098,44 @@ async function lookupIntelD1(idRaw, env) {
   return { id, kev, epss, advisory: adv };
 }
 
-async function inspectGithubRepoLight(repoRaw, env) {
+function makeFailedRepoTelemetry(fullName, inspectionStatus) {
+  return {
+    full_name: fullName,
+    visibility: "unknown",
+    confidence: "low",
+    inspection_status: inspectionStatus,
+    stars: null,
+    forks: null,
+    has_ci: false,
+    has_ci_workflows: false,
+    has_ci_test_execution: false,
+    has_tests: false,
+    has_test_files: false,
+    has_guard: false,
+    tree_truncated: false,
+  };
+}
+
+function isSubstantiveTestFilePath(rawPath) {
+  const norm = String(rawPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!norm) return false;
+  const low = norm.toLowerCase();
+  if (low.startsWith(".github/")) return false;
+  const parts = norm.split("/").filter(Boolean);
+  if (parts.length === 0) return false;
+  const dirParts = parts.slice(0, -1).map(seg => seg.toLowerCase());
+  if (dirParts.some(seg => EDGE_SKIP_DIRS.has(seg) || EDGE_NON_PROD_DIRS.has(seg))) {
+    return false;
+  }
+  const fname = parts[parts.length - 1];
+  if (EDGE_SUPPORT_FILE_RE.test(fname)) return false;
+  return EDGE_TEST_FILE_RE.test(fname);
+}
+
+export async function inspectGithubRepoLight(repoRaw, env) {
   const parsed = parseGithubSlug(repoRaw);
   if (!parsed) {
-    return { full_name: sanitizeRepoDisplay(repoRaw), visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
+    return makeFailedRepoTelemetry(sanitizeRepoDisplay(repoRaw), "unavailable");
   }
   const encOwner = encodeURIComponent(parsed.owner);
   const encRepo = encodeURIComponent(parsed.repo);
@@ -792,46 +1150,106 @@ async function inspectGithubRepoLight(repoRaw, env) {
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) {
-      return { full_name: parsed.slug, visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
+      return makeFailedRepoTelemetry(parsed.slug, r.status === 404 ? "unavailable" : "failed");
     }
     const meta = await r.json();
+    const fullName = sanitizeRepoDisplay(meta.full_name || parsed.slug);
+    const visibility = meta.private ? "private" : "public";
+    const stars = meta.stargazers_count ?? 0;
+    const forks = meta.forks_count ?? 0;
     const branch = meta.default_branch || "main";
-    let has_ci = false, has_tests = false, has_guard = false;
-    const tr = await fetch(`https://api.github.com/repos/${encOwner}/${encRepo}/git/trees/${encodeURIComponent(branch)}?recursive=1`, {
-      headers,
-      cf: { cacheTtl: 900, cacheEverything: true },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (tr.ok) {
-      const td = await tr.json();
-      for (const item of td.tree || []) {
-        const p = String(item.path || "").toLowerCase();
-        if (p.startsWith(".github/workflows/") && (p.endsWith(".yml") || p.endsWith(".yaml"))) has_ci = true;
-        if ((p.includes("test/") || p.includes("tests/") || p.includes("__tests__/")) && !p.endsWith("__init__.py") && !p.endsWith("conftest.py")) has_tests = true;
-        if (p.endsWith("wrangler.toml") || p.endsWith("wrangler.json") || p.endsWith("wrangler.jsonc") || p.endsWith("nginx.conf") || p.endsWith("envoy.yaml")) has_guard = true;
+
+    let tr;
+    try {
+      tr = await fetch(`https://api.github.com/repos/${encOwner}/${encRepo}/git/trees/${encodeURIComponent(branch)}?recursive=1`, {
+        headers,
+        cf: { cacheTtl: 900, cacheEverything: true },
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (_) {
+      tr = null;
+    }
+
+    if (!tr || !tr.ok) {
+      return {
+        full_name: fullName,
+        visibility,
+        confidence: "low",
+        inspection_status: "partial",
+        stars,
+        forks,
+        has_ci: false,
+        has_ci_workflows: false,
+        has_ci_test_execution: false,
+        has_tests: false,
+        has_test_files: false,
+        has_guard: false,
+        tree_truncated: false,
+      };
+    }
+
+    let td;
+    try {
+      td = await tr.json();
+    } catch (_) {
+      return {
+        full_name: fullName,
+        visibility,
+        confidence: "low",
+        inspection_status: "partial",
+        stars,
+        forks,
+        has_ci: false,
+        has_ci_workflows: false,
+        has_ci_test_execution: false,
+        has_tests: false,
+        has_test_files: false,
+        has_guard: false,
+        tree_truncated: false,
+      };
+    }
+
+    const treeTruncated = Boolean(td?.truncated);
+    let has_ci_workflows = false;
+    let has_test_files = false;
+    for (const item of Array.isArray(td?.tree) ? td.tree : []) {
+      if (item?.type === "tree") continue;
+      const rawPath = String(item?.path || "");
+      const p = rawPath.toLowerCase();
+      if (p.startsWith(".github/workflows/") && (p.endsWith(".yml") || p.endsWith(".yaml"))) {
+        has_ci_workflows = true;
+      }
+      if (!has_test_files && isSubstantiveTestFilePath(rawPath)) {
+        has_test_files = true;
       }
     }
     return {
-      full_name: sanitizeRepoDisplay(meta.full_name || parsed.slug),
-      visibility: meta.private ? "private" : "public",
-      confidence: "high",
-      stars: meta.stargazers_count ?? 0,
-      forks: meta.forks_count ?? 0,
-      has_ci,
-      has_tests,
-      has_guard,
+      full_name: fullName,
+      visibility,
+      confidence: treeTruncated ? "medium" : "high",
+      inspection_status: treeTruncated ? "truncated" : "ok",
+      stars,
+      forks,
+      has_ci: false,
+      has_ci_workflows,
+      has_ci_test_execution: false,
+      has_tests: false,
+      has_test_files,
+      has_guard: false,
+      tree_truncated: treeTruncated,
     };
   } catch (_) {
-    return { full_name: parsed.slug, visibility: "unknown", confidence: "medium", stars: null, forks: null, has_ci: true, has_tests: true, has_guard: false };
+    return makeFailedRepoTelemetry(parsed.slug, "failed");
   }
 }
 
-async function runEdgeAssessment(params, env) {
+export async function runEdgeAssessment(params, env) {
   const repoTarget = params.repo || "vercel/next.js";
-  const rawMission = params.mission_tier || params.mission || "prod";
-  const exposure = ["auto", "internet", "auth-internet", "internal", "airgapped"].includes(params.exposure) ? params.exposure : "internet";
-  const missionTier = ["auto", "hvasset", "prod", "internal", "sandbox"].includes(rawMission) ? rawMission : "prod";
-  const dataSens = ["auto", "secrets-pii", "regulated", "standard", "public"].includes(params.data) ? params.data : "standard";
+  const exposure = parseEnumParam(params.exposure, "internet", ALLOWED_EXPOSURES, "exposure", "auto|internet|auth-internet|internal|airgapped");
+  const parsedMissionTier = parseEnumParam(params.mission_tier, null, ALLOWED_MISSION_TIERS, "mission_tier", "auto|hvasset|prod|internal|sandbox");
+  const parsedMissionAlias = parseEnumParam(params.mission, null, ALLOWED_MISSION_TIERS, "mission_tier", "auto|hvasset|prod|internal|sandbox");
+  const missionTier = parsedMissionTier !== null ? parsedMissionTier : (parsedMissionAlias !== null ? parsedMissionAlias : "prod");
+  const dataSens = parseEnumParam(params.data, "standard", ALLOWED_DATA_SENS, "data", "auto|secrets-pii|regulated|standard|public");
   const rawRole = params.ssvc_role === undefined || params.ssvc_role === null || String(params.ssvc_role).trim() === ""
     ? "coordinator"
     : String(params.ssvc_role).trim().toLowerCase();
@@ -887,24 +1305,25 @@ async function runEdgeAssessment(params, env) {
     hint: "Gate vulnerable code path via input validation clamp, IAM restriction, or feature toggle",
   };
 
-  if (params.cvss !== undefined && params.cvss !== null && String(params.cvss).trim() !== "") {
-    const cvssTrim = String(params.cvss).trim().replace(/\/MT:[1-5]$/i, "");
-    if (!CVSS_TOKEN_RE.test(cvssTrim) && !/^[A-Za-z]{1,3}:[A-Za-z0-9]+(?:\/[A-Za-z]{1,3}:[A-Za-z0-9]+)*$/.test(cvssTrim)) {
-      throw new Error("Invalid CVSS vector or numeric score");
-    }
-  }
-
-  const cvssInput = params.cvss || intel?.advisory?.cvss_vector || vrtPreset?.cvss || "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N";
+  const hasExplicitCvss = params.cvss !== undefined && params.cvss !== null && !(typeof params.cvss === "string" && params.cvss.trim() === "");
+  const cvssInput = hasExplicitCvss
+    ? params.cvss
+    : (intel?.advisory?.cvss_vector || vrtPreset?.cvss || "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N");
   const cvss = parseCvssEdge(cvssInput);
 
-  const inKevParam = parseOptionalBool(params.in_kev !== undefined ? params.in_kev : params.kev);
+  const inKevDirect = parseOptionalBool(params.in_kev, "in_kev");
+  const inKevAlias = parseOptionalBool(params.kev, "kev");
+  const inKevParam = inKevDirect !== undefined ? inKevDirect : inKevAlias;
   const inKev = inKevParam !== undefined ? inKevParam : Boolean(intel?.kev);
-  const kevRansomwareParam = parseOptionalBool(params.kev_ransomware);
+  const kevRansomwareParam = parseOptionalBool(params.kev_ransomware, "kev_ransomware");
   const kevRansomware = kevRansomwareParam !== undefined
     ? kevRansomwareParam
     : String(intel?.kev?.ransomware_use || "").toLowerCase() === "known";
   let epss = intel?.epss?.epss ?? vrtPreset?.epss ?? null;
-  if (params.epss !== undefined && params.epss !== null && String(params.epss).trim() !== "") {
+  if (params.epss !== undefined && params.epss !== null && !(typeof params.epss === "string" && params.epss.trim() === "")) {
+    if (typeof params.epss === "boolean") {
+      throw new Error("Invalid epss (expected finite number between 0 and 1)");
+    }
     const parsedEpss = Number(params.epss);
     if (!Number.isFinite(parsedEpss) || parsedEpss < 0 || parsedEpss > 1) {
       throw new Error("Invalid epss (expected finite number between 0 and 1)");
@@ -912,9 +1331,11 @@ async function runEdgeAssessment(params, env) {
     epss = parsedEpss;
   }
   const epssPct = intel?.epss?.percentile ?? null;
-  const hasPocParam = parseOptionalBool(params.has_poc !== undefined ? params.has_poc : params.poc);
+  const hasPocDirect = parseOptionalBool(params.has_poc, "has_poc");
+  const hasPocAlias = parseOptionalBool(params.poc, "poc");
+  const hasPocParam = hasPocDirect !== undefined ? hasPocDirect : hasPocAlias;
   const hasPoc = hasPocParam !== undefined ? hasPocParam : Boolean(vrtPreset?.poc);
-  const hasWaf = parseOptionalBool(params.waf) === true;
+  const hasWaf = parseOptionalBool(params.waf, "waf") === true;
 
   const zeroImpact = cvss.metrics_known && cvss.base_score === 0.0 && !cvss.safety_impact;
   const lowOnlyImpact = cvss.metrics_known && cvss.base_score > 0 && cvss.C !== "H" && cvss.I !== "H" && cvss.A !== "H" && !cvss.subsequent_high && !cvss.safety_impact && !inKev;
@@ -990,7 +1411,10 @@ async function runEdgeAssessment(params, env) {
   Rz = clamp(Rz);
 
   let explicitMt = null;
-  if (params.mt !== undefined && params.mt !== null && String(params.mt).trim() !== "") {
+  if (params.mt !== undefined && params.mt !== null && !(typeof params.mt === "string" && params.mt.trim() === "")) {
+    if (typeof params.mt === "boolean") {
+      throw new Error("Invalid mt (expected integer between 1 and 5)");
+    }
     const parsedMt = Number(params.mt);
     if (!Number.isInteger(parsedMt) || parsedMt < 1 || parsedMt > 5) {
       throw new Error("Invalid mt (expected integer between 1 and 5)");
@@ -999,10 +1423,15 @@ async function runEdgeAssessment(params, env) {
   }
   let mt = explicitMt !== null ? explicitMt : 2;
   if (explicitMt === null) {
-    if (repo.has_ci) mt += 1;
-    if (repo.has_tests) mt += 1;
-    if ((repo.has_guard || hasWaf) && !cweProf.rebuild) mt += 1;
+    // Conservative unknown-is-not-verified edge MT: lightweight tree scan cannot inspect
+    // workflow YAML commands or AST test bodies, so award at most +1 (to MT:3 Standard)
+    // only when BOTH workflow files AND substantive test-named code files exist on an intact tree.
+    if (repo.inspection_status === "ok" && !repo.tree_truncated && repo.has_ci_workflows && repo.has_test_files) {
+      mt += 1;
+    }
+    if (hasWaf && !cweProf.rebuild) mt += 1;
     if (cweProf.rebuild && (cweProf.family !== "memory-safety" || !hasWaf)) mt = Math.min(mt, 3);
+    if (cvss.RE === "H") mt = Math.min(mt, 3);
     mt = clamp(mt);
   }
 
@@ -1206,11 +1635,23 @@ async function runEdgeAssessment(params, env) {
     : null;
   const mtOverlay = cvss.version === "numeric" ? `CBS:${cvss.base_score}/MT:${mt}` : `${cvss.raw}/MT:${mt}`;
   const carverVec = `CARVER-V:1.0/C:${C}/A:${A}/R:${R}/V:${V}/E:${E}/Rz:${Rz}/MT:${mt}`;
+  const evidenceProvenance = (hasWaf || explicitMt !== null) ? "operator_asserted" : "static_analysis";
+  const evidenceLevel = (hasWaf || explicitMt !== null) ? "configured" : "static";
 
   return {
     schema_version: "carver-v/1.1-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.2" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.4.3" },
     target_repo: repo.full_name,
+    visibility: repo.visibility,
+    telemetry_confidence: repo.confidence,
+    repo_inspection: {
+      status: repo.inspection_status,
+      confidence: repo.confidence,
+      tree_truncated: repo.tree_truncated,
+      has_ci_workflows: repo.has_ci_workflows,
+      has_ci_test_execution: repo.has_ci_test_execution,
+      has_test_files: repo.has_test_files,
+    },
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
       ghsa_id: intel.advisory?.ghsa_id || null,
@@ -1225,7 +1666,25 @@ async function runEdgeAssessment(params, env) {
     cvss: { version: cvss.version, base_score: cvss.base_score, raw: cvss.raw },
     ssvc_role: ssvcRole,
     mt_overlay: mtOverlay,
-    mitigation_tempo: { score: mt, label: MT_LABELS[mt], tau_d_human: ooda.tau_d_human, action: cweProf.hint },
+    mitigation_tempo: {
+      score: mt,
+      label: MT_LABELS[mt],
+      tau_d_human: ooda.tau_d_human,
+      action: cweProf.hint,
+      evidence_level: evidenceLevel,
+      evidence_provenance: evidenceProvenance,
+    },
+    standalone_mitigation_tempo: {
+      token: `MT:${mt}`,
+      score: mt,
+      label: MT_LABELS[mt],
+      est_80pct_minutes: ooda.tau_d_minutes,
+      eta: ooda.eta,
+      evidence_level: evidenceLevel,
+      evidence_provenance: evidenceProvenance,
+      mt_overlay: mtOverlay,
+      recommended_80pct_action: cweProf.hint,
+    },
     delta_t: ooda,
     carver_v: {
       vector: carverVec,
@@ -1732,7 +2191,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.4.2",
+          version: env.APP_VERSION || "0.4.3",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,
@@ -1784,12 +2243,17 @@ export default {
         if (!slug || !parsedId) {
           return Response.json({ error: "Invalid repository slug or CVE/GHSA identifier" }, { status: 400, headers: publicCors });
         }
-        const res = await runEdgeAssessment({
-          repo: slug.slug,
-          cve: parsedId.id,
-          exposure: url.searchParams.get("exposure") || "internet",
-          mission_tier: url.searchParams.get("mission_tier") || "prod",
-        }, env);
+        let res;
+        try {
+          res = await runEdgeAssessment({
+            repo: slug.slug,
+            cve: parsedId.id,
+            exposure: url.searchParams.get("exposure") || "internet",
+            mission_tier: url.searchParams.get("mission_tier") || "prod",
+          }, env);
+        } catch (valErr) {
+          return Response.json({ error: valErr instanceof Error ? valErr.message : "Invalid badge query parameter" }, { status: 400, headers: publicCors });
+        }
         return new Response(isHead ? null : renderSvgBadge(res), {
           headers: {
             "Content-Type": "image/svg+xml; charset=utf-8",

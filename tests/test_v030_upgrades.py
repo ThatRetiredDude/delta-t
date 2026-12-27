@@ -7,7 +7,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -31,7 +30,7 @@ from delta_t.cli import main as cli_main  # noqa: E402
 
 class TestV030Upgrades(unittest.TestCase):
     def test_version_is_030_pre_beta_and_zero_non_stdlib_imports(self) -> None:
-        self.assertEqual(__version__, "0.4.2")
+        self.assertEqual(__version__, "0.4.3")
         # `tomllib` joined stdlib in Python 3.11 and is guarded by a Python 3.10 stdlib fallback in config.py.
         stdlib = set(sys.stdlib_module_names) | {"tomllib"}
         pkg_dir = REPO_ROOT / "src" / "delta_t"
@@ -363,14 +362,16 @@ class TestV030Upgrades(unittest.TestCase):
             self.assertEqual(bjson["summary"]["ssvc_counts"]["ACT"], 1)
             self.assertEqual(bjson["summary"]["ssvc_counts"]["TRACK"], 1)
 
-            # action.yml scanner-report + fail-on-tempo check
+            # action.yml scanner-report + fail-on-tempo check via isolated scripts/run_action.py
             action_text = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
-            m = re.search(r"python3 - <<'PYEOF'\n(.*?)\n\s*PYEOF", action_text, re.S)
-            assert m is not None
-            script = "\n".join(line[8:] if line.startswith("        ") else line for line in m.group(1).splitlines())
+            self.assertIn('python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"', action_text)
+            run_action = REPO_ROOT / "scripts" / "run_action.py"
+            self.assertTrue(run_action.is_file())
             env = {
                 **os.environ,
                 "PYTHONPATH": str(REPO_ROOT / "src"),
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
                 "RUNNER_TEMP": str(root),
                 "INPUT_TARGET_REPO": tmp,
                 "INPUT_SCANNER_REPORT": str(trivy_path),
@@ -383,7 +384,7 @@ class TestV030Upgrades(unittest.TestCase):
                 "INPUT_FAIL_ON_SSVC": "ACT",
             }
             proc = subprocess.run(
-                [sys.executable, "-c", script],
+                [sys.executable, "-S", str(run_action)],
                 env=env,
                 capture_output=True,
                 text=True,

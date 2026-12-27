@@ -374,21 +374,30 @@ def _evaluate_rankers(
     }
 
 
-def _verify_against_manifest(source_files: Dict[str, Dict[str, Any]], manifest_path: Path = MANIFEST_PATH) -> None:
+def _verify_against_manifest(
+    source_files: Dict[str, Dict[str, Any]],
+    manifest_path: Path = MANIFEST_PATH,
+) -> None:
     if not manifest_path.is_file():
-        raise SystemExit(f"Missing corpus manifest: {manifest_path}")
+        raise FileNotFoundError(f"Missing corpus manifest: {manifest_path}")
+    if not source_files:
+        raise ValueError("Cannot verify --reproduce against manifest: no source files were loaded.")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     expected_feeds = manifest.get("census_feeds") or {}
     expected_corpora = manifest.get("corpora_json") or {}
     for fname, meta in source_files.items():
-        actual_sha = meta.get("sha256")
+        actual_sha = str(meta.get("sha256") or "").strip()
         if fname == "corpora.json":
-            exp_sha = expected_corpora.get("sha256")
+            exp_sha = str(expected_corpora.get("sha256") or "").strip()
         else:
-            exp_sha = (expected_feeds.get(fname) or {}).get("sha256")
-        if exp_sha and actual_sha != exp_sha:
-            raise SystemExit(
-                f"Feed drift detected for --reproduce on {fname}: actual sha256={actual_sha} != manifest sha256={exp_sha}"
+            exp_sha = str((expected_feeds.get(fname) or {}).get("sha256") or "").strip()
+        if not exp_sha:
+            raise ValueError(
+                f"Unrecorded source file for --reproduce: {fname!r} has no SHA-256 entry in {manifest_path}"
+            )
+        if not actual_sha or actual_sha != exp_sha:
+            raise RuntimeError(
+                f"Feed drift detected for --reproduce on {fname}: actual sha256={actual_sha!r} != manifest sha256={exp_sha!r}"
             )
 
 
@@ -399,6 +408,8 @@ def run_temporal_split(
     corpora_path: Optional[Path] = None,
     horizons: Tuple[int, ...] = (30, 90, 180),
     reproduce: bool = False,
+    allow_missing_feeds: bool = False,
+    manifest_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     from run_benchmark import _build_fixture_repos
 
@@ -447,6 +458,18 @@ def run_temporal_split(
         calibration_cves, calibration_total_rows = _load_calibration_cves(resolved_corpora)
         corpora_loaded = True
 
+    years_requested = list(resolved_years)
+    years_loaded: List[int] = []
+    years_missing: List[int] = [
+        yr for yr in resolved_years if not (cache_dir / f"nvdcve-2.0-{yr}.json.gz").is_file()
+    ]
+    if years_missing and (reproduce or not allow_missing_feeds):
+        missing_files = ", ".join(f"nvdcve-2.0-{yr}.json.gz" for yr in years_missing)
+        raise FileNotFoundError(
+            f"Missing requested yearly NVD feed(s) in {cache_dir}: {missing_files}. "
+            "Pass --allow-missing-feeds for non---reproduce exploratory runs."
+        )
+
     records: List[Tuple[str, date, str, List[str], Optional[date]]] = []
     seen_cves: Set[str] = set()
     total_with_cvss_ge_cutoff = 0
@@ -459,6 +482,7 @@ def run_temporal_split(
         p = cache_dir / f"nvdcve-2.0-{yr}.json.gz"
         if not p.is_file():
             continue
+        years_loaded.append(yr)
         raw_gz = p.read_bytes()
         source_files[p.name] = {
             "sha256": hashlib.sha256(raw_gz).hexdigest(),
@@ -502,7 +526,10 @@ def run_temporal_split(
             records.append((cid, pub_d, clean_vec, cwes, kev_add_d))
 
     if reproduce:
-        _verify_against_manifest(source_files)
+        _verify_against_manifest(
+            source_files,
+            manifest_path=manifest_path if manifest_path is not None else MANIFEST_PATH,
+        )
 
     excluded_pre_or_same_day_kev_count = excluded_pre_nvd_kev_count + excluded_same_day_kev_count
 
@@ -583,27 +610,40 @@ def run_temporal_split(
             **h_eval,
         }
 
-    # Finding 1G: Calibration-set overlap & strictly disjoint metrics
-    overlap_cves = sorted(cid for cid in eval_cids if cid in calibration_cves)
-    overlap_set = set(overlap_cves)
-    overlap_post_pub_kev_count = sum(
-        1 for cid, y in zip(eval_cids, y_true, strict=True) if cid in overlap_set and y
-    )
-    disjoint_idx = [i for i, cid in enumerate(eval_cids) if cid not in overlap_set]
-    disjoint_y = [y_true[i] for i in disjoint_idx]
-    disjoint_scores = {
-        name: [vals[i] for i in disjoint_idx]
-        for name, vals in score_columns.items()
-    }
-    disjoint_cvss = [cvss_scores[i] for i in disjoint_idx]
-    disjoint_eval = _evaluate_rankers(disjoint_y, disjoint_scores, disjoint_cvss)
+    # Finding 1G & ChatGPT Finding 4: Calibration-set overlap & strictly disjoint metrics
+    # Never fabricate strictly_disjoint_cohort when corpora.json was not loaded!
+    if corpora_loaded:
+        overlap_cves = sorted(cid for cid in eval_cids if cid in calibration_cves)
+        overlap_set = set(overlap_cves)
+        overlap_post_pub_kev_count = sum(
+            1 for cid, y in zip(eval_cids, y_true, strict=True) if cid in overlap_set and y
+        )
+        disjoint_idx = [i for i, cid in enumerate(eval_cids) if cid not in overlap_set]
+        disjoint_y = [y_true[i] for i in disjoint_idx]
+        disjoint_scores = {
+            name: [vals[i] for i in disjoint_idx]
+            for name, vals in score_columns.items()
+        }
+        disjoint_cvss = [cvss_scores[i] for i in disjoint_idx]
+        disjoint_eval: Optional[Dict[str, Any]] = _evaluate_rankers(disjoint_y, disjoint_scores, disjoint_cvss)
+        disjoint_omitted_reason: Optional[str] = None
+    else:
+        overlap_cves = []
+        overlap_post_pub_kev_count = 0
+        disjoint_eval = None
+        disjoint_omitted_reason = (
+            "Calibration corpus (corpora.json) was not loaded; calibration overlap could not be verified."
+        )
 
     return {
         "benchmark_name": "delta_t_retrospective_time_cohort_structural_only",
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "cutoff_date": cutoff_date.isoformat(),
         "snapshot_date": snapshot_date.isoformat(),
-        "years_evaluated": list(resolved_years),
+        "years_requested": list(years_requested),
+        "years_loaded": list(years_loaded),
+        "years_missing": list(years_missing),
+        "years_evaluated": list(years_loaded),
         "leakage_controls": {
             "evaluation_type": "retrospective_time_cohort_using_current_nvd_metadata",
             "day_0_immutable_nvd_snapshot": False,
@@ -613,7 +653,8 @@ def run_temporal_split(
             ),
             "feed_partition_disclosure": (
                 "Yearly NVD 2.0 feeds (nvdcve-2.0-YYYY.json.gz) are partitioned by CVE-ID year; "
-                "the evaluated cohort covers CVE IDs from years_evaluated published within [cutoff_date, snapshot_date]."
+                "the evaluated cohort covers CVE IDs from years_loaded (out of years_requested) "
+                "published within [cutoff_date, snapshot_date]."
             ),
             "in_kev_supplied_to_scorer": False,
             "has_poc_supplied_to_scorer": False,
@@ -670,10 +711,11 @@ def run_temporal_split(
             "corpora_loaded": corpora_loaded,
             "calibration_total_rows": calibration_total_rows,
             "calibration_unique_cves": len(calibration_cves),
-            "calibration_overlap_count": len(overlap_cves),
-            "calibration_overlap_post_pub_kev_count": overlap_post_pub_kev_count,
-            "calibration_overlap_cves": overlap_cves[:25],
+            "calibration_overlap_count": len(overlap_cves) if corpora_loaded else None,
+            "calibration_overlap_post_pub_kev_count": overlap_post_pub_kev_count if corpora_loaded else None,
+            "calibration_overlap_cves": overlap_cves[:25] if corpora_loaded else [],
             "strictly_disjoint_cohort": disjoint_eval,
+            "strictly_disjoint_omitted_reason": disjoint_omitted_reason,
         },
         "source_files": source_files,
     }
@@ -694,22 +736,35 @@ def main() -> None:
     ap.add_argument("--years", default=None, help="Optional comma-separated NVD feed years (default: cutoff year..snapshot year).")
     ap.add_argument("--corpora", default=None, help="Optional path to corpora.json for calibration overlap exclusion.")
     ap.add_argument("--reproduce", action="store_true", help="Verify local feed SHA-256 hashes match benchmarks/results/corpus_manifest.json.")
+    ap.add_argument(
+        "--allow-missing-feeds",
+        action="store_true",
+        help="Exploratory opt-in (forbidden with --reproduce): proceed when requested yearly NVD feeds are missing and record them in years_missing.",
+    )
     ap.add_argument("--out", default=str(RESULTS_DIR / "temporal_split_2024.json"))
     args = ap.parse_args()
+
+    if args.reproduce and args.allow_missing_feeds:
+        ap.error("--allow-missing-feeds cannot be combined with --reproduce.")
 
     res = run_temporal_split(
         cutoff=args.cutoff,
         years=_parse_years_arg(args.years),
         corpora_path=Path(args.corpora) if args.corpora else None,
         reproduce=args.reproduce,
+        allow_missing_feeds=args.allow_missing_feeds,
     )
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+    disjoint_block = res["calibration_overlap"]["strictly_disjoint_cohort"]
     print(json.dumps({
         "benchmark_name": res["benchmark_name"],
         "cutoff_date": res["cutoff_date"],
         "snapshot_date": res["snapshot_date"],
+        "years_requested": res["years_requested"],
+        "years_loaded": res["years_loaded"],
+        "years_missing": res["years_missing"],
         "years_evaluated": res["years_evaluated"],
         "evaluated_cves": res["harness"]["evaluated_cves"],
         "excluded_pre_or_same_day_kev_count": res["population"]["excluded_pre_or_same_day_kev_count"],
@@ -719,7 +774,8 @@ def main() -> None:
         "assessments_per_sec_single_core": res["harness"]["assessments_per_sec_single_core"],
         "ranking_pr_auc": res["ranking_pr_auc"],
         "calibration_overlap_count": res["calibration_overlap"]["calibration_overlap_count"],
-        "disjoint_ranking_pr_auc": res["calibration_overlap"]["strictly_disjoint_cohort"]["ranking_pr_auc"],
+        "disjoint_ranking_pr_auc": disjoint_block["ranking_pr_auc"] if disjoint_block is not None else None,
+        "strictly_disjoint_omitted_reason": res["calibration_overlap"]["strictly_disjoint_omitted_reason"],
         "fixed_horizon_pr_auc": {
             k: {
                 "n": v["population"]["evaluated_cves"],
