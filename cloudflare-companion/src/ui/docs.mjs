@@ -137,9 +137,9 @@ delta-t --version</code></pre>
           </div>
           <div class="code-block" style="margin-top:12px;">
             <div class="code-head"><span>macOS, Linux &amp; Windows — uv / pipx / pip (GitHub Release Wheel)</span><button class="copy-btn" type="button" data-copy-target="doc-install-wheel">Copy</button></div>
-            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl
-# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl
-# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl</code></pre>
+            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.4/delta_t-0.3.4-py3-none-any.whl
+# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.4/delta_t-0.3.4-py3-none-any.whl
+# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.4/delta_t-0.3.4-py3-none-any.whl</code></pre>
           </div>
           <div class="code-block" style="margin-top:12px;">
             <div class="code-head"><span>From Source (Contributors / dev Branch)</span><button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button></div>
@@ -167,12 +167,12 @@ delta-t --version</code></pre>
               <div class="gloss-def"><code>INSIDE</code> (<code>ρ ≥ 1.5x</code>): defender beats attacker clock. <code>CONTESTED</code> (<code>0.67x–1.5x</code>): ship guardrail now. <code>BEHIND</code> (<code>ρ &lt; 0.67x</code>): attacker operates inside your OODA loop.</div>
             </div>
             <div class="gloss-item">
-              <div class="gloss-term">CISA SSVC (ACT / ATTEND / TRACK* / TRACK)</div>
-              <div class="gloss-def">Official 36-row 4-factor federal decision tree combining Exploitation, Automatable, Technical Impact, and Mission Wellbeing into operational SLAs.</div>
+              <div class="gloss-term">SSVC (Coordinator v2.0.3 &amp; Deployer v1.0.0)</div>
+              <div class="gloss-def">Official 36-row CISA Coordinator tree (<code>ACT/ATTEND/TRACK*/TRACK</code>) and 72-row CERT/CC Deployer tree (<code>IMMEDIATE/OUT-OF-CYCLE/SCHEDULED/DEFER</code>) with 16-row composite Human Impact.</div>
             </div>
             <div class="gloss-item">
-              <div class="gloss-term">14d Survival (η = 80%)</div>
-              <div class="gloss-def">Uses EPSS hazard rate <code>λ_day = -ln(1 - EPSS) / 30</code> to compare 14-day breach probability if you wait for a 100% patch vs. shipping an 80% guardrail at <code>τ_D</code>.</div>
+              <div class="gloss-term">14d Activity Prior (η = 80%)</div>
+              <div class="gloss-def">Uses EPSS hazard rate <code>λ_day = -ln(1 - EPSS) / 30</code> as a constant-hazard population exploitation-activity prior over 14 days (unmitigated vs. 80% guardrail at <code>τ_D</code>; not an asset-specific breach probability).</div>
             </div>
             <div class="gloss-item">
               <div class="gloss-term">CBS (Numeric-Only CVSS Base Score)</div>

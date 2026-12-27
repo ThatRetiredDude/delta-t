@@ -41,7 +41,12 @@ from .intel import fetch_epss_batch, load_kev_index
 from .model import AuditEntry
 from .repo_intel import RepoTelemetry, collect_repo_telemetry
 
-SSVC_RANK: Dict[str, int] = {"TRACK": 1, "TRACK*": 2, "ATTEND": 3, "ACT": 4}
+SSVC_RANK: Dict[str, int] = {
+    "TRACK": 1, "DEFER": 1,
+    "TRACK*": 2, "SCHEDULED": 2,
+    "ATTEND": 3, "OUT-OF-CYCLE": 3,
+    "ACT": 4, "IMMEDIATE": 4,
+}
 TEMPO_RANK: Dict[str, int] = {"INSIDE": 1, "CONTESTED": 2, "BEHIND": 3}
 
 # Chain Role Taxonomy
@@ -2418,8 +2423,8 @@ class FusionLedger:
         epss_percentile: Optional[float] = None,
     ) -> IngestResult:
         """Evaluate & persist an immutable v1 report, auto-triggering LLM-verified chain fusion every N submissions."""
-        if ssvc_role not in ("coordinator", "deployer"):
-            raise ValueError(f"ssvc_role must be 'coordinator' or 'deployer', got {ssvc_role!r}")
+        if ssvc_role not in ("coordinator", "deployer", "deployer-legacy"):
+            raise ValueError(f"ssvc_role must be 'coordinator', 'deployer', or 'deployer-legacy', got {ssvc_role!r}")
         if submission_id is not None:
             sub_id = _validate_submission_id(submission_id)
         else:
@@ -2654,8 +2659,8 @@ class FusionLedger:
         notify_webhook: Optional[str] = None,
     ) -> ScannerIngestResult:
         """Ingest a Trivy/Grype/OSV/SARIF/SBOM scanner report into the Fusion Center in 1 repo pass, deduplicated."""
-        if ssvc_role not in ("coordinator", "deployer"):
-            raise ValueError(f"ssvc_role must be 'coordinator' or 'deployer', got {ssvc_role!r}")
+        if ssvc_role not in ("coordinator", "deployer", "deployer-legacy"):
+            raise ValueError(f"ssvc_role must be 'coordinator', 'deployer', or 'deployer-legacy', got {ssvc_role!r}")
 
         rpath = Path(report_path).expanduser()
         if rpath.is_symlink():

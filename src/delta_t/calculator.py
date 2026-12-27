@@ -208,12 +208,16 @@ def assess_vulnerability(
     nvd_api_key: Optional[str] = None,
     kev_file: Optional[str] = None,
     intel_mirror: Optional[str] = None,
-    ssvc_role: str = "coordinator",        # coordinator | deployer
+    ssvc_role: str = "coordinator",        # coordinator | deployer | deployer-legacy
+    safety_impact: str = "auto",           # auto | none | negligible | minor | marginal | major | critical | catastrophic
+    ssvc_exposure: str = "auto",           # auto | small | controlled | open
     offline: bool = False,
     use_cache: bool = True,
     precollected_repo: Optional[RepoTelemetry] = None,
 ) -> AutoAssessment:
     """Compute Δt + CARVER-V/MT with line-by-line auditability, anti-gaming invariants, and live enrichment."""
+    import sys as _sys
+
     if epss is not None:
         epss_f = float(epss)
         if not (math.isfinite(epss_f) and 0.0 <= epss_f <= 1.0):
@@ -226,8 +230,18 @@ def assess_vulnerability(
         raise ValueError(f"Invalid mission_tier: {mission_tier!r}")
     if data_sensitivity not in ("auto", "secrets-pii", "regulated", "standard", "public"):
         raise ValueError(f"Invalid data_sensitivity: {data_sensitivity!r}")
-    if ssvc_role not in ("coordinator", "deployer"):
-        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator' or 'deployer')")
+    if ssvc_role not in ("coordinator", "deployer", "deployer-legacy"):
+        raise ValueError(f"Invalid ssvc_role: {ssvc_role!r} (expected 'coordinator', 'deployer', or 'deployer-legacy')")
+    if ssvc_exposure not in ("auto", "small", "controlled", "open"):
+        raise ValueError(f"Invalid ssvc_exposure: {ssvc_exposure!r} (expected 'auto', 'small', 'controlled', or 'open')")
+    if safety_impact != "auto":
+        from .model import normalize_safety_impact
+        normalize_safety_impact(safety_impact)
+    if ssvc_role == "deployer-legacy":
+        _sys.stderr.write(
+            "[delta-t DEPRECATION] --ssvc-role deployer-legacy uses the deprecated 0.3.x 36-row custom table "
+            "and will be removed in 0.4.0; migrate to --ssvc-role deployer (authentic 72-row CERT/CC Deployer v1.0.0).\n"
+        )
 
     vrt_prof: Optional[VRTProfile] = resolve_vrt(vrt) if vrt else None
 
@@ -321,6 +335,7 @@ def assess_vulnerability(
         "E_effect": [],
         "Rz_recognizability": [],
         "MT_mitigation_tempo": [],
+        "SSVC": [],
     }
 
     def _log(axis: str, rule_id: str, signal: str, effect: str, source: str) -> None:
@@ -873,12 +888,66 @@ def assess_vulnerability(
     else:
         ssvc_miss = "low"
 
+    # Authentic CERT/CC Deployer v1.0.0 inputs (System Exposure + 16-row Human Impact composite)
+    if ssvc_exposure != "auto":
+        deployer_exp = ssvc_exposure
+        _log("SSVC", "SSVC-EXP-EXPLICIT", f"Explicit --ssvc-exposure={deployer_exp}", f"exposure={deployer_exp}", "operator")
+    elif exposure == "airgapped" or (cvss_parsed.metrics_known and cvss_parsed.attack_vector == "P"):
+        deployer_exp = "small"
+        _log("SSVC", "SSVC-EXP-SMALL", f"Exposure={exposure} / physical vector -> Deployer Exposure=small", "exposure=small", "inferred")
+    elif exposure == "internal" or (cvss_parsed.metrics_known and cvss_parsed.attack_vector in ("L", "A")):
+        deployer_exp = "controlled"
+        _log("SSVC", "SSVC-EXP-CTRL", f"Exposure={exposure} / local-or-adjacent AV -> Deployer Exposure=controlled", "exposure=controlled", "inferred")
+    else:
+        # Conservative default: both 'internet' and 'auth-internet' map to 'open' (public self-signup web apps are open;
+        # closed-enrollment SSO apps should pass --ssvc-exposure controlled explicitly).
+        deployer_exp = "open"
+        _log(
+            "SSVC",
+            "SSVC-EXP-OPEN",
+            f"Exposure={exposure} -> conservative default Deployer Exposure=open (override with --ssvc-exposure controlled if closed-enrollment)",
+            "exposure=open",
+            "inferred",
+        )
+
+    from .model import evaluate_human_impact, normalize_safety_impact
+    if safety_impact != "auto":
+        deployer_safety = normalize_safety_impact(safety_impact)
+        _log("SSVC", "SSVC-SI-EXPLICIT", f"Explicit --safety-impact={safety_impact} -> {deployer_safety}", f"SI={deployer_safety}", "operator")
+    elif cvss_parsed.safety_impact:
+        deployer_safety = "critical"
+        _log("SSVC", "SSVC-SI-CVSS4", "CVSS v4.0 Safety metric (S:P / MSI:S / MSA:S) -> conservative SI=critical (not catastrophic)", "SI=critical", "cvss4")
+    else:
+        deployer_safety = "negligible"
+        _log("SSVC", "SSVC-SI-DEFAULT", "Default safety assumption (no --safety-impact or CVSS safety flag) -> SI=negligible", "SI=negligible", "default")
+
+    if mission_tier == "hvasset":
+        deployer_mission = "mef_failure"
+    elif mission_tier == "prod":
+        deployer_mission = "mef_support_crippled"
+    elif mission_tier in ("sandbox", "internal"):
+        deployer_mission = "degraded"
+    else:
+        deployer_mission = "mef_failure" if c_score >= 5 else ("mef_support_crippled" if c_score >= 3 else "degraded")
+    deployer_hi = evaluate_human_impact(deployer_safety, deployer_mission)
+    _log(
+        "SSVC",
+        "SSVC-HI-COMPOSITE",
+        f"CERT/CC human_impact_1_0_0(SI={deployer_safety}, MI={deployer_mission}) -> HI={deployer_hi}",
+        f"HI={deployer_hi}",
+        "certcc",
+    )
+
     ssvc_inputs = SSVCInputs(
         exploitation=ssvc_exp,
         automatable=ssvc_auto,
         technical_impact=ssvc_tech,
         mission_wellbeing=ssvc_miss,
         role=ssvc_role,
+        exposure=deployer_exp,
+        safety_impact=deployer_safety,
+        mission_impact=deployer_mission,
+        human_impact=deployer_hi,
     )
 
     # --- 9. UNIFIED Δt / ρ / λ_A / η OODA METRICS ---
@@ -958,6 +1027,8 @@ def assess_vulnerability(
             "has_poc": effective_poc,
             "has_waf_or_flag": has_waf_or_flag,
             "ssvc_role": ssvc_role,
+            "safety_impact": safety_impact,
+            "ssvc_exposure": ssvc_exposure,
             "offline": offline,
         },
     )

@@ -1,9 +1,9 @@
-# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.3.3`)
+# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.3.4`)
 
 **Status:** Pre-Beta Draft Specification (`carver-v/1.0-draft`)
 **Author:** ThatRetiredDude
 **License:** Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
-**Reference Implementation:** `delta-t` (`0.3.3`, zero-dependency Python stdlib)
+**Reference Implementation:** `delta-t` (`0.3.4`, zero-dependency Python stdlib)
 **JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
 
 ---
@@ -15,7 +15,7 @@ Static vulnerability severity frameworks (`CVSS` + `CWE`) score flaws in a labor
 **`Δt` (`delta-t`)** formalizes two interoperable layers:
 
 1. **Standalone Mitigation Tempo (`MT`) Overlay:** A drop-in `/MT:<1-5>` suffix compatible with existing `CVSS:3.0`, `CVSS:3.1`, and `CVSS:4.0` vectors (and numeric-only `CBS` scores) for compliance-bound organizations.
-2. **Full `CARVER-V/MT` + `Δt` Operational Scoring Engine:** A deterministic 6-axis DHS/SOF **CARVER** target-acquisition matrix paired with a unified clock-time OODA model ($\tau_D, \tau_A, \Delta t, \rho, \lambda_A, \eta$) and the official 36-row 4-factor **CISA SSVC Coordinator/Federal Decision Tree** (`cisa_coordinator_2_0_3`).
+2. **Full `CARVER-V/MT` + `Δt` Operational Scoring Engine:** A deterministic 6-axis DHS/SOF **CARVER** target-acquisition matrix paired with a unified clock-time OODA model ($\tau_D, \tau_A, \Delta t, \rho, \lambda_A, \eta$) and two vendored, cell-for-cell verified SSVC decision trees: the 36-row **CISA Coordinator/Federal Decision Tree** (`cisa_coordinator_2_0_3`) and the 72-row **CERT/CC Deployer Patch Application Priority Tree** (`certcc_deployer_1_0_0`) paired with the 16-row **CERT/CC Human Impact** composite (`certcc_human_impact_1_0_0`).
 
 ---
 
@@ -150,15 +150,44 @@ Every axis is scored `1–5` (raw sum $\Sigma \in [6, 30]$, normalized index $10
 
 ---
 
-## 6. CISA SSVC Coordinator/Federal Decision Tree & 2D Dispatch
+## 6. SSVC Decision Trees (CISA Coordinator v2.0.3 & CERT/CC Deployer v1.0.0) & 2D Dispatch
 
-Instead of linear sum cutoffs, `delta-t` evaluates the exact 36-row **CISA SSVC Coordinator/Federal Decision Tree** (`cisa_coordinator_2_0_3`) across 4 orthogonal decision points:
-- **Exploitation (`active` | `poc` | `none`):** `active` = KEV, `CVSS E:A`, or `EPSS >= 0.70`; `poc` = confirmed PoC, `CVSS E:P`, or `EPSS >= 0.15`; else `none`.
+Instead of linear sum cutoffs, `delta-t` evaluates authentic SSVC decision tables vendored directly from the MIT (SEI)-licensed `CERTCC/SSVC` `data/json/decision_tables/` corpus at pinned commit `d65fa668eb51c63a090b2b2c4dfa975338b2475a` (see [`NOTICE`](NOTICE) and `tests/fixtures/ssvc/`). Every cell of all three tables is verified against the vendored JSON in CI (`tests/test_v034_ssvc_and_sync.py`).
+
+### 6.1 CISA Coordinator / Federal Tree (`--ssvc-role coordinator`, default — 36 rows)
+Source: `cisa_coordinator_2_0_3.json` (`ACT` | `ATTEND` | `TRACK*` | `TRACK`) across 4 decision points:
+- **Exploitation (`active` | `poc` | `none`):** `active` = CISA KEV, `CVSS E:A`, or `EPSS >= 0.70`; `poc` = confirmed PoC, `CVSS E:P`, or `EPSS >= 0.15`; else `none`.
 - **Automatable (`yes` | `no`):** Explicit `CVSS 4.0 AU:Y/N`, else `yes` iff `A >= 4`, `V >= 4`, `Rz >= 4`.
 - **Technical Impact (`total` | `partial`):** `total` = (`C:H` & `I:H`), high-impact scope/subsequent change (`CVSS 3.x S:C` with `C:H` or `I:H`, or `CVSS 4.0 SC:H`, `SI:H`, `MSI:S`, or `MSA:S`), `R >= 5`, or (`E >= 5` & `R >= 4`). Minor client-side `S:C/C:L/I:L/A:N` XSS/Open Redirect and pure-availability subsequent impact (`S:C/C:N/I:N/A:H` or `SC:N/SI:N/SA:H` without `MSI:S`/`MSA:S` safety impact) stay `partial`.
 - **Mission & Well-Being (`high` | `medium` | `low`):** `low` for `sandbox` (unless physical safety impact); `high` for `hvasset`, `safety_impact`, or `C >= 5`; else `medium` (`C >= 3`) or `low`.
 
-`ACT` is strictly gated on `active` exploitation with `high` (or `medium` + `automatable` + `total`) mission impact; `sandbox` assets can never reach `ACT` unless physical safety impact (`CVSS 4.0 S:P` / `MSI:S` / `MSA:S`) triggers the safety override. Operational SLAs strictly respect $\tau_D$ ceilings (`MT:5 < 15m`, `MT:4 < 4h`, `MT:3 < 24-72h`, `ATTEND + MT:1` uses interim isolation `< 72h` + architectural redesign `> 30d`), and SSVC is paired with `MT` in a 2D `operational_dispatch` directive.
+`ACT` is strictly gated on `active` exploitation with `high` (or `medium` + `automatable` + `total`) mission impact; `sandbox` assets can never reach `ACT` unless physical safety impact (`CVSS 4.0 S:P` / `MSI:S` / `MSA:S`) triggers the safety override.
+
+### 6.2 CERT/CC Deployer Patch Application Priority (`--ssvc-role deployer` — 72 rows + 16-row Human Impact)
+Sources: `deployer_patch_application_priority_1_0_0.json` (`IMMEDIATE` | `OUT-OF-CYCLE` | `SCHEDULED` | `DEFER`) + `human_impact_1_0_0.json` (`ssvc:HI:2.0.2`).
+
+| CERT/CC Decision Point | `delta-t` Flag / Source | Deterministic Mapping & Audit Rule |
+| :--- | :--- | :--- |
+| **Exploitation** (`ssvc:E:1.1.0`: `none`, `poc`, `active`) | KEV / `CVSS E` / PoC / EPSS | Same deterministic rule as Coordinator §6.1. |
+| **System Exposure** (`ssvc:EXP:1.0.1`: `small`, `controlled`, `open`) | `--ssvc-exposure` (`auto\|small\|controlled\|open`), else `--exposure` + CVSS `AV` | Explicit `--ssvc-exposure` wins (`SSVC-EXP-EXPLICIT`). Otherwise: `airgapped` or `AV:P` → `small`; `internal` or `AV:L`/`AV:A` → `controlled`; **`internet` AND `auth-internet` default conservatively to `open`** (`SSVC-EXP-OPEN`, because self-signup web apps are open — closed-enrollment SSO systems should pass `--ssvc-exposure controlled`). |
+| **Automatable** (`ssvc:A:2.0.0`: `no`, `yes`) | `CVSS 4.0 AU` or `(A, V, Rz)` | Explicit `AU:Y/N`, else `yes` iff `A >= 4`, `V >= 4`, `Rz >= 4`. |
+| **Safety Impact** (`ssvc:SI:2.0.1`: `negligible`, `marginal`, `critical`, `catastrophic`) | `--safety-impact` (`auto\|none\|negligible\|minor\|marginal\|major\|critical\|catastrophic`) or CVSS v4.0 `S:P`/`MSI:S`/`MSA:S` | Explicit flag wins (`SSVC-SI-EXPLICIT`). Otherwise CVSS v4.0 safety flag maps conservatively to `critical` — never `catastrophic` (`SSVC-SI-CVSS4`); absence defaults to `negligible` and is explicitly logged (`SSVC-SI-DEFAULT`). |
+| **Mission Impact** (`ssvc:MI:2.0.0`: `degraded`, `mef_support_crippled`, `mef_failure`, `mission_failure`) | `--mission-tier` | `hvasset` → `mef_failure`; `prod` → `mef_support_crippled`; `internal` / `sandbox` → `degraded`; `auto` derives from `C` (`C >= 5` → `mef_failure`, `C >= 3` → `mef_support_crippled`, else `degraded`). |
+| **Human Impact** (`ssvc:HI:2.0.2`: `low`, `medium`, `high`, `very high`) | Composite `CERTCC_HUMAN_IMPACT_TABLE[(SI, MI)]` | Evaluated strictly via the 16-row CERT/CC `human_impact_1_0_0.json` table (`SSVC-HI-COMPOSITE`) — never collapsed from `--mission-tier` alone. |
+
+> **Deprecated `0.3.x` Escape Hatch (`--ssvc-role deployer-legacy`):** Prior to `v0.3.4`, `--ssvc-role deployer` evaluated a 36-row stricter variant of Coordinator mislabeled `cisa_deployer_2_0_3`. In `v0.3.4`+, `--ssvc-role deployer` evaluates the authentic 72-row CERT/CC Deployer tree (`certcc_deployer_1_0_0`). Existing `0.3.x` CI pipelines requiring temporary backward compatibility may pass `--ssvc-role deployer-legacy` (emits a deprecation warning on `stderr`; removed in `v0.4.0`).
+
+### 6.3 Cross-Role `--fail-on` Gate Compatibility & 2D Dispatch
+Both Coordinator and Deployer verbs are accepted by `--fail-on` using the exact 4-rank equivalence table below:
+
+| Rank | CERT/CC Deployer v1.0.0 | CISA Coordinator v2.0.3 | `--fail-on` Gate Behavior |
+| :---: | :--- | :--- | :--- |
+| `4` | `IMMEDIATE` | `ACT` | `--fail-on ACT` or `--fail-on IMMEDIATE` triggers at rank ≥ 4 |
+| `3` | `OUT-OF-CYCLE` | `ATTEND` | `--fail-on ATTEND` or `--fail-on OUT-OF-CYCLE` triggers at rank ≥ 3 |
+| `2` | `SCHEDULED` | `TRACK*` | `--fail-on TRACK*` or `--fail-on SCHEDULED` triggers at rank ≥ 2 |
+| `1` | `DEFER` | `TRACK` | `--fail-on TRACK` or `--fail-on DEFER` triggers at rank ≥ 1 |
+
+Operational SLAs strictly respect $\tau_D$ ceilings (`MT:5 < 15m`, `MT:4 < 4h`, `MT:3 < 24-72h`, `ATTEND`/`OUT-OF-CYCLE` + `MT:1` uses interim isolation `< 72h` + architectural redesign `> 30d`), and SSVC is paired with `MT` in a 2D `operational_dispatch` directive.
 
 ---
 

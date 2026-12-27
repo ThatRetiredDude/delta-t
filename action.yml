@@ -100,7 +100,7 @@ inputs:
     required: false
     default: "false"
   ssvc-role:
-    description: "CISA SSVC decision tree stakeholder role: coordinator | deployer."
+    description: "SSVC stakeholder role: coordinator (CISA v2.0.3) | deployer (CERT/CC 72-row v1.0.0) | deployer-legacy (deprecated 0.3.x)."
     required: false
     default: "coordinator"
   sarif-file:
@@ -112,7 +112,7 @@ inputs:
     required: false
     default: "false"
   fail-on-ssvc:
-    description: "Fail the step (exit 2) if CISA SSVC meets or exceeds: ACT | ATTEND | TRACK* | TRACK."
+    description: "Fail the step (exit 2) if SSVC meets or exceeds: ACT|ATTEND|TRACK*|TRACK or IMMEDIATE|OUT-OF-CYCLE|SCHEDULED|DEFER."
     required: false
     default: ""
   fail-on-tempo:

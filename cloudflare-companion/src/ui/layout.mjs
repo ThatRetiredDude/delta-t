@@ -399,10 +399,10 @@ const SHARED_CSS = `
     color: #ddd6fe;
     border-color: rgba(167, 139, 250, 0.38);
   }
-  .BEHIND, .ACT { color: var(--red); font-weight: 700; }
-  .CONTESTED, .ATTEND { color: var(--amber); font-weight: 700; }
-  .INSIDE, .TRACK { color: var(--green); font-weight: 700; }
-  .TRACK\\* { color: #93c5fd; font-weight: 700; }
+  .BEHIND, .ACT, .IMMEDIATE { color: var(--red); font-weight: 700; }
+  .CONTESTED, .ATTEND, .OUT-OF-CYCLE { color: var(--amber); font-weight: 700; }
+  .INSIDE, .TRACK, .DEFER { color: var(--green); font-weight: 700; }
+  .TRACK\\*, .SCHEDULED { color: #93c5fd; font-weight: 700; }
 
   /* Code Blocks & Copy Controls */
   .code-block {
@@ -679,7 +679,7 @@ export function renderPage({
     <a class="brand" href="/" aria-label="Delta t Home">
       <span class="brand-mark" aria-hidden="true">Δt</span>
       <span>delta-t</span>
-      <span class="brand-ver">v0.3.0</span>
+      <span class="brand-ver">v0.3.4</span>
     </a>
     <nav class="nav-links" aria-label="Primary navigation">
       ${desktopNav}

@@ -221,10 +221,32 @@ export function renderTriagePage(origin) {
             </select>
           </div>
           <div>
-            <label class="field-lbl" for="f-role">CISA SSVC Tree Role</label>
+            <label class="field-lbl" for="f-role">SSVC Decision Tree Role</label>
             <select class="ctrl" id="f-role">
-              <option value="coordinator" selected>Coordinator (2.0.3)</option>
-              <option value="deployer">Deployer (2.0.3)</option>
+              <option value="coordinator" selected>CISA Coordinator (v2.0.3 · 36-row)</option>
+              <option value="deployer">CERT/CC Deployer (v1.0.0 · 72-row)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2" style="gap:10px;">
+          <div>
+            <label class="field-lbl" for="f-safety">Safety Impact (Deployer HI)</label>
+            <select class="ctrl" id="f-safety">
+              <option value="auto" selected>auto (negligible / CVSS4 S:P)</option>
+              <option value="negligible">negligible (none)</option>
+              <option value="marginal">marginal (minor)</option>
+              <option value="critical">critical (major)</option>
+              <option value="catastrophic">catastrophic</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-lbl" for="f-ssvc-exp">SSVC Exposure (Deployer)</label>
+            <select class="ctrl" id="f-ssvc-exp">
+              <option value="auto" selected>auto (from Network Exposure)</option>
+              <option value="small">small</option>
+              <option value="controlled">controlled</option>
+              <option value="open">open</option>
             </select>
           </div>
         </div>
@@ -296,8 +318,8 @@ export function renderTriagePage(origin) {
       <p><strong>CISA SSVC (<code>ACT</code>)</strong> tells you <em>priority</em>: the vulnerability is actively exploited with high impact and demands immediate action. <strong>OODA Tempo (<code>INSIDE</code>)</strong> tells you <em>winnability</em>: your repo's verified 80% containment guardrail (e.g., <code>MT:5 · 15m</code> WAF rule) is fast enough to beat the adversary's clock (<code>τ_A = 30m</code>) <em>if you trigger it now</em>. If your repo were <code>MT:2 (10d)</code>, the same bug would show red <code>BEHIND</code>.</p>
     </details>
     <details class="faq">
-      <summary>What does "14d Survival (η=80%)" mean?</summary>
-      <p>Using FIRST.org EPSS as a 30-day exploitation hazard rate (<code>λ_day</code>), Delta t computes your probability of breach over a 14-day patch window if you wait for a 100% source fix versus shipping an 80% containment guardrail (<code>η = 0.80</code>) at <code>τ_D</code>.</p>
+      <summary>What does "14d Activity Prior (η=80%)" mean?</summary>
+      <p>Using FIRST.org EPSS as a constant-hazard 30-day population exploitation-activity rate (<code>λ_day</code>), Delta t computes a modeled 14-day exploitation-activity prior if you wait for a full patch versus shipping an 80% containment guardrail (<code>η = 0.80</code>) at <code>τ_D</code>. Per FIRST.org, EPSS measures wild exploitation activity across populations, not an asset-specific breach probability.</p>
     </details>
     <details class="faq">
       <summary>How does Target GitHub Repository affect the score?</summary>
@@ -334,6 +356,8 @@ function updateCliSnippet() {
   const tier = document.getElementById('f-tier').value;
   const data = document.getElementById('f-data').value;
   const role = document.getElementById('f-role').value;
+  const safety = document.getElementById('f-safety').value;
+  const ssvcExp = document.getElementById('f-ssvc-exp').value;
   const waf = document.getElementById('f-waf').checked;
   const poc = document.getElementById('f-poc').checked;
   const kev = document.getElementById('f-kev').checked;
@@ -345,6 +369,8 @@ function updateCliSnippet() {
   parts.push('--exposure ' + exp, '--mission-tier ' + tier);
   if (data && data !== 'standard') parts.push('--data ' + data);
   if (role && role !== 'coordinator') parts.push('--ssvc-role ' + role);
+  if (safety && safety !== 'auto') parts.push('--safety-impact ' + safety);
+  if (ssvcExp && ssvcExp !== 'auto') parts.push('--ssvc-exposure ' + ssvcExp);
   if (waf) parts.push('--waf');
   if (poc) parts.push('--poc');
   if (kev) parts.push('--kev');
@@ -379,6 +405,8 @@ function buildShareQuery() {
   const tier = document.getElementById('f-tier').value;
   const data = document.getElementById('f-data').value;
   const role = document.getElementById('f-role').value;
+  const safety = document.getElementById('f-safety').value;
+  const ssvcExp = document.getElementById('f-ssvc-exp').value;
   const waf = document.getElementById('f-waf').checked;
   const poc = document.getElementById('f-poc').checked;
   const kev = document.getElementById('f-kev').checked;
@@ -391,6 +419,8 @@ function buildShareQuery() {
   if (tier) qs.set('mission', tier);
   if (data && data !== 'standard') qs.set('data', data);
   if (role && role !== 'coordinator') qs.set('ssvc_role', role);
+  if (safety && safety !== 'auto') qs.set('safety_impact', safety);
+  if (ssvcExp && ssvcExp !== 'auto') qs.set('ssvc_exposure', ssvcExp);
   if (waf) qs.set('waf', 'true');
   if (poc) qs.set('poc', 'true');
   if (kev) qs.set('kev', 'true');
@@ -413,6 +443,8 @@ async function runAssess() {
   const mission_tier = document.getElementById('f-tier').value;
   const data = document.getElementById('f-data').value;
   const ssvc_role = document.getElementById('f-role').value;
+  const safety_impact = document.getElementById('f-safety').value;
+  const ssvc_exposure = document.getElementById('f-ssvc-exp').value;
   const waf = document.getElementById('f-waf').checked;
   const poc = document.getElementById('f-poc').checked;
   const kev = document.getElementById('f-kev').checked;
@@ -420,6 +452,8 @@ async function runAssess() {
   const el = document.getElementById('res-body');
   el.textContent = 'Evaluating Δt = τ_A − τ_D on Cloudflare Edge…';
   const qs = new URLSearchParams({ repo, exposure, mission_tier, data, ssvc_role });
+  if (safety_impact && safety_impact !== 'auto') qs.set('safety_impact', safety_impact);
+  if (ssvc_exposure && ssvc_exposure !== 'auto') qs.set('ssvc_exposure', ssvc_exposure);
   if (cve) qs.set('cve', cve);
   if (vrt) qs.set('vrt', vrt);
   if (cwe) qs.set('cwe', cwe);
@@ -485,7 +519,7 @@ async function runAssess() {
     <div class="action-callout">
       <div style="font-family:var(--mono);font-size:11px;text-transform:uppercase;color:var(--cyan);font-weight:700;margin-bottom:4px;">80% Containment Guardrail Action Now</div>
       <div style="color:var(--text);font-weight:600;">\${escHtml(d.cwe.id)} — \${escHtml(d.mitigation_tempo.action)}</div>
-      <div style="font-family:var(--mono);font-size:11.5px;color:var(--text-2);margin-top:6px;">14-Day Breach Risk (η=80%): <strong>\${escHtml(surv)}</strong></div>
+      <div style="font-family:var(--mono);font-size:11.5px;color:var(--text-2);margin-top:6px;">14-Day Activity Prior (η=80%): <strong>\${escHtml(surv)}</strong></div>
     </div>
 
     <div class="vec-box">
@@ -577,6 +611,8 @@ document.addEventListener('click', (ev) => {
   if (mVal) { document.getElementById('f-tier').value = mVal; }
   if (sp.has('data')) { document.getElementById('f-data').value = sp.get('data') || 'standard'; }
   if (sp.has('ssvc_role')) { document.getElementById('f-role').value = sp.get('ssvc_role') || 'coordinator'; }
+  if (sp.has('safety_impact')) { document.getElementById('f-safety').value = sp.get('safety_impact') || 'auto'; }
+  if (sp.has('ssvc_exposure')) { document.getElementById('f-ssvc-exp').value = sp.get('ssvc_exposure') || 'auto'; }
   if (sp.has('waf')) { document.getElementById('f-waf').checked = truthy(sp.get('waf')); }
   if (sp.has('poc')) { document.getElementById('f-poc').checked = truthy(sp.get('poc')); }
   if (sp.has('kev')) { document.getElementById('f-kev').checked = truthy(sp.get('kev')); }

@@ -22,3 +22,9 @@ Third-Party Attributions:
   CVSS v4.0 Calculator reference implementation:
   Copyright (c) 2023 FIRST.ORG, Inc., Red Hat, and contributors
   Licensed under the BSD-2-Clause License.
+- Official SSVC decision tables (CISA Coordinator v2.0.3, CERT/CC Deployer
+  Patch Application Priority v1.0.0, and CERT/CC Human Impact v1.0.0) in
+  src/delta_t/model.py and tests/fixtures/ssvc/ are derived from CERT/CC's
+  SSVC data/json/decision_tables/ (commit d65fa668eb51c63a090b2b2c4dfa975338b2475a):
+  Copyright 2021-2026 Carnegie Mellon University, Software Engineering Institute
+  Licensed under the MIT (SEI)-style license (software/data files under data/).

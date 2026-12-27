@@ -9,6 +9,9 @@ import tempfile
 import unittest
 
 from delta_t import (
+    CERTCC_DEPLOYER_TABLE,
+    CERTCC_HUMAN_IMPACT_TABLE,
+    CISA_SSVC_DEPLOYER_LEGACY_TABLE,
     CISA_SSVC_DEPLOYER_TABLE,
     CISA_SSVC_TABLE,
     OPENVEX_CONTEXT,
@@ -22,12 +25,15 @@ from delta_t import (
 
 
 class TestV030Bridges(unittest.TestCase):
-    def test_ssvc_deployer_vs_coordinator_36_row_trees_and_plumbing(self) -> None:
+    def test_ssvc_deployer_vs_coordinator_trees_and_plumbing(self) -> None:
         self.assertEqual(len(CISA_SSVC_TABLE), 36)
-        self.assertEqual(len(CISA_SSVC_DEPLOYER_TABLE), 36)
+        self.assertEqual(len(CERTCC_DEPLOYER_TABLE), 72)
+        self.assertEqual(len(CERTCC_HUMAN_IMPACT_TABLE), 16)
+        self.assertEqual(len(CISA_SSVC_DEPLOYER_LEGACY_TABLE), 36)
+        self.assertIs(CISA_SSVC_DEPLOYER_TABLE, CISA_SSVC_DEPLOYER_LEGACY_TABLE)
 
-        # Verify exact 6 documented Deployer promotions vs Coordinator
-        expected_diffs = {
+        # Verify deprecated 0.3.x deployer-legacy alias still produces legacy stricter-Coordinator behavior
+        expected_legacy_diffs = {
             ("poc", "yes", "total", "medium"): ("TRACK*", "ATTEND"),
             ("poc", "yes", "total", "high"): ("ATTEND", "ACT"),
             ("active", "no", "partial", "medium"): ("TRACK", "ATTEND"),
@@ -35,24 +41,48 @@ class TestV030Bridges(unittest.TestCase):
             ("active", "yes", "partial", "medium"): ("ATTEND", "ATTEND"),
             ("active", "yes", "total", "medium"): ("ACT", "ACT"),
         }
-        for key, (coord_exp, dep_exp) in expected_diffs.items():
+        for key, (coord_exp, leg_exp) in expected_legacy_diffs.items():
             c_in = SSVCInputs(*key, role="coordinator")
-            d_in = SSVCInputs(*key, role="deployer")
+            l_in = SSVCInputs(*key, role="deployer-legacy")
             self.assertEqual(c_in.evaluate(), coord_exp)
-            self.assertEqual(d_in.evaluate(), dep_exp)
+            self.assertEqual(l_in.evaluate(), leg_exp)
             self.assertEqual(c_in.to_dict()["tree_id"], "cisa_coordinator_2_0_3")
-            self.assertEqual(d_in.to_dict()["tree_id"], "cisa_deployer_2_0_3")
-            self.assertEqual(d_in.to_dict()["role"], "deployer")
+            self.assertEqual(l_in.to_dict()["tree_id"], "legacy_deployer_0_3_x_deprecated")
+            self.assertTrue(l_in.to_dict()["deprecated"])
 
-        # Sandbox/low mission remains safe under Deployer
-        self.assertEqual(SSVCInputs("poc", "yes", "total", "low", role="deployer").evaluate(), "TRACK")
+        # Authentic 72-row CERT/CC Deployer v1.0.0 direct evaluation
+        dep_imm = SSVCInputs(
+            exploitation="active",
+            automatable="yes",
+            role="deployer",
+            exposure="open",
+            safety_impact="critical",
+            mission_impact="mef_failure",
+        )
+        self.assertEqual(dep_imm.evaluate(), "IMMEDIATE")
+        self.assertEqual(dep_imm.to_dict()["tree_id"], "certcc_deployer_1_0_0")
+        self.assertEqual(dep_imm.to_dict()["human_impact"], "high")
+        self.assertEqual(dep_imm.to_dict()["coordinator_equivalent"], "ACT")
+
+        # Sandbox/low mission remains DEFER under Deployer when unexploited/small
+        self.assertEqual(
+            SSVCInputs(
+                exploitation="none",
+                automatable="no",
+                role="deployer",
+                exposure="small",
+                safety_impact="negligible",
+                mission_impact="degraded",
+            ).evaluate(),
+            "DEFER",
+        )
 
         # Invalid role raises ValueError
         with self.assertRaises(ValueError):
             SSVCInputs("none", "no", "partial", "low", role="invalid").evaluate()
 
         with tempfile.TemporaryDirectory() as td:
-            # PoC + automatable + total + prod(medium) -> TRACK* (coordinator) vs ATTEND (deployer)
+            # PoC + automatable + internet(open) + prod(mef_support_crippled, SI=negligible -> HI=low)
             r_coord = assess_vulnerability(
                 repo_target=td,
                 cwe="CWE-89",
@@ -71,10 +101,22 @@ class TestV030Bridges(unittest.TestCase):
                 ssvc_role="deployer",
                 offline=True,
             )
+            r_dep_hi = assess_vulnerability(
+                repo_target=td,
+                cwe="CWE-89",
+                cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                mission_tier="hvasset",
+                safety_impact="critical",
+                has_poc=True,
+                ssvc_role="deployer",
+                offline=True,
+            )
             self.assertEqual(r_coord.carver_v.ssvc_decision, "TRACK*")
-            self.assertEqual(r_dep.carver_v.ssvc_decision, "ATTEND")
+            self.assertEqual(r_dep.carver_v.ssvc_decision, "SCHEDULED")
+            self.assertEqual(r_dep_hi.carver_v.ssvc_decision, "OUT-OF-CYCLE")
             self.assertEqual(r_dep.extra_factors["ssvc_role"], "deployer")
-            self.assertEqual(r_dep.to_dict()["carver_v"]["ssvc_decision_tree"]["tree_id"], "cisa_deployer_2_0_3")
+            self.assertEqual(r_dep.to_dict()["carver_v"]["ssvc_decision_tree"]["tree_id"], "certcc_deployer_1_0_0")
+            self.assertEqual(r_dep.to_dict()["carver_v"]["ssvc_decision_tree"]["human_impact_tree_id"], "certcc_human_impact_1_0_0")
 
             with self.assertRaises(ValueError):
                 assess_vulnerability(repo_target=td, cwe="CWE-89", cvss="8.8", ssvc_role="bogus", offline=True)

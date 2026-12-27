@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from .cvss import strip_mt_token
@@ -78,7 +79,9 @@ class AuditEntry:
         }
 
 
-# Official 36-row CISA SSVC Coordinator/Federal Decision Tree (CERT/CC cisa_coordinator_2_0_3)
+# Official 36-row CISA SSVC Coordinator Decision Tree
+# Source: https://raw.githubusercontent.com/CERTCC/SSVC/d65fa668eb51c63a090b2b2c4dfa975338b2475a/data/json/decision_tables/cisa/cisa_coordinator_2_0_3.json
+# License: MIT (SEI)-style (CERTCC/SSVC data/)
 # Key: (exploitation, automatable, technical_impact, mission_wellbeing) -> ACT | ATTEND | TRACK* | TRACK
 CISA_SSVC_TABLE: Dict[Tuple[str, str, str, str], str] = {
     # Exploitation = none
@@ -123,59 +126,258 @@ CISA_SSVC_TABLE: Dict[Tuple[str, str, str, str], str] = {
 }
 
 
-# Official 36-row CISA SSVC Deployer Decision Tree (CERT/CC cisa_deployer_2_0_3)
-# Promotes PoC+Auto+Total+Medium -> ATTEND, PoC+Auto+Total+High -> ACT,
-# Active+No+Partial+Medium -> ATTEND, Active+No+Total+Medium -> ACT,
-# while preserving sandbox/low mission safety.
-CISA_SSVC_DEPLOYER_TABLE: Dict[Tuple[str, str, str, str], str] = {
+# Official 16-row CERT/CC Human Impact Composite Decision Table (ssvc:HI:2.0.2)
+# Source: https://raw.githubusercontent.com/CERTCC/SSVC/d65fa668eb51c63a090b2b2c4dfa975338b2475a/data/json/decision_tables/ssvc/human_impact_1_0_0.json
+# Key: (safety_impact, mission_impact) -> low | medium | high | very high
+CERTCC_HUMAN_IMPACT_TABLE: Dict[Tuple[str, str], str] = {
+    ("negligible", "degraded"): "low",
+    ("negligible", "mef_support_crippled"): "low",
+    ("negligible", "mef_failure"): "medium",
+    ("negligible", "mission_failure"): "very high",
+    ("marginal", "degraded"): "low",
+    ("marginal", "mef_support_crippled"): "low",
+    ("marginal", "mef_failure"): "medium",
+    ("marginal", "mission_failure"): "very high",
+    ("critical", "degraded"): "medium",
+    ("critical", "mef_support_crippled"): "high",
+    ("critical", "mef_failure"): "high",
+    ("critical", "mission_failure"): "very high",
+    ("catastrophic", "degraded"): "very high",
+    ("catastrophic", "mef_support_crippled"): "very high",
+    ("catastrophic", "mef_failure"): "very high",
+    ("catastrophic", "mission_failure"): "very high",
+}
+
+
+# Official 72-row CERT/CC Deployer Patch Application Priority Decision Table (v1.0.0)
+# Source: https://raw.githubusercontent.com/CERTCC/SSVC/d65fa668eb51c63a090b2b2c4dfa975338b2475a/data/json/decision_tables/ssvc/deployer_patch_application_priority_1_0_0.json
+# Key: (exploitation, exposure, automatable, human_impact) -> DEFER | SCHEDULED | OUT-OF-CYCLE | IMMEDIATE
+CERTCC_DEPLOYER_TABLE: Dict[Tuple[str, str, str, str], str] = {
+    ("none", "small", "no", "low"): "DEFER",
+    ("none", "small", "no", "medium"): "DEFER",
+    ("none", "small", "no", "high"): "SCHEDULED",
+    ("none", "small", "no", "very high"): "SCHEDULED",
+    ("none", "small", "yes", "low"): "DEFER",
+    ("none", "small", "yes", "medium"): "SCHEDULED",
+    ("none", "small", "yes", "high"): "SCHEDULED",
+    ("none", "small", "yes", "very high"): "SCHEDULED",
+    ("none", "controlled", "no", "low"): "DEFER",
+    ("none", "controlled", "no", "medium"): "SCHEDULED",
+    ("none", "controlled", "no", "high"): "SCHEDULED",
+    ("none", "controlled", "no", "very high"): "SCHEDULED",
+    ("none", "controlled", "yes", "low"): "SCHEDULED",
+    ("none", "controlled", "yes", "medium"): "SCHEDULED",
+    ("none", "controlled", "yes", "high"): "SCHEDULED",
+    ("none", "controlled", "yes", "very high"): "SCHEDULED",
+    ("none", "open", "no", "low"): "DEFER",
+    ("none", "open", "no", "medium"): "SCHEDULED",
+    ("none", "open", "no", "high"): "SCHEDULED",
+    ("none", "open", "no", "very high"): "SCHEDULED",
+    ("none", "open", "yes", "low"): "SCHEDULED",
+    ("none", "open", "yes", "medium"): "SCHEDULED",
+    ("none", "open", "yes", "high"): "SCHEDULED",
+    ("none", "open", "yes", "very high"): "OUT-OF-CYCLE",
+    ("poc", "small", "no", "low"): "DEFER",
+    ("poc", "small", "no", "medium"): "SCHEDULED",
+    ("poc", "small", "no", "high"): "SCHEDULED",
+    ("poc", "small", "no", "very high"): "SCHEDULED",
+    ("poc", "small", "yes", "low"): "SCHEDULED",
+    ("poc", "small", "yes", "medium"): "SCHEDULED",
+    ("poc", "small", "yes", "high"): "SCHEDULED",
+    ("poc", "small", "yes", "very high"): "SCHEDULED",
+    ("poc", "controlled", "no", "low"): "DEFER",
+    ("poc", "controlled", "no", "medium"): "SCHEDULED",
+    ("poc", "controlled", "no", "high"): "SCHEDULED",
+    ("poc", "controlled", "no", "very high"): "SCHEDULED",
+    ("poc", "controlled", "yes", "low"): "SCHEDULED",
+    ("poc", "controlled", "yes", "medium"): "SCHEDULED",
+    ("poc", "controlled", "yes", "high"): "SCHEDULED",
+    ("poc", "controlled", "yes", "very high"): "OUT-OF-CYCLE",
+    ("poc", "open", "no", "low"): "SCHEDULED",
+    ("poc", "open", "no", "medium"): "SCHEDULED",
+    ("poc", "open", "no", "high"): "SCHEDULED",
+    ("poc", "open", "no", "very high"): "OUT-OF-CYCLE",
+    ("poc", "open", "yes", "low"): "SCHEDULED",
+    ("poc", "open", "yes", "medium"): "SCHEDULED",
+    ("poc", "open", "yes", "high"): "OUT-OF-CYCLE",
+    ("poc", "open", "yes", "very high"): "OUT-OF-CYCLE",
+    ("active", "small", "no", "low"): "SCHEDULED",
+    ("active", "small", "no", "medium"): "SCHEDULED",
+    ("active", "small", "no", "high"): "OUT-OF-CYCLE",
+    ("active", "small", "no", "very high"): "OUT-OF-CYCLE",
+    ("active", "small", "yes", "low"): "SCHEDULED",
+    ("active", "small", "yes", "medium"): "OUT-OF-CYCLE",
+    ("active", "small", "yes", "high"): "OUT-OF-CYCLE",
+    ("active", "small", "yes", "very high"): "OUT-OF-CYCLE",
+    ("active", "controlled", "no", "low"): "SCHEDULED",
+    ("active", "controlled", "no", "medium"): "SCHEDULED",
+    ("active", "controlled", "no", "high"): "OUT-OF-CYCLE",
+    ("active", "controlled", "no", "very high"): "OUT-OF-CYCLE",
+    ("active", "controlled", "yes", "low"): "OUT-OF-CYCLE",
+    ("active", "controlled", "yes", "medium"): "OUT-OF-CYCLE",
+    ("active", "controlled", "yes", "high"): "OUT-OF-CYCLE",
+    ("active", "controlled", "yes", "very high"): "OUT-OF-CYCLE",
+    ("active", "open", "no", "low"): "SCHEDULED",
+    ("active", "open", "no", "medium"): "OUT-OF-CYCLE",
+    ("active", "open", "no", "high"): "OUT-OF-CYCLE",
+    ("active", "open", "no", "very high"): "IMMEDIATE",
+    ("active", "open", "yes", "low"): "OUT-OF-CYCLE",
+    ("active", "open", "yes", "medium"): "OUT-OF-CYCLE",
+    ("active", "open", "yes", "high"): "IMMEDIATE",
+    ("active", "open", "yes", "very high"): "IMMEDIATE",
+}
+
+
+# DEPRECATED 0.3.x legacy custom 36-row table (removed in 0.4.0); kept ONLY for --ssvc-role deployer-legacy
+CISA_SSVC_DEPLOYER_LEGACY_TABLE: Dict[Tuple[str, str, str, str], str] = {
     **CISA_SSVC_TABLE,
     ("poc", "yes", "total", "medium"): "ATTEND",
     ("poc", "yes", "total", "high"): "ACT",
     ("active", "no", "partial", "medium"): "ATTEND",
     ("active", "no", "total", "medium"): "ACT",
-    ("active", "yes", "partial", "medium"): "ATTEND",
-    ("active", "yes", "total", "medium"): "ACT",
 }
+# Backwards-compatible Python import alias for 0.3.x callers
+CISA_SSVC_DEPLOYER_TABLE = CISA_SSVC_DEPLOYER_LEGACY_TABLE
 
 SSVC_ROLE_TREES: Dict[str, Tuple[str, Dict[Tuple[str, str, str, str], str]]] = {
     "coordinator": ("cisa_coordinator_2_0_3", CISA_SSVC_TABLE),
-    "deployer": ("cisa_deployer_2_0_3", CISA_SSVC_DEPLOYER_TABLE),
+    "deployer": ("certcc_deployer_1_0_0", CERTCC_DEPLOYER_TABLE),
+    "deployer-legacy": ("legacy_deployer_0_3_x_deprecated", CISA_SSVC_DEPLOYER_LEGACY_TABLE),
 }
+
+# Cross-role --fail-on / ranking compatibility mapping (SPEC.md §6)
+SSVC_DECISION_RANK: Dict[str, int] = {
+    "TRACK": 1,
+    "DEFER": 1,
+    "TRACK*": 2,
+    "SCHEDULED": 2,
+    "ATTEND": 3,
+    "OUT-OF-CYCLE": 3,
+    "ACT": 4,
+    "IMMEDIATE": 4,
+}
+
+SSVC_COORDINATOR_EQUIVALENT: Dict[str, str] = {
+    "TRACK": "TRACK",
+    "TRACK*": "TRACK*",
+    "ATTEND": "ATTEND",
+    "ACT": "ACT",
+    "DEFER": "TRACK",
+    "SCHEDULED": "TRACK*",
+    "OUT-OF-CYCLE": "ATTEND",
+    "IMMEDIATE": "ACT",
+}
+
+SAFETY_IMPACT_ALIASES: Dict[str, str] = {
+    "none": "negligible",
+    "negligible": "negligible",
+    "minor": "marginal",
+    "marginal": "marginal",
+    "major": "critical",
+    "critical": "critical",
+    "catastrophic": "catastrophic",
+}
+
+
+def normalize_safety_impact(raw: Optional[str]) -> str:
+    key = (raw or "none").strip().lower()
+    if key not in SAFETY_IMPACT_ALIASES:
+        raise ValueError(
+            f"Invalid safety_impact {raw!r}; expected none|negligible|minor|marginal|major|critical|catastrophic"
+        )
+    return SAFETY_IMPACT_ALIASES[key]
+
+
+def evaluate_human_impact(safety_impact: str, mission_impact: str) -> str:
+    """Evaluate official 16-row CERT/CC Human Impact composite table (ssvc:HI:2.0.2)."""
+    si = normalize_safety_impact(safety_impact)
+    mi = (mission_impact or "").strip().lower()
+    key = (si, mi)
+    if key not in CERTCC_HUMAN_IMPACT_TABLE:
+        raise ValueError(f"Invalid CERT/CC Human Impact inputs: {key!r}")
+    return CERTCC_HUMAN_IMPACT_TABLE[key]
 
 
 @dataclass(frozen=True)
 class SSVCInputs:
-    """True 4-factor CISA SSVC Coordinator/Federal & Deployer Decision Tree inputs."""
+    """SSVC decision tree inputs supporting official CISA Coordinator v2.0.3 and CERT/CC Deployer v1.0.0."""
 
     exploitation: str       # "active" | "poc" | "none"
     automatable: str        # "yes" | "no"
-    technical_impact: str   # "total" | "partial"
-    mission_wellbeing: str  # "high" | "medium" | "low"
-    role: str = "coordinator"  # "coordinator" | "deployer"
+    technical_impact: str = "partial"   # Coordinator: "total" | "partial"
+    mission_wellbeing: str = "medium"   # Coordinator: "high" | "medium" | "low"
+    role: str = "coordinator"           # "coordinator" | "deployer" | "deployer-legacy"
+    # Authentic CERT/CC Deployer v1.0.0 inputs (Exposure + Human Impact composite)
+    exposure: Optional[str] = None          # "small" | "controlled" | "open"
+    safety_impact: Optional[str] = None     # "negligible" | "marginal" | "critical" | "catastrophic"
+    mission_impact: Optional[str] = None    # "degraded" | "mef_support_crippled" | "mef_failure" | "mission_failure"
+    human_impact: Optional[str] = None      # "low" | "medium" | "high" | "very high" (computed if omitted)
+
+    def _resolved_deployer_fields(self) -> Tuple[str, str, str, str]:
+        exp_sys = (self.exposure or "open").strip().lower()
+        if exp_sys not in ("small", "controlled", "open"):
+            raise ValueError(f"Invalid SSVC Deployer exposure {exp_sys!r}; expected small|controlled|open")
+        si = normalize_safety_impact(self.safety_impact or "negligible")
+        if self.mission_impact:
+            mi = self.mission_impact.strip().lower()
+        else:
+            # Explicit conservative fallback if caller constructs SSVCInputs directly without mission_impact
+            mi = {"low": "degraded", "medium": "mef_support_crippled", "high": "mef_failure"}.get(
+                self.mission_wellbeing, "degraded"
+            )
+        hi = (self.human_impact.strip().lower() if self.human_impact else evaluate_human_impact(si, mi))
+        return exp_sys, si, mi, hi
 
     def evaluate(self) -> str:
-        """Evaluate official 36-row CISA SSVC Decision Tree -> ACT | ATTEND | TRACK* | TRACK."""
+        """Evaluate official SSVC Decision Tree -> ACT/ATTEND/TRACK*/TRACK (coordinator) or IMMEDIATE/OUT-OF-CYCLE/SCHEDULED/DEFER (deployer)."""
         if self.role not in SSVC_ROLE_TREES:
-            raise ValueError(f"Invalid SSVC role {self.role!r}; expected 'coordinator' or 'deployer'")
+            raise ValueError(
+                f"Invalid SSVC role {self.role!r}; expected 'coordinator', 'deployer', or 'deployer-legacy'"
+            )
         _, table = SSVC_ROLE_TREES[self.role]
-        key = (self.exploitation, self.automatable, self.technical_impact, self.mission_wellbeing)
+        if self.role == "deployer":
+            exp_sys, _, _, hi = self._resolved_deployer_fields()
+            key = (self.exploitation, exp_sys, self.automatable, hi)
+        else:
+            key = (self.exploitation, self.automatable, self.technical_impact, self.mission_wellbeing)
         if key not in table:
-            raise ValueError(f"Invalid CISA SSVC input combination: {key!r}")
+            raise ValueError(f"Invalid SSVC input combination for role={self.role!r}: {key!r}")
         return table[key]
 
-    def to_dict(self) -> Dict[str, str]:
+    def to_dict(self) -> Dict[str, Any]:
         if self.role not in SSVC_ROLE_TREES:
-            raise ValueError(f"Invalid SSVC role {self.role!r}; expected 'coordinator' or 'deployer'")
+            raise ValueError(
+                f"Invalid SSVC role {self.role!r}; expected 'coordinator', 'deployer', or 'deployer-legacy'"
+            )
         tree_id, _ = SSVC_ROLE_TREES[self.role]
-        return {
+        dec = self.evaluate()
+        if self.role == "deployer":
+            exp_sys, si, mi, hi = self._resolved_deployer_fields()
+            return {
+                "role": self.role,
+                "tree_id": tree_id,
+                "exploitation": self.exploitation,
+                "exposure": exp_sys,
+                "automatable": self.automatable,
+                "safety_impact": si,
+                "mission_impact": mi,
+                "human_impact": hi,
+                "human_impact_tree_id": "certcc_human_impact_1_0_0",
+                "decision": dec,
+                "coordinator_equivalent": SSVC_COORDINATOR_EQUIVALENT[dec],
+            }
+        out: Dict[str, Any] = {
             "role": self.role,
             "tree_id": tree_id,
             "exploitation": self.exploitation,
             "automatable": self.automatable,
             "technical_impact": self.technical_impact,
             "mission_wellbeing": self.mission_wellbeing,
-            "decision": self.evaluate(),
+            "decision": dec,
         }
+        if self.role == "deployer-legacy":
+            out["deprecated"] = True
+        return out
 
 
 @dataclass(frozen=True)
@@ -596,11 +798,12 @@ class CarverVScore:
 
     @property
     def pre_exploit_tempo_deficit(self) -> bool:
-        """True when SSVC is TRACK/TRACK* today, yet defender OODA speed is severely overrun (ρ <= 0.25x) on a reachable non-sandbox asset."""
+        """True when SSVC is TRACK/TRACK* (or DEFER/SCHEDULED) today, yet defender OODA speed is severely overrun (ρ <= 0.25x) on a reachable non-sandbox asset."""
         if self.ooda is None:
             return False
+        equiv = SSVC_COORDINATOR_EQUIVALENT.get(self.ssvc_decision, self.ssvc_decision)
         return (
-            self.ssvc_decision in ("TRACK", "TRACK*")
+            equiv in ("TRACK", "TRACK*")
             and self.ooda.status == "BEHIND"
             and self.ooda.rho <= 0.25
             and self.accessibility >= 4
@@ -620,19 +823,20 @@ class CarverVScore:
 
     @property
     def priority_tier(self) -> str:
-        ssvc = self.ssvc_decision
+        raw = self.ssvc_decision
+        ssvc = SSVC_COORDINATOR_EQUIVALENT.get(raw, raw)
         if ssvc == "ACT":
-            return "TIER-1: IMMEDIATE CONTAINMENT (ACT)"
+            return f"TIER-1: IMMEDIATE CONTAINMENT ({raw})"
         if ssvc == "ATTEND":
-            return "TIER-2: RAPID 80% GUARDRAIL (ATTEND)"
+            return f"TIER-2: RAPID 80% GUARDRAIL ({raw})"
         if ssvc == "TRACK*":
-            return "TIER-3: SCHEDULED SPRINT PATCH (TRACK*)"
-        return "TIER-4: BACKLOG / BATCH HARDENING (TRACK)"
+            return f"TIER-3: SCHEDULED SPRINT PATCH ({raw})"
+        return f"TIER-4: BACKLOG / BATCH HARDENING ({raw})"
 
     @property
     def operational_dispatch(self) -> str:
         """Primary remediation dispatch driven unambiguously by SSVC x MT (secondary readiness surfaced via readiness_advisory)."""
-        ssvc = self.ssvc_decision
+        ssvc = SSVC_COORDINATOR_EQUIVALENT.get(self.ssvc_decision, self.ssvc_decision)
         mt = self.mitigation_tempo.score
         if ssvc == "ACT":
             if mt == 5:
@@ -659,7 +863,7 @@ class CarverVScore:
     @property
     def bod_22_01_sla(self) -> str:
         """Operational SLA consistent with MT time constants and CISA BOD 22-01."""
-        ssvc = self.ssvc_decision
+        ssvc = SSVC_COORDINATOR_EQUIVALENT.get(self.ssvc_decision, self.ssvc_decision)
         mt = self.mitigation_tempo.score
         if ssvc == "ACT":
             if mt == 5:

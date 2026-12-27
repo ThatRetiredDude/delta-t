@@ -142,7 +142,9 @@
             "kev_ransomware": { "type": "boolean" },
             "has_poc": { "type": "boolean" },
             "has_waf_or_flag": { "type": ["boolean", "null"] },
-            "ssvc_role": { "type": "string", "enum": ["coordinator", "deployer"] },
+            "ssvc_role": { "type": "string", "enum": ["coordinator", "deployer", "deployer-legacy"] },
+            "safety_impact": { "type": "string" },
+            "ssvc_exposure": { "type": "string", "enum": ["auto", "small", "controlled", "open"] },
             "offline": { "type": "boolean" }
           }
         }
