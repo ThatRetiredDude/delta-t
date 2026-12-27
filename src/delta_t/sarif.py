@@ -256,7 +256,7 @@ def _build_sarif_rule_and_result(
     msg_text = (
         f"[{cv.ssvc_decision}] {assessment.cwe.cwe_id} ({assessment.cwe.name}) on {assessment.repo.full_name} — "
         f"{cv.vector_string} | {assessment.mt_overlay} | "
-        f"Δt={cv.ooda.delta_t_human} {cv.ooda.delta_t_ci_human} (ρ={cv.ooda.rho:.2f}x, {cv.ooda.status}) | "
+        f"Δt={cv.ooda.delta_t_human} {cv.ooda.tempo_band_human} (ρ={cv.ooda.rho:.2f}x, {cv.ooda.status}) | "
         f"80% Guardrail: {mt.recommended_80pct_action}"
     )
 

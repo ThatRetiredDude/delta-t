@@ -5,7 +5,7 @@
 > **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and CISA SSVC scoring — pure zero-dependency Python stdlib.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Status: Pre-Beta 0.3.5](https://img.shields.io/badge/Status-Pre--Beta%200.3.5-orange.svg)](SPEC.md)
+[![Status: Pre-Beta 0.4.0](https://img.shields.io/badge/Status-Pre--Beta%200.4.0-orange.svg)](SPEC.md)
 [![Wiki & Operator Manual](https://img.shields.io/badge/Docs-Comprehensive_Wiki-10b981.svg)](https://github.com/ThatRetiredDude/delta-t/wiki)
 [![Live Ledger: 428k CVEs & VRTs](https://img.shields.io/badge/deltat.dev-428%2C094_Scored-0ea5e9.svg)](https://deltat.dev)
 
@@ -88,13 +88,13 @@ CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m
 - **Local-First Δt Fusion Center (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`):** Organizes incoming bug-bounty, AppSec, or full scanner reports (`--from-scanner`) in local SQLite by **`company → app → repo → surface`**, auto-triggers **LLM-Gated Exploit-Chain Fusion** every `N` submissions (`Step 1`: `$0` anti-gaming CWE/CVSS math prefilter; `Step 2`: **mandatory** BYO-API LLM handoff proof loaded from `.env` or prompted interactively in the terminal; `Step 3`: deterministic CVSS v4.0 + `CARVER-V` math re-scoring), rewrites affected reports from **`v1 → v2`** with immutable audit-trail diffs, exports self-contained dark-mode **Executive HTML Dossiers (`--export-html`)** with inline SVG `Δt` scatter plots, and triggers a **bold red escalation alert** only on LLM-verified escalations.
 - **Native Multi-Scanner, SBOM & OpenVEX Triage (`delta-t batch --from ...`):** Auto-detects **Trivy, Grype, OSV-Scanner, GitHub Dependabot, `pip-audit`, SARIF v2.1.0, CycloneDX & SPDX SBOMs, and JSONL/CVE lists** — scans the repo once (including monorepo workspaces: `pnpm-workspace.yaml`, `package.json`, `Cargo.toml`, `go.work`), batch-queries FIRST.org EPSS + CISA KEV, collapses low-EPSS/unreachable noise, exports **OpenVEX v0.2.0 (`--vex-out`)** (`not_affected` for pruned deps) + **HTML reports (`--html-out`)**, and ranks findings operationally.
 - **CISA SSVC Decision Tree + Dependency Reachability Pruning:** Cross-checks manifests and live AST imports so `devDependencies` / test-only / unimported packages get deterministically pruned (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`), dampens sample/cookbook repos (`C-SAMPLE-REPO-DAMPEN`), and implements exact 36/36 CISA Coordinator v2.0.3 decision-tree parity.
-- **2D Policy Gates (`--fail-on` + `--fail-on-tempo`) & Pre-Exploit Readiness Advisories:** Exposes deterministic telemetry-completeness sensitivity bands (`tempo_band_human`), CISA KEV ransomware 15m velocity floors, and emits a secondary `readiness_advisory` when a reachable `MT:1–2` repo is `SSVC: TRACK` today but structurally `BEHIND` (`ρ <= 0.25x`) once a PoC drops.
+- **2D Policy Gates (`--fail-on` + `--fail-on-tempo`), 5-Tier `mt_evidence_level` & Org Calibration (`.delta-t.toml` / `--tau-d-minutes`):** Exposes deterministic telemetry-completeness sensitivity bands (`tempo_band_human`), 5-tier mitigation evidence provenance (`inferred_default` → `effectiveness_measured`), org-measurable defender latency via `.delta-t.toml` / `--tau-d-minutes`, CISA KEV ransomware 15m velocity floors, and a secondary `readiness_advisory` when a reachable `MT:1–2` repo is `SSVC: TRACK` today but structurally `BEHIND` (`ρ <= 0.25x`) once a PoC drops.
 - **207-CWE Catalog + 32 Built-In Bugcrowd VRT CLI Presets (`--vrt P1..P5 | idor | sqli | ...`):** Ships `207` hand-authored CWE profiles and `32 built-in CLI` Bugcrowd VRT presets (`27 classes + 5 priority tiers`). Evaluated across `451,790` 2017–2026 census runs (`339,423` unique CVEs, `0` parser crashes), `428,094` 1999–2026 historical ledger entries (`856,188` dual-posture runs including `254` Bugcrowd VRT taxonomy leaves), and a `193,457`-CVE `2024-01-01` cutoff-strict prospective temporal split with zero threat-intel leakage — see [`benchmarks/README.md`](benchmarks/README.md) for full ablated vs. with-intel results and corpus reconciliation.
 - **Exact FIRST.org CVSS v4.0 MacroVector Engine (`EQ1–EQ6`)** + exact CVSS v3.0/v3.1 scoring, **SARIF v2.1.0** (`--format sarif` / `--sarif-out`), and reusable **GitHub Action (`action.yml`)** — 100% zero external dependencies.
 
 ## Known Limitations
 
-- **Ordinal Clock Anchors, Not Stopwatch Predictions:** `τ_D` (`MT:1–5`) and `τ_A` (`18` discrete states / `86` discrete `Δt` margins with threat-intel caps) are hand-authored ordinal operational anchors rendered in minutes — not empirically fitted time-to-exploit or org-deployment distributions. CLI/JSON outputs display underlying ordinal `T_A` vs. `MT` alongside `Δt`.
+- **Ordinal Clock Anchors, Not Stopwatch Predictions:** `τ_D` (`MT:1–5`) and `τ_A` (`18` discrete states / `86` discrete `Δt` margins with threat-intel caps) are hand-authored ordinal operational anchors rendered in minutes — not empirically fitted time-to-exploit distributions (confirmed by our `1,867`-KEV empirical feasibility study in [`benchmarks/README.md`](benchmarks/README.md)). Teams with measured deployment latency can replace default `τ_D` anchors via `--tau-d-minutes` or `.delta-t.toml`, and every assessment reports `mt_evidence_level` alongside `T_A` vs. `MT`.
 - **Static Inspection ≠ Proven Production Containment:** Detecting a WAF, CI test suite, or feature flag in source/config verifies that a primitive exists, not that it achieves 80% containment in production on the specific vulnerable code path.
 - **Threat-Intel Dependence:** Without live threat intelligence (`KEV`, `EPSS`, `PoC`) or target-specific repo/mission differentiation, structural `CARVER-V` alone does not beat raw `CVSS` at prospectively forecasting future KEV additions (see `benchmarks/README.md` §3).
 - **CWE-Prior Dominance & Population EPSS Priors:** Four CARVER-V axes (`R`, `V`, `E`, `Rz`) initialize from the 207-CWE table before CVSS/context overrides, and EPSS-derived 14-day figures represent a constant-hazard population-level exploitation-activity prior rather than an asset-specific breach probability.
@@ -128,13 +128,13 @@ delta-t --version
 ### macOS, Linux & Windows — `uv` / `pipx` / `pip` (No `git` Required)
 ```bash
 # Isolated install with uv (creates native `delta-t` / `delta-t.exe` shim):
-uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl
+uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
 
 # Or with pipx:
-pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl
+pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
 
 # Or directly with pip (PowerShell / CMD / Bash — Python 3.10+):
-python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl
+python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
 ```
 
 ### From Source (Contributors / `dev` Branch)

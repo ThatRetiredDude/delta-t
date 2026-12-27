@@ -19,6 +19,7 @@ from ._version import __version__
 from .batch import BatchAssessment, assess_batch_report, parse_scanner_report
 from .calculator import AutoAssessment, assess_vulnerability
 from .code_inspector import CodeInspection, inspect_local_codebase
+from .config import DeltaTConfig, load_delta_t_config
 from .cvss import ParsedCVSS, format_mt_overlay, parse_cvss, strip_mt_token
 from .cwe import CWEProfile, catalog_size, get_cwe_profile
 from .fusion import (
@@ -42,10 +43,9 @@ from .model import (
     AuditEntry,
     CERTCC_DEPLOYER_TABLE,
     CERTCC_HUMAN_IMPACT_TABLE,
-    CISA_SSVC_DEPLOYER_LEGACY_TABLE,
-    CISA_SSVC_DEPLOYER_TABLE,
     CISA_SSVC_TABLE,
     CarverVScore,
+    MT_EVIDENCE_LEVELS,
     MT_TAU_D_MINUTES,
     MitigationTempo,
     OODATempoMetrics,
@@ -69,9 +69,9 @@ __all__ = [
     "BatchAssessment",
     "CERTCC_DEPLOYER_TABLE",
     "CERTCC_HUMAN_IMPACT_TABLE",
-    "CISA_SSVC_DEPLOYER_LEGACY_TABLE",
-    "CISA_SSVC_DEPLOYER_TABLE",
     "CISA_SSVC_TABLE",
+    "DeltaTConfig",
+    "MT_EVIDENCE_LEVELS",
     "SSVC_COORDINATOR_EQUIVALENT",
     "SSVC_DECISION_RANK",
     "evaluate_human_impact",
@@ -111,6 +111,7 @@ __all__ = [
     "get_cwe_profile",
     "inspect_local_codebase",
     "list_vrt_ids",
+    "load_delta_t_config",
     "load_dotenv",
     "load_kev_index",
     "normalize_target_hierarchy",

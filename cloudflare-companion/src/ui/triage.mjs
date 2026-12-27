@@ -467,7 +467,7 @@ async function runAssess() {
   const dt = d.delta_t, cv = d.carver_v, ax = cv.axes || {};
   document.getElementById('score-target-badge').textContent = d.target_repo + (cve ? ' · ' + cve : (vrt ? ' · VRT ' + vrt : ''));
   const surv = dt.survival
-    ? \`\${((dt.survival.p_exploitation_activity_14d_unmitigated ?? dt.survival.p_breach_14d_unmitigated)*100).toFixed(1)}% → \${((dt.survival.p_exploitation_activity_14d_guarded ?? dt.survival.p_breach_14d_guarded)*100).toFixed(1)}% (-\${((dt.survival.modeled_14d_exposure_reduction ?? dt.survival.relative_14d_risk_reduction)*100).toFixed(1)}% modeled exposure)\`
+    ? \`\${(dt.survival.p_exploitation_activity_14d_unmitigated*100).toFixed(1)}% → \${(dt.survival.p_exploitation_activity_14d_guarded*100).toFixed(1)}% (-\${(dt.survival.modeled_14d_exposure_reduction*100).toFixed(1)}% modeled exposure)\`
     : 'N/A (no EPSS score)';
   const safeRepoParts = String(d.target_repo || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
   const safeCveSeg = encodeURIComponent(cve);
@@ -486,7 +486,7 @@ async function runAssess() {
   el.innerHTML = \`
     <div style="margin-bottom:12px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">\${advMeta}</div>
     <div class="kpis">
-      <div class="kpi"><div class="kpi-lbl">Clock Margin (Δt)</div><div class="kpi-val \${escHtml(dt.status)}">\${escHtml(dt.delta_t_human)}</div><div class="kpi-sub">Band \${escHtml(dt.tempo_band_human || dt.delta_t_ci_human)}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Clock Margin (Δt)</div><div class="kpi-val \${escHtml(dt.status)}">\${escHtml(dt.delta_t_human)}</div><div class="kpi-sub">Band \${escHtml(dt.tempo_band_human)}</div></div>
       <div class="kpi"><div class="kpi-lbl">OODA Ratio (ρ)</div><div class="kpi-val \${escHtml(dt.status)}">\${Number(dt.rho).toFixed(2)}x \${escHtml(dt.status)}</div><div class="kpi-sub">τ_A=\${escHtml(dt.tau_a_human)} vs τ_D=\${escHtml(dt.tau_d_human)}</div></div>
       <div class="kpi"><div class="kpi-lbl">CISA SSVC (\${escHtml(d.ssvc_role || 'coordinator')})</div><div class="kpi-val \${escHtml(cv.gov_cisa_ssvc_decision)}">\${escHtml(cv.gov_cisa_ssvc_decision)}\${cv.pre_exploit_tempo_deficit ? ' ⚠️' : ''}</div><div class="kpi-sub">CARVER-V \${Number(cv.raw_total)}/30</div></div>
       <div class="kpi"><div class="kpi-lbl">Mitigation Tempo</div><div class="kpi-val" style="color:var(--cyan);">MT:\${Number(d.mitigation_tempo.score)}/5</div><div class="kpi-sub">80% guardrail: \${escHtml(dt.tau_d_human)}</div></div>

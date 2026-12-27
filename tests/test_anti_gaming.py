@@ -230,9 +230,9 @@ class TestAntiGamingInvariants(unittest.TestCase):
         self.assertEqual(fast.status, "INSIDE")
         self.assertEqual(fast.delta_t_minutes, 15.0)
         self.assertAlmostEqual(fast.rho, 2.0, places=2)
-        self.assertAlmostEqual(fast.p_breach_14d_unmitigated or 0.0, 0.2762, places=3)
-        self.assertLess(fast.p_breach_14d_guarded or 1.0, 0.07)
-        self.assertGreater(fast.relative_14d_risk_reduction or 0.0, 0.75)
+        self.assertAlmostEqual(fast.p_exploitation_activity_14d_unmitigated or 0.0, 0.2762, places=3)
+        self.assertLess(fast.p_exploitation_activity_14d_guarded or 1.0, 0.07)
+        self.assertGreater(fast.modeled_14d_exposure_reduction or 0.0, 0.75)
 
         # Same active KEV vs MT:3 (τ_D = 48h = 2880m) -> BEHIND (-2850m, ρ = 0.01)
         slow = compute_ooda_metrics(

@@ -5,6 +5,7 @@ __pycache__/
 dist/
 build/
 .venv/
+uv.lock
 .pytest_cache/
 .DS_Store
 benchmarks/.cache/

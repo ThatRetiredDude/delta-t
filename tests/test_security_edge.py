@@ -637,7 +637,7 @@ console.log(JSON.stringify({
   coord: await rCoord.json(),
   deploy: await rDeploy.json(),
   deployHi: await rDeployHi.json(),
-  legacy: await rLegacy.json(),
+  legacyStatus: rLegacy.status,
   badStatus: rBad.status,
   badSafetyStatus: rBadSafety.status,
   badExpStatus: rBadExp.status,
@@ -658,11 +658,8 @@ console.log(JSON.stringify({
         self.assertEqual(res["deployHi"]["carver_v"]["ssvc_decision_tree"]["safety_impact"], "critical")
         self.assertEqual(res["deployHi"]["carver_v"]["ssvc_decision_tree"]["human_impact"], "high")
 
-        self.assertEqual(res["legacy"]["ssvc_role"], "deployer-legacy")
-        self.assertEqual(res["legacy"]["carver_v"]["gov_cisa_ssvc_decision"], "ATTEND")
-        self.assertEqual(res["legacy"]["carver_v"]["ssvc_decision_tree"]["tree_id"], "legacy_deployer_0_3_x_deprecated")
-        self.assertTrue(res["legacy"]["carver_v"]["ssvc_decision_tree"]["deprecated"])
-
+        # Deprecated 0.3.x deployer-legacy role removed in 0.4.0 -> HTTP 400
+        self.assertEqual(res["legacyStatus"], 400)
         self.assertEqual(res["badStatus"], 400)
         self.assertEqual(res["badSafetyStatus"], 400)
         self.assertEqual(res["badExpStatus"], 400)

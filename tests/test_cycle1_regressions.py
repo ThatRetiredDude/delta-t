@@ -248,8 +248,8 @@ class TestSpecAuditRegressions(unittest.TestCase):
         self.assertEqual(payload["schema_version"], "carver-v/1.0-draft")
         self.assertEqual(payload["tool"]["version"], __version__)
         self.assertIsNone(payload["delta_t"]["survival"]["lambda_per_day"])
-        self.assertEqual(payload["delta_t"]["survival"]["p_breach_14d_unmitigated"], 1.0)
-        self.assertEqual(payload["delta_t"]["survival"]["relative_14d_risk_reduction"], 0.0)
+        self.assertEqual(payload["delta_t"]["survival"]["p_exploitation_activity_14d_unmitigated"], 1.0)
+        self.assertEqual(payload["delta_t"]["survival"]["modeled_14d_exposure_reduction"], 0.0)
 
         # Invalid --epss values cleanly exit 1 (never emit NaN JSON!)
         for bad_epss in ("nan", "inf", "-inf", "-0.5", "1.5"):
@@ -301,15 +301,15 @@ class TestSpecAuditRegressions(unittest.TestCase):
         # EPSS == 1.0 analytic handling
         m1 = compute_ooda_metrics(mt_score=5, tau_d_minutes=15, accessibility=5, vulnerability=5, recognizability=5, epss=1.0)
         self.assertIsNone(m1.lambda_per_day)
-        self.assertEqual(m1.p_breach_14d_unmitigated, 1.0)
-        self.assertEqual(m1.p_breach_pre_guardrail, 1.0)
-        self.assertEqual(m1.p_breach_14d_guarded, 1.0)
-        self.assertEqual(m1.relative_14d_risk_reduction, 0.0)
+        self.assertEqual(m1.p_exploitation_activity_14d_unmitigated, 1.0)
+        self.assertEqual(m1.p_exploitation_activity_pre_guardrail, 1.0)
+        self.assertEqual(m1.p_exploitation_activity_14d_guarded, 1.0)
+        self.assertEqual(m1.modeled_14d_exposure_reduction, 0.0)
 
-        # MT=1 (tau_d=30d > 14d): p_breach_pre_guardrail MUST NOT exceed p_breach_14d_unmitigated
+        # MT=1 (tau_d=30d > 14d): pre-guardrail MUST NOT exceed unmitigated 14d prior
         m2 = compute_ooda_metrics(mt_score=1, tau_d_minutes=None, accessibility=5, vulnerability=5, recognizability=5, epss=0.50)
-        self.assertAlmostEqual(m2.p_breach_pre_guardrail, m2.p_breach_14d_unmitigated, places=6)
-        self.assertEqual(m2.relative_14d_risk_reduction, 0.0)
+        self.assertAlmostEqual(m2.p_exploitation_activity_pre_guardrail, m2.p_exploitation_activity_14d_unmitigated, places=6)
+        self.assertEqual(m2.modeled_14d_exposure_reduction, 0.0)
 
         # Sub-minute tau_d computes exact rho = tau_a / tau_d (not clamped to 1.0)
         m3 = compute_ooda_metrics(mt_score=5, tau_d_minutes=0.5, accessibility=5, vulnerability=5, recognizability=5, in_kev=True)

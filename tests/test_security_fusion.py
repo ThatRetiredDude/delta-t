@@ -681,7 +681,8 @@ class TestFusionSecurityHardening(unittest.TestCase):
         import urllib.request
         from delta_t import fusion as fusion_mod
 
-        fusion_src = Path(fusion_mod.__file__).read_text(encoding="utf-8")
+        fusion_pkg_dir = Path(fusion_mod.__file__).parent
+        fusion_src = "\n".join(p.read_text(encoding="utf-8") for p in sorted(fusion_pkg_dir.glob("*.py")))
         self.assertNotIn('getattr(urllib.request.urlopen, "__module__"', fusion_src)
 
         seen_paths: list = []

@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-`Δt (delta-t)` is currently in active pre-beta (`0.3.x`). Security fixes are applied to the latest release on `main`:
+`Δt (delta-t)` is currently in active pre-beta (`0.4.x`). Security fixes are applied to the latest release on `main`:
 
 | Version | Supported |
 | :--- | :---: |
-| `0.3.x` (`main`) | ✅ |
-| `< 0.3.0` | ❌ |
+| `0.4.x` (`main`) | ✅ |
+| `< 0.4.0` | ❌ |
 
 ---
 
@@ -61,3 +61,18 @@ We eat our own OODA-loop dogfood:
 
 ### Safe Harbor
 Good-faith security research conducted in compliance with this policy—avoiding privacy violations, service disruption, or access to third-party data—is authorized. Researchers who responsibly disclose valid findings will receive full credit in the published GitHub Security Advisory (`GHSA`) and release notes unless anonymity is requested.
+
+---
+
+## Outbound Network Egress & Privacy Matrix
+
+`delta-t` is **local-first with zero default phone-home**. No outbound request is ever sent to `deltat.dev` or any LLM provider unless the operator explicitly opts in via CLI flags or environment configuration. Every outbound socket is completely disabled when `--offline` is passed.
+
+| Mode / Flag | Trigger | Exact Destination & HTTP Method | Exact Data Transmitted | Explicitly NEVER Transmitted |
+| :--- | :--- | :--- | :--- | :--- |
+| **`--offline`** | Opt-in flag (air-gapped enclaves) | **None** (`0` sockets opened) | Nothing (reads only local repo, local SQLite DB, and optional `--kev-file`) | Everything |
+| **Default Online Assessment** (`assess`, `batch`, `ingest`) | Omitting `--offline` | `GET` to public NVD v2, GitHub Advisories/API (when `--repo owner/repo`), FIRST.org EPSS (`api.first.org`), CISA KEV catalog, and PyPI/npm/crates.io package metadata | CVE/GHSA ID, public `owner/repo` slug (only when passed as a remote GitHub repo), public package name, `User-Agent` (and optional `GITHUB_TOKEN` only to `api.github.com`, never forwarded across redirects) | Local directory paths, private repository source code, `.env` secrets, scanner finding titles/summaries |
+| **`--intel-mirror <URL>`** | Opt-in flag (e.g., `https://deltat.dev` or self-hosted D1 mirror) | `GET <URL>/api/v1/intel/<CVE_or_GHSA>` (single) or `POST <URL>/api/v1/intel/batch` (`{"cves": [...]}` in chunks of 200) | Public CVE / GHSA identifiers only | Repository name/path, source code, finding narratives, credentials, IP-linked user tokens |
+| **`--telemetry`** | Opt-in flag (requires omitting `--offline`; disabled by default) | `POST <mirror_or_deltat.dev>/api/v1/telemetry` | **Exactly 9 anonymous scalar fields:** `cwe_id`, `cvss_version`, `cvss_base`, `mt_score`, `ooda_status`, `delta_t_minutes`, `rho`, `carver_raw`, `ssvc_decision` | Repository name, file paths, CVE/GHSA IDs, organization/app names, source code, IP-bound account IDs, PII |
+| **`delta-t fuse` (BYO-LLM Verifier)** | Opt-in subcommand (or `--auto-fuse` threshold when API key configured) | `POST` to operator-configured LLM endpoint (`--llm-url` / `DELTA_T_LLM_URL` or selected provider API); 3xx redirects strictly blocked (`_NoRedirectHandler`) | Nonce-delimited Pass-1 candidate finding pairs (`title`, `summary`, `cwe`, `cvss`, `surface`, `scope_value`, `candidate_rule`) with control chars stripped; API key in provider auth header | Unrelated repo source files, unrelated SQLite submissions, raw `.env` file contents |
+| **`--webhook <URL>`** (`fuse` escalation) | Opt-in flag (fires **only** on LLM-verified `v1 → v2+` escalation) | `POST <URL>` (3xx redirects blocked) | Sanitized escalation summary (`company`, `app`, `repo`, `surface`, `submission_id`, `v1 → v2` SSVC/Δt delta, `shared_mechanism`) | Raw source code, `.env` credentials, unverified candidate chains |

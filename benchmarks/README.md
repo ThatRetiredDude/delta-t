@@ -70,7 +70,28 @@ Evaluated across **`193,457`** NVD CVEs published on or after `2024-01-01` (`643
 
 ---
 
-## 6. Reproducing & Manifest Verification
+## 6. Empirical Tempo Calibration Feasibility Study (`benchmarks/empirical_tempo_study.py`)
+
+Before expanding `tau_A` calibration claims in `v0.4.0`, we ran an empirical feasibility spike (`benchmarks/results/empirical_tempo_study.json`) across all **`1,867`** matched CISA KEV + NVD 2.0 vulnerabilities — focusing on the **`960`** modern post-KEV-launch CVEs (`nvd_published >= 2022-01-01`) to eliminate pre-2021 backfill bias.
+
+> **Key Caveat:** CISA KEV `dateAdded` is a *delayed public cataloging date*, NOT the timestamp of first observed wild exploitation or PoC release.
+
+| Modern Cohort (`nvd_published >= 2022-01-01`) | `n` | Zero-Day / Pre-NVD (`lag <= 0d`) | `<= 7d` | `<= 30d` | Median Lag | IQR (`p25–p75`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **All Modern KEVs** | `960` | `26.67%` | `50.94%` | `65.73%` | **`7.0d`** | `0.0d – 69.0d` |
+| **Ransomware = Known** vs. **Unknown** | `161` / `799` | `24.84%` / `27.03%` | `50.31%` / `51.06%` | `69.57%` / `64.96%` | `7.0d` / `7.0d` | `1–44d` / `0–72.5d` |
+| **CVSS `AV:N` (Network)** | `752` | `22.21%` | `48.14%` | `64.89%` | `8.0d` | `1.0d – 69.5d` |
+| **CVSS `AV:L` (Local — OS/Browser 0-days)** | `188` | **`45.74%`** | `63.83%` | `71.81%` | **`1.0d`** | `0.0d – 50.25d` |
+| **CWE Family: `memory-safety`** | `205` | **`45.37%`** | `66.83%` | `77.07%` | **`1.0d`** | `0.0d – 21.0d` |
+| **CWE Family: `injection-rce`** | `210` | `13.81%` | `42.38%` | `59.52%` | `11.5d` | `2.0d – 91.0d` |
+| **CWE Family: `client-web`** | `38` | `10.53%` | `26.32%` | `34.21%` | `155.0d` | `6.5d – 337.25d` |
+
+- **Disclosure-time `tau_a_minutes` vs. NVD→KEV Lag Spearman Rank Correlation:** **`r_s = -0.209`** across all `960` modern KEVs (**`r_s = -0.019`** on strictly post-disclosure `lag > 0d` KEVs). The negative overall correlation is driven by `AV:L` / `memory-safety` browser and OS vulnerabilities that score slower `tau_a` structurally at disclosure yet enter NVD disproportionately as already-exploited 0-days (`45%+` at `lag <= 0d`).
+- **Feasibility Verdict:** Public NVD + CISA KEV timestamps **cannot** empirically fit minute- or hour-scale attacker clocks (`tau_A`). Fitting true attacker timelines requires commercial first-observed-exploitation sensor feeds (GreyNoise/Shadowserver/VulnCheck), PoC commit timestamps, and survival-censored non-KEV observations. Accordingly, `v0.4.0` preserves honest ordinal framing for `tau_A` and focuses operational measurement on the **defender side**, where organizations *can* measure real deployment and containment latency (`--tau-d-minutes`, `.delta-t.toml`, and 5-tier `mt_evidence_level`).
+
+---
+
+## 7. Reproducing & Manifest Verification
 
 Snapshot hashes for the cached local corpora are pinned in [`benchmarks/results/corpus_manifest.json`](results/corpus_manifest.json). Pass `--reproduce` to fail loudly if local cached data has drifted from the manifest:
 
@@ -82,4 +103,7 @@ PYTHONPATH=src python3 benchmarks/run_benchmark.py --split bulk_replay --ablate-
 
 # 2. Cutoff-strict 2024-01-01 prospective temporal split (zero threat intel)
 PYTHONPATH=src python3 benchmarks/run_temporal_split.py --cutoff 2024-01-01 --out benchmarks/results/temporal_split_2024.json
+
+# 3. Empirical tempo calibration feasibility study (NVD + CISA KEV)
+PYTHONPATH=src python3 benchmarks/empirical_tempo_study.py
 ```

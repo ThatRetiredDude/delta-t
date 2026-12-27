@@ -100,24 +100,26 @@ class TestV033HonestyAndInvariants(unittest.TestCase):
             )
             d = res.to_dict()
             dt = d["delta_t"]
-            # Honest primary fields present
+            # Honest primary fields present; deprecated 0.3.x aliases removed in 0.4.0
             self.assertIn("tempo_band_min_minutes", dt)
             self.assertIn("tempo_band_max_minutes", dt)
             self.assertIn("tempo_band_human", dt)
             self.assertIn("adversary_tempo_index", dt)
-            # Deprecated 0.3.x aliases remain intact and numerically equal
-            self.assertEqual(dt["delta_t_p10_minutes"], dt["tempo_band_min_minutes"])
-            self.assertEqual(dt["delta_t_p90_minutes"], dt["tempo_band_max_minutes"])
-            self.assertEqual(dt["delta_t_ci_human"], dt["tempo_band_human"])
+            for removed_key in ("delta_t_p10_minutes", "delta_t_p90_minutes", "delta_t_ci_human"):
+                self.assertNotIn(removed_key, dt)
 
             surv = dt["survival"]
             self.assertIn("p_exploitation_activity_14d_unmitigated", surv)
             self.assertIn("p_exploitation_activity_14d_guarded", surv)
             self.assertIn("modeled_14d_exposure_reduction", surv)
             self.assertIn("assumption_note", surv)
-            self.assertEqual(surv["p_breach_14d_unmitigated"], surv["p_exploitation_activity_14d_unmitigated"])
-            self.assertEqual(surv["p_breach_14d_guarded"], surv["p_exploitation_activity_14d_guarded"])
-            self.assertEqual(surv["relative_14d_risk_reduction"], surv["modeled_14d_exposure_reduction"])
+            for removed_surv in (
+                "p_breach_14d_unmitigated",
+                "p_breach_pre_guardrail",
+                "p_breach_14d_guarded",
+                "relative_14d_risk_reduction",
+            ):
+                self.assertNotIn(removed_surv, surv)
 
             # CLI text displays ordinal inputs (T_A vs MT), sensitivity band, and EPSS population prior wording
             buf = io.StringIO()

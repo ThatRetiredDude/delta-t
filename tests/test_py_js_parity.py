@@ -95,9 +95,9 @@ def _build_50_golden_cases() -> list[dict]:
         {"id": 40, "cwe": "CWE-89", "cvss": v40_aun, "exposure": "internet", "mission_tier": "prod", "safety_impact": "catastrophic", "in_kev": True, "ssvc_role": "deployer", "mt": 2},
         {"id": 41, "cwe": "CWE-78", "cvss": v40_safety, "exposure": "internet", "mission_tier": "prod", "in_kev": True, "ssvc_role": "deployer", "mt": 4},
         {"id": 42, "cwe": "CWE-78", "cvss": v31_local, "exposure": "internet", "mission_tier": "prod", "ssvc_role": "deployer", "mt": 3},
-        # 43-44: Deprecated 0.3.x deployer-legacy parity
-        {"id": 43, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "prod", "has_poc": True, "ssvc_role": "deployer-legacy", "mt": 4},
-        {"id": 44, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "mission_tier": "hvasset", "has_poc": True, "ssvc_role": "deployer-legacy", "mt": 3},
+        # 43-44: Additional Deployer exposure/safety combinations
+        {"id": 43, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internal", "mission_tier": "prod", "has_poc": True, "ssvc_role": "deployer", "mt": 4},
+        {"id": 44, "cwe": "CWE-89", "cvss": v31_rce, "exposure": "internet", "ssvc_exposure": "small", "mission_tier": "hvasset", "safety_impact": "marginal", "has_poc": True, "ssvc_role": "deployer", "mt": 3},
         # 45-50: Bugcrowd VRT presets (P1..P5 + named VRT class)
         {"id": 45, "vrt": "P1", "exposure": "internet", "mission_tier": "prod", "data": "standard", "mt": 4},
         {"id": 46, "vrt": "P2", "exposure": "internet", "mission_tier": "hvasset", "data": "secrets-pii", "mt": 3},
@@ -125,7 +125,7 @@ globalThis.crypto.subtle.timingSafeEqual = (a, b) => crypto.timingSafeEqual(Buff
 import worker from {json.dumps(WORKER_PATH.as_uri())};
 globalThis.fetch = async () => new Response("{{}}", {{ status: 404 }});
 const env = {{
-  APP_VERSION: "0.3.5",
+  APP_VERSION: "0.4.0",
   DB: {{ prepare: () => ({{ bind() {{ return this; }}, first: async () => null, all: async () => ({{ results: [] }}), run: async () => ({{}}) }}) }},
 }};
 const ctx = {{ waitUntil(p) {{ p.catch(() => {{}}); }} }};

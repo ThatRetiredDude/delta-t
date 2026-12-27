@@ -147,8 +147,8 @@ class TestV034SSVCConformance(unittest.TestCase):
             ("EPSS 0.20 -> poc under Deployer (small+no-auto+low -> DEFER)", dict(cwe="CWE-79", cvss=cvss_low_xss, exposure="airgapped", mission_tier="sandbox", epss=0.20, ssvc_role="deployer"), "DEFER", {"exploitation": "poc", "exposure": "small", "automatable": "no"}),
             ("Coordinator KEV + hvasset -> ACT", dict(cwe="CWE-89", cvss=cvss_rce, exposure="internet", mission_tier="hvasset", in_kev=True, ssvc_role="coordinator"), "ACT", {"tree_id": "cisa_coordinator_2_0_3"}),
             ("Coordinator low XSS + sandbox -> TRACK", dict(cwe="CWE-79", cvss=cvss_low_xss, exposure="internet", mission_tier="sandbox", ssvc_role="coordinator"), "TRACK", {"technical_impact": "partial", "mission_wellbeing": "low"}),
-            # 23-24: Deprecated deployer-legacy compat & explicit audit trail presence
-            ("deployer-legacy preserves 0.3.x 36-row table", dict(cwe="CWE-89", cvss=cvss_rce, exposure="internet", mission_tier="prod", has_poc=True, ssvc_role="deployer-legacy"), "ATTEND", {"tree_id": "legacy_deployer_0_3_x_deprecated", "deprecated": True}),
+            # 23-24: Additional Deployer active & coordinator worked examples
+            ("deployer active + controlled + no-auto + low -> SCHEDULED", dict(cwe="CWE-89", cvss=cvss_rce, exposure="internal", mission_tier="prod", in_kev=True, ssvc_role="deployer"), "SCHEDULED", {"exposure": "controlled", "automatable": "no", "human_impact": "low"}),
             ("deployer active + small + no-auto + high -> OUT-OF-CYCLE", dict(cwe="CWE-78", cvss=cvss_v4_no_auto, exposure="airgapped", mission_tier="hvasset", safety_impact="critical", in_kev=True, ssvc_role="deployer"), "OUT-OF-CYCLE", {"exposure": "small", "automatable": "no", "human_impact": "high"}),
         ]
         self.assertEqual(len(cases), 24)
@@ -204,18 +204,15 @@ class TestV034SSVCConformance(unittest.TestCase):
                 ])
             self.assertEqual(rc, 0)
 
-            # deployer-legacy must emit explicit deprecation warning on stderr
-            buf_out, buf_err = io.StringIO(), io.StringIO()
-            with redirect_stdout(buf_out), redirect_stderr(buf_err):
-                rc = cli_main([
-                    "assess", "--repo", td, "--offline",
-                    "--cwe", "CWE-89",
-                    "--cvss", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-                    "--ssvc-role", "deployer-legacy", "--format", "json",
-                ])
-            self.assertEqual(rc, 0)
-            self.assertIn("deprecated", buf_err.getvalue().lower())
-            self.assertIn("0.4.0", buf_err.getvalue())
+            # Removed 0.3.x deployer-legacy role is rejected cleanly in 0.4.0
+            with self.assertRaises(ValueError):
+                assess_vulnerability(
+                    repo_target=td,
+                    cwe="CWE-89",
+                    cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                    ssvc_role="deployer-legacy",
+                    offline=True,
+                )
 
     def test_sync_engine_data_check_passes_with_zero_drift(self) -> None:
         proc = subprocess.run(

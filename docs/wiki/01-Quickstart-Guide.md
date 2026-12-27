@@ -27,13 +27,13 @@ delta-t --version
 **macOS, Linux & Windows (`uv` / `pipx` / `pip` from GitHub Release — no `git` required):**
 ```bash
 # Isolated install with uv (creates native `delta-t` / `delta-t.exe` shim):
-uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl
+uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
 
 # Or with pipx:
-pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl
+pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
 
 # Or directly with pip:
-python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.5/delta_t-0.3.5-py3-none-any.whl
+python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.0/delta_t-0.4.0-py3-none-any.whl
 ```
 
 **From Source (Contributors / `dev` Branch):**
@@ -64,10 +64,10 @@ delta-t assess \
 ```
 
 What you get back immediately:
-- **$\Delta t = \tau_A - \tau_D$** signed clock margin (e.g. `+15m` or `-44h`) + `[Δt_p10 .. Δt_p90]` uncertainty interval
+- **$\Delta t = \tau_A - \tau_D$** signed clock margin (e.g. `+15m` or `-44h`) + deterministic `tempo_band` sensitivity band (`T_A` vs. `MT`)
 - **$\rho = \tau_A / \tau_D$** OODA dominance ratio (`INSIDE`, `CONTESTED`, or `BEHIND`)
-- **Full `CARVER-V/MT` vector** (`CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:4`)
-- **Official 4-Factor CISA SSVC Decision** (`TRACK`, `TRACK*`, `ATTEND`, or `ACT`)
+- **Full `CARVER-V/MT` vector** (`CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:4`) + 5-tier `mt_evidence_level`
+- **Authentic Vendored SSVC Decision** (`coordinator`: `TRACK`/`TRACK*`/`ATTEND`/`ACT`; `deployer`: `DEFER`/`SCHEDULED`/`OUT-OF-CYCLE`/`IMMEDIATE`)
 - **Recommended 80% Containment Guardrail** matched to the CWE and verified repo primitives
 - **Line-by-Line Audit Trail** showing every deterministic rule ID that fired
 

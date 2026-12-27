@@ -8,11 +8,11 @@ Model Provenance & Assumptions (explicitly disclosed):
     Across all discrete (A, V, Rz) and override states, the model produces 18 distinct τ_A values
     and 86 distinct Δt values — an ordinal operational tempo index rendered in time units, not
     stopwatch-precision exploitation prediction.
-  - tempo_band_min/max (deprecated 0.3.x aliases: delta_t_p10/p90) are deterministic telemetry-
-    completeness sensitivity spreads (±25% / ±40% / ±60%), NOT statistically calibrated percentiles.
-  - p_exploitation_activity_14d_* (deprecated 0.3.x aliases: p_breach_14d_*) converts FIRST.org
-    EPSS via constant-hazard λ_A = -ln(1 - EPSS) / 30d. EPSS estimates population-level observed
-    exploitation activity, NOT asset-specific successful breach probability.
+  - tempo_band_min/max are deterministic telemetry-completeness sensitivity spreads
+    (±25% / ±40% / ±60%), NOT statistically calibrated percentiles.
+  - p_exploitation_activity_14d_* converts FIRST.org EPSS via constant-hazard
+    λ_A = -ln(1 - EPSS) / 30d. EPSS estimates population-level observed exploitation
+    activity, NOT asset-specific successful breach probability.
   - Precedence: SSVC is the single primary remediation action; pre_exploit_tempo_deficit is a
     secondary Readiness Advisory (never contradicting the primary SSVC SLA).
 """
@@ -33,6 +33,15 @@ MT_TAU_D_MINUTES: Dict[int, int] = {
     2: 14400,   # 10d (1-2wk) heavy dependency / multi-service refactor
     1: 43200,   # 30d+ architectural / protocol / firmware redesign
 }
+
+# 5-tier Mitigation Tempo evidence hierarchy (v0.4.0)
+MT_EVIDENCE_LEVELS: Tuple[str, ...] = (
+    "static",
+    "configured",
+    "tested",
+    "operational-measured",
+    "effectiveness-verified",
+)
 
 # Matching log-time ladder for Adversary tempo T_A in [1.0, 5.0] -> τ_A in minutes
 _ADVERSARY_LADDER: Tuple[Tuple[float, float], ...] = (
@@ -227,21 +236,9 @@ CERTCC_DEPLOYER_TABLE: Dict[Tuple[str, str, str, str], str] = {
 }
 
 
-# DEPRECATED 0.3.x legacy custom 36-row table (removed in 0.4.0); kept ONLY for --ssvc-role deployer-legacy
-CISA_SSVC_DEPLOYER_LEGACY_TABLE: Dict[Tuple[str, str, str, str], str] = {
-    **CISA_SSVC_TABLE,
-    ("poc", "yes", "total", "medium"): "ATTEND",
-    ("poc", "yes", "total", "high"): "ACT",
-    ("active", "no", "partial", "medium"): "ATTEND",
-    ("active", "no", "total", "medium"): "ACT",
-}
-# Backwards-compatible Python import alias for 0.3.x callers
-CISA_SSVC_DEPLOYER_TABLE = CISA_SSVC_DEPLOYER_LEGACY_TABLE
-
 SSVC_ROLE_TREES: Dict[str, Tuple[str, Dict[Tuple[str, str, str, str], str]]] = {
     "coordinator": ("cisa_coordinator_2_0_3", CISA_SSVC_TABLE),
     "deployer": ("certcc_deployer_1_0_0", CERTCC_DEPLOYER_TABLE),
-    "deployer-legacy": ("legacy_deployer_0_3_x_deprecated", CISA_SSVC_DEPLOYER_LEGACY_TABLE),
 }
 
 # Cross-role --fail-on / ranking compatibility mapping (SPEC.md §6)
@@ -305,7 +302,7 @@ class SSVCInputs:
     automatable: str        # "yes" | "no"
     technical_impact: str = "partial"   # Coordinator: "total" | "partial"
     mission_wellbeing: str = "medium"   # Coordinator: "high" | "medium" | "low"
-    role: str = "coordinator"           # "coordinator" | "deployer" | "deployer-legacy"
+    role: str = "coordinator"           # "coordinator" | "deployer"
     # Authentic CERT/CC Deployer v1.0.0 inputs (Exposure + Human Impact composite)
     exposure: Optional[str] = None          # "small" | "controlled" | "open"
     safety_impact: Optional[str] = None     # "negligible" | "marginal" | "critical" | "catastrophic"
@@ -331,7 +328,7 @@ class SSVCInputs:
         """Evaluate official SSVC Decision Tree -> ACT/ATTEND/TRACK*/TRACK (coordinator) or IMMEDIATE/OUT-OF-CYCLE/SCHEDULED/DEFER (deployer)."""
         if self.role not in SSVC_ROLE_TREES:
             raise ValueError(
-                f"Invalid SSVC role {self.role!r}; expected 'coordinator', 'deployer', or 'deployer-legacy'"
+                f"Invalid SSVC role {self.role!r}; expected 'coordinator' or 'deployer'"
             )
         _, table = SSVC_ROLE_TREES[self.role]
         if self.role == "deployer":
@@ -346,7 +343,7 @@ class SSVCInputs:
     def to_dict(self) -> Dict[str, Any]:
         if self.role not in SSVC_ROLE_TREES:
             raise ValueError(
-                f"Invalid SSVC role {self.role!r}; expected 'coordinator', 'deployer', or 'deployer-legacy'"
+                f"Invalid SSVC role {self.role!r}; expected 'coordinator' or 'deployer'"
             )
         tree_id, _ = SSVC_ROLE_TREES[self.role]
         dec = self.evaluate()
@@ -365,7 +362,7 @@ class SSVCInputs:
                 "decision": dec,
                 "coordinator_equivalent": SSVC_COORDINATOR_EQUIVALENT[dec],
             }
-        out: Dict[str, Any] = {
+        return {
             "role": self.role,
             "tree_id": tree_id,
             "exploitation": self.exploitation,
@@ -374,9 +371,6 @@ class SSVCInputs:
             "mission_wellbeing": self.mission_wellbeing,
             "decision": dec,
         }
-        if self.role == "deployer-legacy":
-            out["deprecated"] = True
-        return out
 
 
 @dataclass(frozen=True)
@@ -391,70 +385,34 @@ class OODATempoMetrics:
     eta: float                             # Guardrail efficiency assumption (default 0.80)
     status: str                            # INSIDE | CONTESTED | BEHIND
     summary: str
-    # Deterministic telemetry-completeness sensitivity bounds (0.3.x aliases: delta_t_p10/p90)
-    delta_t_p10_minutes: float = 0.0       # Pessimistic sensitivity bound (fast attacker / slow defender)
-    delta_t_p90_minutes: float = 0.0       # Optimistic sensitivity bound (slow attacker / fast defender)
+    # Deterministic telemetry-completeness sensitivity bounds (not calibrated statistical percentiles)
+    tempo_band_min_minutes: float = 0.0
+    tempo_band_max_minutes: float = 0.0
     telemetry_confidence: str = "high"     # high | medium | low
     kev_ransomware: bool = False
     adversary_tempo_index: float = 0.0     # Underlying ordinal T_A = mean(A, V, Rz) in [1.0, 5.0]
-    # Constant-hazard EPSS exploitation-activity fields (0.3.x aliases: p_breach_*)
+    # Constant-hazard FIRST EPSS population exploitation-activity prior (not asset-specific breach probability)
     lambda_per_day: Optional[float] = None
-    p_breach_14d_unmitigated: Optional[float] = None
-    p_breach_pre_guardrail: Optional[float] = None
-    p_breach_14d_guarded: Optional[float] = None
-    relative_14d_risk_reduction: Optional[float] = None
-
-    @property
-    def tempo_band_min_minutes(self) -> float:
-        return self.delta_t_p10_minutes
-
-    @property
-    def tempo_band_max_minutes(self) -> float:
-        return self.delta_t_p90_minutes
+    p_exploitation_activity_14d_unmitigated: Optional[float] = None
+    p_exploitation_activity_pre_guardrail: Optional[float] = None
+    p_exploitation_activity_14d_guarded: Optional[float] = None
+    modeled_14d_exposure_reduction: Optional[float] = None
 
     @property
     def tempo_band_min_human(self) -> str:
-        return format_duration_signed(self.delta_t_p10_minutes)
+        return format_duration_signed(self.tempo_band_min_minutes)
 
     @property
     def tempo_band_max_human(self) -> str:
-        return format_duration_signed(self.delta_t_p90_minutes)
+        return format_duration_signed(self.tempo_band_max_minutes)
 
     @property
     def tempo_band_human(self) -> str:
         return f"[{self.tempo_band_min_human} .. {self.tempo_band_max_human}]"
 
     @property
-    def p_exploitation_activity_14d_unmitigated(self) -> Optional[float]:
-        return self.p_breach_14d_unmitigated
-
-    @property
-    def p_exploitation_activity_pre_guardrail(self) -> Optional[float]:
-        return self.p_breach_pre_guardrail
-
-    @property
-    def p_exploitation_activity_14d_guarded(self) -> Optional[float]:
-        return self.p_breach_14d_guarded
-
-    @property
-    def modeled_14d_exposure_reduction(self) -> Optional[float]:
-        return self.relative_14d_risk_reduction
-
-    @property
     def delta_t_human(self) -> str:
         return format_duration_signed(self.delta_t_minutes)
-
-    @property
-    def delta_t_p10_human(self) -> str:
-        return self.tempo_band_min_human
-
-    @property
-    def delta_t_p90_human(self) -> str:
-        return self.tempo_band_max_human
-
-    @property
-    def delta_t_ci_human(self) -> str:
-        return self.tempo_band_human
 
     @property
     def tau_d_human(self) -> str:
@@ -478,10 +436,6 @@ class OODATempoMetrics:
             "tempo_band_min_minutes": band_min,
             "tempo_band_max_minutes": band_max,
             "tempo_band_human": self.tempo_band_human,
-            # Deprecated 0.3.x compatibility aliases (removed in 0.4.0)
-            "delta_t_p10_minutes": band_min,
-            "delta_t_p90_minutes": band_max,
-            "delta_t_ci_human": self.tempo_band_human,
             "telemetry_confidence": self.telemetry_confidence,
             "kev_ransomware": self.kev_ransomware,
             "rho": round(self.rho, 3),
@@ -490,11 +444,11 @@ class OODATempoMetrics:
             "status": self.status,
             "summary": self.summary,
         }
-        if self.p_breach_14d_unmitigated is not None:
-            p_unmit = round(self.p_breach_14d_unmitigated, 5)
-            p_pre = round(self.p_breach_pre_guardrail or 0.0, 5)
-            p_guard = round(self.p_breach_14d_guarded or 0.0, 5)
-            rel_red = round(self.relative_14d_risk_reduction or 0.0, 4)
+        if self.p_exploitation_activity_14d_unmitigated is not None:
+            p_unmit = round(self.p_exploitation_activity_14d_unmitigated, 5)
+            p_pre = round(self.p_exploitation_activity_pre_guardrail or 0.0, 5)
+            p_guard = round(self.p_exploitation_activity_14d_guarded or 0.0, 5)
+            rel_red = round(self.modeled_14d_exposure_reduction or 0.0, 4)
             out["survival"] = {
                 "lambda_per_day": round(self.lambda_per_day, 6) if self.lambda_per_day is not None else None,
                 "p_exploitation_activity_14d_unmitigated": p_unmit,
@@ -502,11 +456,6 @@ class OODATempoMetrics:
                 "p_exploitation_activity_14d_guarded": p_guard,
                 "modeled_14d_exposure_reduction": rel_red,
                 "assumption_note": "Constant-hazard FIRST EPSS population-level exploitation-activity prior; not an asset-specific breach probability.",
-                # Deprecated 0.3.x compatibility aliases (removed in 0.4.0)
-                "p_breach_14d_unmitigated": p_unmit,
-                "p_breach_pre_guardrail": p_pre,
-                "p_breach_14d_guarded": p_guard,
-                "relative_14d_risk_reduction": rel_red,
             }
         return out
 
@@ -617,8 +566,8 @@ def compute_ooda_metrics(
     delta_t = tau_a - tau_d
     conf_norm = (telemetry_confidence or "high").lower()
     spread = _CONFIDENCE_SPREAD.get(conf_norm, 0.40)
-    delta_t_p10 = (tau_a * (1.0 - spread)) - (tau_d * (1.0 + spread))
-    delta_t_p90 = (tau_a * (1.0 + spread)) - (tau_d * max(0.20, 1.0 - spread))
+    band_min = (tau_a * (1.0 - spread)) - (tau_d * (1.0 + spread))
+    band_max = (tau_a * (1.0 + spread)) - (tau_d * max(0.20, 1.0 - spread))
     rho = tau_a / tau_d
     log10_rho = math.log10(max(rho, 1e-6))
 
@@ -680,35 +629,40 @@ def compute_ooda_metrics(
         eta=eta,
         status=status,
         summary=summary,
-        delta_t_p10_minutes=delta_t_p10,
-        delta_t_p90_minutes=delta_t_p90,
+        tempo_band_min_minutes=band_min,
+        tempo_band_max_minutes=band_max,
         telemetry_confidence=conf_norm if conf_norm in _CONFIDENCE_SPREAD else "medium",
         kev_ransomware=bool(kev_ransomware),
         adversary_tempo_index=t_a_index,
         lambda_per_day=lambda_per_day,
-        p_breach_14d_unmitigated=p_14d,
-        p_breach_pre_guardrail=p_pre,
-        p_breach_14d_guarded=p_guarded,
-        relative_14d_risk_reduction=rel_red,
+        p_exploitation_activity_14d_unmitigated=p_14d,
+        p_exploitation_activity_pre_guardrail=p_pre,
+        p_exploitation_activity_14d_guarded=p_guarded,
+        modeled_14d_exposure_reduction=rel_red,
     )
 
 
 @dataclass
 class MitigationTempo:
-    """Standalone Mitigation Tempo (MT) overlay compatible with CVSS 3.0/3.1/4.0, EPSS, and CISA SSVC."""
+    """Standalone Mitigation Tempo (MT) overlay compatible with CVSS 3.0/3.1/4.0, EPSS, and SSVC."""
 
     score: int                       # 1..5 (5 = fastest 80% mitigation)
-    est_80pct_minutes: int           # τ_D: Estimated minutes to ship an 80% containment guardrail
+    est_80pct_minutes: float         # τ_D: Estimated/measured minutes to ship containment guardrail
     guardrail_type: str              # e.g. "autonomous-guardrail", "rapid-ci-hotfix", "standard-patch"
     recommended_80pct_action: str
     matched_guardrails: Tuple[str, ...] = ()
     eta: float = 0.80
+    evidence_level: str = "static"   # static | configured | tested | operational-measured | effectiveness-verified
 
     def __post_init__(self) -> None:
         if not (1 <= self.score <= 5):
             raise ValueError(f"MitigationTempo score must be 1..5, got {self.score}")
-        if self.est_80pct_minutes <= 0:
-            raise ValueError(f"est_80pct_minutes must be > 0, got {self.est_80pct_minutes}")
+        if not (math.isfinite(float(self.est_80pct_minutes)) and float(self.est_80pct_minutes) > 0):
+            raise ValueError(f"est_80pct_minutes must be finite and > 0, got {self.est_80pct_minutes}")
+        if self.evidence_level not in MT_EVIDENCE_LEVELS:
+            raise ValueError(
+                f"Invalid evidence_level {self.evidence_level!r}; expected one of {', '.join(MT_EVIDENCE_LEVELS)}"
+            )
 
     @property
     def vector_token(self) -> str:

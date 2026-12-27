@@ -100,7 +100,7 @@ inputs:
     required: false
     default: "false"
   ssvc-role:
-    description: "SSVC stakeholder role: coordinator (CISA v2.0.3) | deployer (CERT/CC 72-row v1.0.0) | deployer-legacy (deprecated 0.3.x)."
+    description: "SSVC stakeholder role: coordinator (CISA v2.0.3) | deployer (CERT/CC 72-row v1.0.0)."
     required: false
     default: "coordinator"
   sarif-file:
