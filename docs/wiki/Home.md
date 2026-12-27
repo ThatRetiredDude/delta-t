@@ -23,7 +23,7 @@
    - [2.4 The 7 Axes of `CARVER-V/MT` (`C`, `A`, `R`, `V`, `E`, `Rz`, `MT`)](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
    - [2.5 Multi-Language AST Code Inspection & Anti-Gaming Invariants](02-Math-and-CARVER-V-Engine.md#25-multi-language-ast-code-inspection--anti-gaming-invariants)
    - [2.6 CVSS v3.0 / v3.1 / v4.0 (`EQ1–EQ6`) & Numeric `CBS` Modes](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
-   - [2.7 207-CWE Guardrail Feasibility Catalog & 254 Bugcrowd VRT Mappings](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--254-bugcrowd-vrt-mappings)
+   - [2.7 207-CWE Guardrail Feasibility Catalog & 32 Bugcrowd VRT CLI Presets](02-Math-and-CARVER-V-Engine.md#27-207-cwe-guardrail-feasibility-catalog--32-bugcrowd-vrt-cli-presets)
    - [2.8 Official 36-Row 4-Factor CISA SSVC Decision Tree](02-Math-and-CARVER-V-Engine.md#28-official-36-row-4-factor-cisa-ssvc-decision-tree)
 3. **[03 — Δt Fusion Center & BYO-API LLM Chain Verifier](03-Fusion-Center-and-BYO-LLM.md)**
    - [3.1 Why Single-Finding Triage Misses Compound Chains](03-Fusion-Center-and-BYO-LLM.md#31-why-single-finding-triage-misses-compound-chains)
@@ -96,8 +96,8 @@ flowchart LR
 
 ## Empirical Validation Summary (`1999–2026`)
 
-- **`428,094` historical CVEs & Bugcrowd VRT classes (`856,188` dual-posture assessments)** scored across 28 years of vulnerability history (`61,228` CVSS v4.0, `251,550` CVSS v3.1, `43,084` CVSS v3.0, `71,978` CVSS v2.0 `CBS`, and `254` VRT leaves) at `62,359` assessments/sec with **`0` crashes**.
-- **`99.26%` network CISA KEV recall** (vs. `38.95%` for legacy `CVSS >= 9.0` thresholds).
-- **`99.97%` non-safety high-CVSS / low-EPSS noise compression** across `117,460` unexploited `CVSS >= 7.0` findings.
+- **`428,094` historical CVEs & Bugcrowd VRT leaves (`856,188` dual-posture assessments)** indexed on `deltat.dev` across 28 years (`61,228` CVSS v4.0, `251,550` CVSS v3.1, `43,084` CVSS v3.0, `71,978` CVSS v2.0 `CBS`, and `254` VRT leaves), plus **`451,790`** 2017–2026 census evaluations (`0` parser crashes) and a **`193,457`-CVE `2024-01-01` cutoff-strict prospective temporal split** (zero threat-intel leakage).
+- **Transparent Ablated & Temporal Benchmarks:** See [`benchmarks/README.md`](../../benchmarks/README.md) for side-by-side *With Live Threat Intel* vs. *Structural-Only Ablation* (`--ablate-intel`) and equal-alert-volume `2024-01-01` temporal results.
+- **Exact Standards Parity:** `36/36` official CISA SSVC Coordinator v2.0.3 cells and exact FIRST.org CVSS v3.0/v3.1/v4.0 MacroVector scoring.
 - **`99.28%` metric-aligned `CVSS v3.1 ↔ v4.0` SSVC parity** across `31,167` dual-scored pairs.
 - Explore the live searchable historical ledger: https://deltat.dev

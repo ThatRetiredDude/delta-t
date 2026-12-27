@@ -129,12 +129,23 @@ export function renderDocsPage(origin) {
       <div class="docs-body">
         <article class="card doc-card" id="install">
           <h2>1. Installation (Zero External Dependencies)</h2>
-          <p><code>delta-t</code> uses pure Python <code>&gt;= 3.10</code> standard library only — zero third-party packages, zero compiled C extensions, and zero default outbound telemetry.</p>
+          <p><code>delta-t</code> uses pure Python <code>&gt;= 3.10</code> standard library only — zero third-party packages, zero compiled C extensions, and zero default outbound telemetry. Both <code>delta-t</code> and legacy <code>carver-v</code> commands are installed.</p>
           <div class="code-block">
-            <div class="code-head"><span>Install CLI (exposes both delta-t and legacy carver-v)</span><button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button></div>
+            <div class="code-head"><span>macOS &amp; Linux — Homebrew (Recommended)</span><button class="copy-btn" type="button" data-copy-target="doc-install-brew">Copy</button></div>
+            <pre class="code-pre"><code id="doc-install-brew">brew install ThatRetiredDude/tap/delta-t
+delta-t --version</code></pre>
+          </div>
+          <div class="code-block" style="margin-top:12px;">
+            <div class="code-head"><span>macOS, Linux &amp; Windows — uv / pipx / pip (GitHub Release Wheel)</span><button class="copy-btn" type="button" data-copy-target="doc-install-wheel">Copy</button></div>
+            <pre class="code-pre"><code id="doc-install-wheel">uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl
+# Or: pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl
+# Or: python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.3.2/delta_t-0.3.2-py3-none-any.whl</code></pre>
+          </div>
+          <div class="code-block" style="margin-top:12px;">
+            <div class="code-head"><span>From Source (Contributors / dev Branch)</span><button class="copy-btn" type="button" data-copy-target="doc-install">Copy</button></div>
             <pre class="code-pre"><code id="doc-install">git clone https://github.com/ThatRetiredDude/delta-t.git
 cd delta-t
-pip install -e .
+python -m pip install -e .
 delta-t --version</code></pre>
           </div>
         </article>

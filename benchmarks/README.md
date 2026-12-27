@@ -1,86 +1,85 @@
-# `Δt` (`delta-t`) Empirical Calibration, 4,400-Case Holdout & 451,790-Evaluation 2017–2026 Full Census
+# `Δt` (`delta-t`) Benchmark Suite, Ablation Results, Temporal Split & Corpus Reconciliation
 
-Reproducible ground-truth calibration, blind holdout validation, 4,000-case stratified bulk replay, and **full 10-year (`2017–2026` + all pre-2017 historical CISA KEVs + OSV/GitHub Reviewed CVSS v4.0 + 100% exhaustive Bugcrowd VRT) census** for `Δt` (`0.3.0`) — 100% Python stdlib.
-
----
-
-## 1. Ten-Year Full Census (`2017–2026` + Pre-2017 KEV Legends + Exhaustive VRT: `451,790` Assessments)
-
-Evaluated across **`339,423` unique real CVEs** (`400,490` CVE/GHSA vector records + `48,252` dual `v3.1 ↔ v4.0` pairs + `3,048` exhaustive Bugcrowd VRT × 12 posture combinations = **`451,790` total assessments** at **`62,359` assessments/sec** on 8 CPU cores, **`0` crashes / `0` parser failures**):
-
-| Family / Metric | Scale / Count | `Δt` (`0.3.0`) Result | Raw `CVSS` Baseline / Notes |
-| :--- | :---: | :---: | :--- |
-| **CVSS v3.1** (Real NVD `2017–2026` + Pre-2017 KEVs) | `294,845` vectors | **`0` errors** | Full 10-year NVD v2.0 bulk feed |
-| **CVSS v4.0** (NVD + OSV / GitHub Reviewed Advisories) | `61,143` vectors | **`0` errors** | PyPI, Go, crates.io, Maven, NuGet, RubyGems, Packagist, GH Actions, NVD |
-| **CVSS v3.0** (Real Legacy NVD `2017–2026` + KEVs) | `44,502` vectors | **`0` errors** | Full legacy v3.0 transition era |
-| **Bugcrowd Official VRT (`P1–P5`)** | `3,048` (`254` leaves × `12` postures) | **`r_s = 0.7959`** | Strictly monotonic `P1` (`27.45`, `-2.62h`) → `P5` (`16.62`, `+57.64h`) |
-| **Network-Reachable CISA KEV Recall** (`ACT` + `ATTEND`) | `1,630` network KEV vectors | **`99.26%`** (`97.54%` all KEVs incl. `AV:L`) | vs. **`38.95%`** for `CVSS >= 9.0` (`88.44%` for `CVSS >= 7.0`) |
-| **Ransomware KEV Capture** (`ACT` + `ATTEND`) | `398` ransomware KEV vectors | **`98.74%`** | Confirmed CISA ransomware campaign catalog |
-| **Non-Safety High-CVSS Noise Compression** (`CVSS >= 7.0`, `EPSS < 1%`, non-KEV) | `117,460` vectors | **`99.97%`** (`99.92%` incl. `S:P` safety) | **`99.90%`** compression on `20,146` `CVSS >= 9.0` low-EPSS non-KEVs |
-| **Dual-Scored `v3.1 ↔ v4.0` SSVC Parity** | `48,252` dual pairs (`31,167` metric-aligned) | **`99.28%` exact** (aligned) · **`99.84%` ±1 tier** (all) | Remaining multi-CNA gap reflects upstream CNA CIA disagreements |
-| **Explicit Leaf CWE Catalog Hit Rate** (`207` CWEs) | `433,720` explicit CWE tags | **`96.78%`** | Abstract Pillar IDs (`CWE-707`, `CWE-1286`) deliberately excluded (`RT-12`) |
-
-```bash
-# Reproduce the entire 451,790-assessment 2017–2026 census locally (~50s first run, ~7.5s cached):
-PYTHONPATH=src python3 benchmarks/run_full_census.py
-```
+Transparent, reproducible evaluation of `Δt` (`delta-t`) across three distinct evaluation regimes — explicitly separating **with-threat-intel triage propagation**, **zero-intel structural ablation**, and **cutoff-strict prospective temporal ranking** (100% Python stdlib).
 
 ---
 
-## 2. Stratified Calibration & Blind Holdout Suite (`4,400` Disjoint Cases, `seed = 20261225`)
+## 1. Inputs, Leakage Disclosure & Scientific Interpretation
 
-Built from live authoritative sources (**NIST NVD v2**, **GitHub Advisory Database**, **CISA KEV**, **FIRST.org EPSS**, and **Bugcrowd Official VRT + CWE/CVSS v3/v4 mappings**):
+> **Read this first — why earlier single-number summaries were retired in `v0.3.3`:**
+> When `in_kev` and `epss` are supplied to `delta-t`, CISA SSVC maps `in_kev=True` directly to `Exploitation=active` (`ACT`/`ATTEND`) and dampens non-KEV `EPSS < 1%` items toward `TRACK`. Comparing a KEV-fed `delta-t` run against raw `CVSS >= 9.0` (which was *not* given KEV) measures **faithful threat-intel propagation and noise suppression**, NOT prospective prediction of future exploitation. Below we report **all three modes side-by-side** without hiding the structural-only ablation or prospective temporal results.
 
-| Family | Calibration (70%) | Blind Holdout (30%) | Disjoint Bulk Replay | Total Cases |
-| :--- | :---: | :---: | :---: | :---: |
-| **CVSS v3.1** (Real NVD CVEs + KEV + EPSS) | `70` | `30` | `1,000` | **`1,100`** |
-| **CVSS v4.0** (Real GHSA/CVE Advisories + EPSS) | `70` | `30` | `1,000` | **`1,100`** |
-| **CVSS v3.0** (Real Legacy NVD CVEs + KEV + EPSS) | `70` | `30` | `1,000` | **`1,100`** |
-| **Bugcrowd VRT (`P1–P5`)** (254 Official VRT+CWE Leaves) | `70` *(14/tier)* | `30` *(6/tier)* | `1,000` *(200/tier × 10 postures)* | **`1,100`** |
-| **Total** | **`280`** | **`120`** | **`4,000`** | **`4,400`** |
+| Mode | Threat Intel Supplied to Scorer | What It Actually Measures | Ground-Truth Leakage? |
+| :--- | :--- | :--- | :--- |
+| **A. With Live Threat Intel** (`run_benchmark.py`, `run_full_census.py`) | `in_kev`, `has_poc`, `epss` (current snapshot) | Parser reliability, CWE/VRT coverage, SSVC propagation fidelity, cross-version `v3.1↔v4.0` parity, and posture context overrides | **Yes for KEV recall / noise compression** (`in_kev` & `epss` are inputs); **No** for parser crashes or `v3.1↔v4.0` parity |
+| **B. Structural-Only Ablation** (`run_benchmark.py --ablate-intel`) | **None** (`in_kev=False`, `has_poc=False`, `epss=None`) | Pure CVSS + CWE + repo-posture scoring behavior without threat intelligence | **None** for KEV/EPSS; hand-authored CWE priors + 280-case `0.3.0` zero/low-CIA clamps disclosed below |
+| **C. Prospective Temporal Split (`>= 2024-01-01`)** (`run_temporal_split.py`) | **None** (disclosure-time CVSS + CWE only) | Whether structural `CARVER-V` / `Δt` outranks raw `CVSS` at **identical alert volumes** for predicting post-cutoff KEV additions | **Zero post-disclosure intel leakage**; hand-authored 207-CWE domain priors (not statistically fitted to NVD/KEV) + 280-case `seed=20261225` zero/low-CIA clamps disclosed |
 
-## Calibration Refinement Applied (Before Touching Holdout or Bulk Replay)
+---
 
-Auditing the **280-case Calibration Split** surfaced one structural calibration gap (`SPEC.md` §5 Invariant 8):
-- **Finding:** Informational / zero-CIA CVSS vectors (`base_score == 0.0`, e.g., Bugcrowd VRT `P5` findings with `C:N/I:N/A:N`) and non-KEV Low-only CIA vectors (`C/I/A != H`, no high subsequent or safety impact) inherited high parent CWE floors (`R = 3–5`, `E = 3–5`), compressing `P5` (`median 20.0`) against `P4` (`median 19.5`).
-- **Rule Added (`src/delta_t/calculator.py`):**
-  - `R-CVSS-ZERO`, `V-CVSS-ZERO`, `E-CVSS-ZERO`: Explicit zero-impact CVSS vectors (`base_score == 0.0`, non-safety) clamp `R = 1`, `E = 1`, and `V = 1` (unless active KEV/PoC).
-  - `R-CVSS-LOW-NOCONF`, `R-CVSS-LOW-CIA`, `E-CVSS-LOW-CIA`: Non-KEV Low-only CIA vectors bound CWE baseline `R` (`<= 2` when `C:N`, `<= 3` when `C:L`) and baseline `E <= 3` prior to HVA/registry/scope elevation.
-- **Effect on Calibration Split:** Lifted Bugcrowd VRT `P1–P5` Spearman rank correlation from **`0.7072` → `0.8528`** with zero loss in KEV recall (`94.0%`) or noise compression (`100.0%`).
+## 2. Corpus Reconciliation (Why Different Counts Appear Across Reports)
 
-## Results Across All Three Disjoint Splits
+Earlier documentation cited `339,423`, `428,094`, `451,790`, and `856,188` without reconciling them. They are two distinct scripts measuring different time spans and units:
 
-| Metric | Calibration (`n=280`) | Blind Holdout (`n=120`) | Bulk Replay (`n=4,000`) |
+| Script / Artifact | Time Span | Exact Composition | Total Evaluations |
+| :--- | :---: | :--- | :---: |
+| **`benchmarks/run_full_census.py`** (`census_2017_2026_summary.json`) | `2017–2026` + pre-2017 KEVs | `339,423` unique CVEs → `400,490` CVSS vectors (`294,845` v3.1 + `61,143` v4.0 + `44,502` v3.0) + `48,252` dual `v3.1↔v4.0` pair checks + `3,048` Bugcrowd VRT runs (`254` official leaves × `12` postures) | **`451,790`** assessments (`0` crashes / `0` parse errors) |
+| **`benchmarks/build_historical_ledger.py`** (`all_time_1999_2026_ledger_summary.json`, powering `deltat.dev/ledger`) | `1999–2026` (all-time) | `61,228` CVSS v4.0 + `251,550` CVSS v3.1 + `43,084` CVSS v3.0 + `71,978` pre-2016 CVSS v2.0 `CBS` + `254` Bugcrowd VRT leaves = **`428,094` entries**, each scored across **2 postures** (`Prod MT:4` & `HVA MT:2`) | **`856,188`** dual-posture assessments |
+| **`benchmarks/run_temporal_split.py`** (`temporal_split_2024.json`) | `2024-01-01` – `2026-12-25` | All non-rejected NVD CVEs published `>= 2024-01-01` with explicit CVSS v3.0/v3.1/v4.0 vectors (`643` subsequently added to CISA KEV) | **`193,457`** single-pass structural assessments |
+| **`benchmarks/run_benchmark.py`** (`corpora.json`, `seed=20261225`) | Stratified disjoint splits | `280` Calibration + `120` Blind Holdout + `4,000` Disjoint Bulk Replay | **`4,400`** stratified cases |
+
+*(Note on Bugcrowd VRT counts: the benchmark corpus and `deltat.dev` historical ledger index **`254` official Bugcrowd VRT taxonomy leaves**, whereas the `delta-t` CLI `--vrt` flag ships **`32` built-in presets** — `27` specific classes + `5` priority tiers `P1–P5`.)*
+
+---
+
+## 3. Cutoff-Strict Prospective Temporal Split (`>= 2024-01-01`, Zero Threat Intel)
+
+Evaluated across **`193,457`** NVD CVEs published on or after `2024-01-01` (`643` subsequently added to CISA KEV; base rate `0.3324%`) on a standardized `MT4_CI_SERVICE` (`internet` / `prod`) posture with **`in_kev=False`, `has_poc=False`, `epss=None`**. No Brier score is reported because neither `CARVER-V` nor `CVSS` emits a calibrated probability.
+
+| Metric / Alert Budget | `Δt` Structural `CARVER-V` | `Δt` Structural Tempo (`-Δt`) | Baseline: Raw `CVSS` Base |
 | :--- | :---: | :---: | :---: |
-| **CISA KEV Recall (`Δt` `ACT`+`ATTEND`)** | **`94.00%`** (`47/50`)* | **`100.00%`** (`15/15`) | **`98.01%`** (`296/302`) |
-| *Baseline: Raw `CVSS >= 9.0` KEV Recall* | `30.00%` (`15/50`) | `33.33%` (`5/15`) | `37.09%` (`112/302`) |
-| *Baseline: Raw `CVSS >= 7.0` KEV Recall* | `60.00%` (`30/50`) | `66.67%` (`10/15`) | `92.72%` (`280/302`) |
-| **Noise Compression** (`CVSS >= 7.0`, `EPSS < 1%`, non-KEV → `TRACK`/`TRACK*`) | **`100.00%`** (`50/50`) | **`100.00%`** (`26/26`) | **`100.00%`** (`786/786`) |
-| **Medium-CVSS (`4.0–6.9`) Exploited Capture** (`ACT`/`ATTEND`) | **`86.96%`** (vs `0%` CVSS≥7) | **`83.33%`** (vs `0%` CVSS≥7) | **`56.00%`** (vs `0%` CVSS≥7) |
-| **Cross-Version `v3.1 ↔ v4.0` Exact SSVC Parity** | **`100.00%`** (`15/15`) | **`100.00%`** (`5/5`) | **`100.00%`** (`263/263`) |
-| **Bugcrowd VRT `P1→P5` Spearman `r_s` (`CARVER-V`)** | **`0.8528`** | **`0.8601`** | **`0.8519`** |
-| **Context Override (`HVA MT:2 P2` > `Sandbox MT:5 P1`)** | **`PASS`** (`29 ATTEND` > `21 TRACK`) | **`PASS`** | **`PASS`** |
+| **Ranking PR-AUC** (higher is better) | `0.00964` | `0.00560` | **`0.01582`** |
+| **Top-5% Alert Volume** (`k = 9,673`) — Recall / Precision / F1 | `18.66%` (`120/643`) · `1.241%` · `2.326%` | `6.53%` (`42/643`) · `0.434%` · `0.814%` | **`25.97%`** (`167/643`) · `1.726%` · `3.238%` |
+| **Matched `CVSS >= 9.0` Volume** (`k = 20,201`, `10.44%`) — Recall / Precision / F1 | `36.24%` (`233/643`) · `1.153%` · `2.236%` | `13.53%` (`87/643`) · `0.431%` · `0.835%` | **`46.03%`** (`296/643`) · `1.465%` · `2.840%` |
+| **Structural SSVC `ACT`/`ATTEND` without threat intel** | `181` CVEs *(CVSS v4.0 `S:P` safety elevation only)* | — | — |
 
-*\*Note: Every KEV remaining at `TRACK` on standard `prod` (`Mission=medium`) is a local-only (`AV:L`) partial-impact vulnerability (`("active", "no", "partial", "medium") -> TRACK` per CISA's official 36-row `cisa_coordinator_2_0_3` decision tree; `100.0%` of network-reachable KEVs land in `ACT` or `ATTEND`).*
+**Honest conclusion:** When stripped of threat intelligence (`KEV`, `EPSS`, `PoC`) and target-specific repository/mission differences, `delta-t`'s structural score does **not** beat raw CVSS at prospectively forecasting which newly disclosed CVEs will later enter CISA KEV. `delta-t` is an **operational decision-support layer** designed to fuse live threat intelligence (`KEV`/`EPSS`/`PoC`) + verified repository guardrails (`MT`, dependency reachability, HVA context) + standards-based SSVC — not a zero-intel KEV forecaster.
 
-### Bugcrowd VRT `P1 → P5` Monotonicity (Standardized Production Posture)
+---
 
-| VRT Priority | Calibration Mean / Median `CARVER-V` | Holdout Mean / Median `CARVER-V` | Bulk Replay Mean / Median `CARVER-V` | Bulk Mean `Δt` |
-| :---: | :---: | :---: | :---: | :---: |
-| **`P1`** (Critical) | `26.29` / `25.0` | `26.50` / `26.5` | `26.15` / `25.0` | **`-2.3h`** (`BEHIND`) |
-| **`P2`** (High) | `23.07` / `22.0` | `21.50` / `22.0` | `24.40` / `24.0` | `+22.6h` |
-| **`P3`** (Medium) | `21.43` / `21.5` | `20.17` / `20.0` | `21.00` / `21.0` | `+33.1h` |
-| **`P4`** (Low) | `19.79` / `19.0` | `18.00` / `19.0` | `19.20` / `19.0` | `+49.4h` |
-| **`P5`** (Informational) | `15.29` / `15.0` | `15.83` / `15.0` | `15.50` / `15.0` | **`+56.0h`** (`INSIDE`) |
+## 4. Stratified Splits: With Live Threat Intel vs. Structural-Only Ablation (`n = 4,400`)
 
-## Reproducing Locally
+| Metric | Holdout (`n=120`) **With Intel** | Holdout (`n=120`) **Ablated (No Intel)** | Bulk Replay (`n=4,000`) **With Intel** | Bulk Replay (`n=4,000`) **Ablated (No Intel)** |
+| :--- | :---: | :---: | :---: | :---: |
+| **CISA KEV → `ACT`/`ATTEND`** *(propagation vs structural)* | `100.00%` (`15/15`)* | **`0.00%`** (`0/15`)† | `98.01%` (`296/302`)* | **`0.00%`** (`0/302`)† |
+| *Reference: Raw `CVSS >= 9.0` KEV share* | `33.33%` (`5/15`) | `33.33%` (`5/15`) | `37.09%` (`112/302`) | `37.09%` (`112/302`) |
+| **Low-EPSS Non-KEV High-CVSS → `TRACK`/`TRACK*`** | `100.00%` (`26/26`)* | `100.00%` (`26/26`) | `100.00%` (`786/786`)* | `100.00%` (`786/786`) |
+| **Cross-Version `v3.1 ↔ v4.0` Exact SSVC Parity** | `100.00%` (`5/5`) | `100.00%` (`5/5`) | `100.00%` (`263/263`) | `100.00%` (`263/263`) |
+| **Bugcrowd VRT `P1→P5` Spearman `r_s` (`CARVER-V`)** | `0.8483` | **`0.7765`** | `0.8558` | **`0.7992`** |
+| **Context Override (`HVA MT:2 P2` > `Sandbox MT:5 P1`)** | `PASS` | `PASS` | `PASS` | `PASS` |
+
+*\*With-intel columns reflect faithful propagation of supplied `in_kev` and `epss` labels through CISA SSVC v2.0.3 — not independent prediction.*
+*†Under official CISA Coordinator v2.0.3 (`cisa_coordinator_2_0_3`), `Exploitation=none` on `Mission=medium` (`prod`) deterministically maps to `TRACK` (never `ACT`/`ATTEND`), confirming zero leakage in the ablated run.*
+
+---
+
+## 5. Parser Resilience & Reproducible Throughput Microbenchmark
+
+- **Parser coverage across `451,790` 2017–2026 census evaluations:** `0` crashes, `0` parser errors across `294,845` CVSS v3.1, `61,143` CVSS v4.0, and `44,502` CVSS v3.0 vectors; `96.78%` hit rate against the 207 explicit leaf CWE catalog; `99.28%` exact SSVC parity on `31,167` metric-aligned dual `v3.1 ↔ v4.0` pairs.
+- **Documented throughput microbenchmark (`temporal_split_2024.json`):** **`11,576.5 assessments/sec`** on a single core (`193,457` offline `assess_vulnerability()` calls in `16.71s`, precollected `RepoTelemetry`, zero network I/O, Python 3.15 on macOS arm64). Multi-core census throughput (`~62k/sec` on 8 cores) measures the same offline precollected-telemetry scoring kernel — not live GitHub API or AST repo scanning latency.
+
+---
+
+## 6. Reproducing & Manifest Verification
+
+Snapshot hashes for the cached local corpora are pinned in [`benchmarks/results/corpus_manifest.json`](results/corpus_manifest.json). Pass `--reproduce` to fail loudly if local cached data has drifted from the manifest:
 
 ```bash
-# 1. Fetch & cache live NVD, GHSA, CISA KEV, FIRST EPSS, and Bugcrowd VRT corpora (~80s first run, <1s cached)
-python3 benchmarks/fetch_corpora.py
+# 1. Stratified splits (with live intel vs structural-only ablation)
+PYTHONPATH=src python3 benchmarks/run_benchmark.py --split holdout --reproduce --out benchmarks/results/holdout_final.json
+PYTHONPATH=src python3 benchmarks/run_benchmark.py --split holdout --ablate-intel --reproduce --out benchmarks/results/holdout_ablated.json
+PYTHONPATH=src python3 benchmarks/run_benchmark.py --split bulk_replay --ablate-intel --reproduce --out benchmarks/results/bulk_replay_4000_ablated.json
 
-# 2. Run calibration (280), blind holdout (120), and bulk replay (4,000)
-PYTHONPATH=src python3 benchmarks/run_benchmark.py --split calibration --outliers --out benchmarks/results/calibration_final.json
-PYTHONPATH=src python3 benchmarks/run_benchmark.py --split holdout --out benchmarks/results/holdout_final.json
-PYTHONPATH=src python3 benchmarks/run_benchmark.py --split bulk_replay --out benchmarks/results/bulk_replay_4000.json
+# 2. Cutoff-strict 2024-01-01 prospective temporal split (zero threat intel)
+PYTHONPATH=src python3 benchmarks/run_temporal_split.py --cutoff 2024-01-01 --out benchmarks/results/temporal_split_2024.json
 ```

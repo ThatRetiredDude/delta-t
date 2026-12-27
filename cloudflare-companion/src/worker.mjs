@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 ThatRetiredDude
-// Δt (delta-t) 0.3.2 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
+// Δt (delta-t) 0.3.3 — Cloudflare Edge Companion (Observatory UI, D1 Intel Mirror, SVG Badges, Private R2 Vault & Telemetry)
 
 import {
   CVSS4_LEVELS,
@@ -625,25 +625,37 @@ function computeOodaEdge({ mt, a, v, rz, in_kev, kev_ransomware, has_poc, epss, 
       const p14 = 1 - Math.exp(-lamMin * 20160);
       const effMin = Math.min(tau_d, 20160) + 0.2 * Math.max(0, 20160 - tau_d);
       const pGuard = 1 - Math.exp(-lamMin * effMin);
+      const pUnmit = Number(p14.toFixed(5));
+      const pGuardVal = Number(pGuard.toFixed(5));
+      const relRed = p14 > 0 ? Number(((p14 - pGuard) / p14).toFixed(4)) : 0;
       survival = {
         lambda_per_day: Number((lamMin * 1440).toFixed(6)),
-        p_breach_14d_unmitigated: Number(p14.toFixed(5)),
-        p_breach_14d_guarded: Number(pGuard.toFixed(5)),
-        relative_14d_risk_reduction: p14 > 0 ? Number(((p14 - pGuard) / p14).toFixed(4)) : 0,
+        p_exploitation_activity_14d_unmitigated: pUnmit,
+        p_exploitation_activity_14d_guarded: pGuardVal,
+        modeled_14d_exposure_reduction: relRed,
+        assumption_note: "Constant-hazard FIRST EPSS population-level exploitation-activity prior; not an asset-specific breach probability.",
+        p_breach_14d_unmitigated: pUnmit,
+        p_breach_14d_guarded: pGuardVal,
+        relative_14d_risk_reduction: relRed,
       };
     }
   }
 
+  const bandHuman = `[${fmtSigned(p10)} .. ${fmtSigned(p90)}]`;
   return {
     tau_d_minutes: tau_d,
     tau_d_human: fmtDur(tau_d),
     tau_a_minutes: tau_a,
     tau_a_human: fmtDur(tau_a),
+    adversary_tempo_index: Number(((a + v + rz) / 3).toFixed(2)),
     delta_t_minutes: Number(delta_t.toFixed(1)),
     delta_t_human: fmtSigned(delta_t),
+    tempo_band_min_minutes: Number(p10.toFixed(1)),
+    tempo_band_max_minutes: Number(p90.toFixed(1)),
+    tempo_band_human: bandHuman,
     delta_t_p10_minutes: Number(p10.toFixed(1)),
     delta_t_p90_minutes: Number(p90.toFixed(1)),
-    delta_t_ci_human: `[${fmtSigned(p10)} .. ${fmtSigned(p90)}]`,
+    delta_t_ci_human: bandHuman,
     telemetry_confidence: confidence,
     kev_ransomware: Boolean(kev_ransomware),
     rho: Number(rho.toFixed(3)),
@@ -1019,7 +1031,7 @@ async function runEdgeAssessment(params, env) {
 
   return {
     schema_version: "carver-v/1.0-draft",
-    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.2" },
+    tool: { name: "delta-t-edge", version: env.APP_VERSION || "0.3.3" },
     target_repo: repo.full_name,
     advisory: intel ? {
       cve_id: params.cve ? String(params.cve).toUpperCase() : null,
@@ -1537,7 +1549,7 @@ export default {
         return Response.json({
           ok: true,
           service: "delta-t-edge",
-          version: env.APP_VERSION || "0.3.2",
+          version: env.APP_VERSION || "0.3.3",
           d1: {
             ledger_count: ledC?.c ?? 0,
             kev_count: kevC?.c ?? 0,

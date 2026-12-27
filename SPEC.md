@@ -1,9 +1,9 @@
-# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.3.2`)
+# Δt / CARVER-V/MT Specification (`v1.0-draft`, pre-release `0.3.3`)
 
 **Status:** Pre-Beta Draft Specification (`carver-v/1.0-draft`)
 **Author:** ThatRetiredDude
 **License:** Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
-**Reference Implementation:** `delta-t` (`0.3.2`, zero-dependency Python stdlib)
+**Reference Implementation:** `delta-t` (`0.3.3`, zero-dependency Python stdlib)
 **JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json)
 
 ---
@@ -76,9 +76,11 @@ For `delta-t manual --json` (where no CVSS input exists), `cvss_plus_mt_vector` 
 
 ---
 
-## 4. Unified Clock-Time & Survival-Analysis OODA Model
+## 4. Unified Ordinal Tempo & Constant-Hazard EPSS OODA Model
 
-All operational tempo math operates in calibrated **minutes** (zero mixing of ordinal scales with logarithmic time buckets).
+All operational tempo math operates in **minutes** mapped onto hand-authored ordinal anchors.
+
+> **Model Provenance & Non-Stopwatch Disclosure:** `MT_TAU_D_MINUTES` and `_ADVERSARY_LADDER` are **hand-authored ordinal operational anchors**, NOT empirically fitted distributions of real-world exploitation or remediation times. Across all discrete `(A, V, Rz)` inputs and KEV/Ransomware/PoC overrides, the model produces exactly **`18` distinct `τ_A` values** (`14` without threat-intel overrides) and **`86` distinct `Δt` values** (`67` without overrides). `Δt` is an auditable ordinal tempo comparison rendered in human-readable time units — CLI and JSON outputs expose `adversary_tempo_index` (`T_A = mean(A, V, Rz)`) alongside `MT` so operators see the underlying ordinal inputs directly.
 
 ### 4.1 Defender Time Constant ($\tau_D$)
 Mitigation Tempo (`MT`, `1`–`5`) maps deterministically to the estimated time to deploy an **$\eta = 0.80$ (80%) containment guardrail**:
@@ -101,7 +103,7 @@ Adversary tempo $T_A = (A + V + R_z) / 3 \in [1.0, 5.0]$ (bounded when physical/
 
 If `kev_ransomware` is confirmed with $A \ge 4$, $\tau_A \le 15\text{m}$ ($\le 30\text{m}$ when $A = 3$). If `in_kev` or `CVSS E:A` with $A \ge 4$, $\tau_A \le 30\text{m}$. If `has_poc` or `CVSS E:P` with $A \ge 4$, $\tau_A \le 120\text{m}$.
 
-Deterministic uncertainty bounds $[\Delta t_{p10}, \Delta t_{p90}]$ scale $\tau_A$ and $\tau_D$ by `telemetry_confidence` (`high`: $\pm 25\%$, `medium`: $\pm 40\%$, `low`: $\pm 60\%$).
+Deterministic **telemetry-completeness sensitivity bounds** (`tempo_band_min_minutes`, `tempo_band_max_minutes`, `tempo_band_human`; deprecated `0.3.x` compatibility aliases: `delta_t_p10_minutes`, `delta_t_p90_minutes`, `delta_t_ci_human`) scale $\tau_A$ and $\tau_D$ by `telemetry_confidence` (`high`: $\pm 25\%$, `medium`: $\pm 40\%$, `low`: $\pm 60\%$). These are **deterministic sensitivity spreads**, NOT statistically calibrated 10th/90th percentiles.
 
 ### 4.3 Clock Margin ($\Delta t$) & Dimensionless Dominance Ratio ($\rho$)
 $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
@@ -109,25 +111,27 @@ $$\Delta t = \tau_A - \tau_D \qquad \rho = \frac{\tau_A}{\tau_D}$$
 - **$0.67 \le \rho < 1.5$ (`CONTESTED`)**: Tempo parity; deploy 80% guardrail immediately.
 - **$\rho < 0.67$ (`BEHIND`)**: Adversary operates inside the defender's loop; automate guardrails or isolate immediately.
 
-### 4.4 Survival Hazard Rate ($\lambda_A$) & Guardrail Risk Reduction ($\eta$)
+### 4.4 Constant-Hazard EPSS Exploitation-Activity Prior ($\lambda_A$) & Modeled Exposure Reduction ($\eta$)
 When FIRST.org `EPSS` ($p \in [0, 1]$, finite) over a 30-day horizon ($30\text{ d} = 43{,}200\text{ min}$) is available:
 $$\lambda_{\text{min}} = -\frac{\ln(1 - p)}{43{,}200\text{ min}} \qquad \lambda_{\text{day}} = 1{,}440 \cdot \lambda_{\text{min}} = -\frac{\ln(1 - p)}{30\text{ d}}$$
-JSON payloads report `survival.lambda_per_day` ($\text{day}^{-1}$). At the analytic boundary $p = 1.0$, $\lambda_A \to \infty$ (`lambda_per_day = null`), $P_{14\text{d}} = P_{\text{pre}} = P_{\text{guarded}} = 1.0$, and `relative_14d_risk_reduction = 0.0`.
+JSON payloads report `survival.lambda_per_day` ($\text{day}^{-1}$). At the analytic boundary $p = 1.0$, $\lambda_A \to \infty$ (`lambda_per_day = null`), $P_{14\text{d}} = P_{\text{pre}} = P_{\text{guarded}} = 1.0$, and `modeled_14d_exposure_reduction = 0.0`.
 
 Over a 14-day CISA BOD 22-01 baseline window ($\tau_{\text{full}} = 20{,}160$ minutes):
-- Unmitigated breach probability: $P_{14\text{d}} = 1 - e^{-\lambda_{\text{min}} \tau_{\text{full}}}$ (`p_breach_14d_unmitigated`).
-- Pre-guardrail breach probability (clamped to the 14-day BOD 22-01 horizon): $P_{\text{pre}} = 1 - e^{-\lambda_{\text{min}} \min(\tau_D, \tau_{\text{full}})}$ (`p_breach_pre_guardrail`, guaranteeing $P_{\text{pre}} \le P_{14\text{d}}$).
-- Deploying an $\eta = 0.80$ containment guardrail at $\tau_D$ yields piecewise-constant hazard survival probability (`p_breach_14d_guarded`):
+- Unmitigated 14-day exploitation-activity prior: $P_{14\text{d}} = 1 - e^{-\lambda_{\text{min}} \tau_{\text{full}}}$ (`p_exploitation_activity_14d_unmitigated`; deprecated `0.3.x` alias: `p_breach_14d_unmitigated`).
+- Pre-guardrail exposure prior (clamped to the 14-day window): $P_{\text{pre}} = 1 - e^{-\lambda_{\text{min}} \min(\tau_D, \tau_{\text{full}})}$ (`p_exploitation_activity_pre_guardrail`; deprecated `0.3.x` alias: `p_breach_pre_guardrail`).
+- Deploying an assumed $\eta = 0.80$ containment guardrail at $\tau_D$ yields piecewise-constant hazard exposure (`p_exploitation_activity_14d_guarded`; deprecated `0.3.x` alias: `p_breach_14d_guarded`):
 $$P_{\text{guarded}} = 1 - \exp\!\Big(-\lambda_{\text{min}} \big[\min(\tau_D, \tau_{\text{full}}) + (1 - \eta)\max(0, \tau_{\text{full}} - \tau_D)\big]\Big)$$
-- Relative 14-day risk reduction: `relative_14d_risk_reduction` $= (P_{14\text{d}} - P_{\text{guarded}}) / P_{14\text{d}}$ (or `0.0` when $P_{14\text{d}} = 0$).
+- Modeled 14-day exposure reduction: `modeled_14d_exposure_reduction` $= (P_{14\text{d}} - P_{\text{guarded}}) / P_{14\text{d}}$ (deprecated `0.3.x` alias: `relative_14d_risk_reduction`).
 
-> **Air-Gapped Upper-Bound Caveat:** Because FIRST.org EPSS measures internet-wide exploitation probability, survival probabilities computed for air-gapped (`A = 1`) or tightly segmented enclaves represent a conservative **upper bound** (while $\tau_A$ already incorporates the physical/air-gapped accessibility cap).
+> **Semantic Caveat (Population Prior vs. Asset Breach Probability):** Per FIRST.org, EPSS estimates the population-level probability of *observed exploitation activity* in the wild within 30 days — NOT the probability that a specific asset will be *successfully breached*. Constant-hazard exponential conversion is a transparent mathematical prior; for air-gapped (`A = 1`) or segmented enclaves it is strictly a conservative upper bound.
 
 ---
 
 ## 5. CARVER-V 6-Axis Target Matrix & Anti-Gaming Invariants
 
 Every axis is scored `1–5` (raw sum $\Sigma \in [6, 30]$, normalized index $10 \cdot (\Sigma - 6)/24 \in [0.0, 10.0]$) and MUST emit a structured `audit_trail` of `{rule_id, signal, effect, source}` records.
+
+> **Axis Correlation / CWE-Prior Dominance Disclosure:** Four of the six CARVER-V axes (`R`, `V`, `E`, `Rz`) initialize from a single hand-authored lookup entry in the 207-CWE catalog (`src/delta_t/cwe.py`) before CVSS, threat-intel, and target-context adjustments apply. Consequently, `C`, `A`, and `MT` carry most of the target-specific variance when threat intelligence is absent. The CWE prior table is snapshot-pinned in tests so edits are always explicitly reviewed.
 
 ### Mandatory Anti-Gaming Invariants
 1. **Private Federal HVA Dominance:** A 0-star private `hvasset` repository MUST always score `C = 5` and `E >= 4` (`E = 5` for non-availability or `secrets-pii`), and MUST NEVER score below a 500-star public `sandbox` repository on `C` or `E`.
@@ -142,7 +146,7 @@ Every axis is scored `1–5` (raw sum $\Sigma \in [6, 30]$, normalized index $10
 7. **Low-EPSS Dampening:** `EPSS < 0.01` without active KEV/PoC/Exploit Maturity dampens `V` by `-1`.
 8. **Zero- & Low-Impact CVSS Fidelity:** When explicit CVSS metrics confirm zero technical impact (`base_score == 0.0` with no safety impact, e.g., informational / Bugcrowd `P5` vectors), `R`, `V` (unless active KEV/PoC), and `E` clamp to `1` rather than inheriting high CWE floors. When explicit CVSS metrics have strictly Low/None CIA impact (`C/I/A != H`, no high subsequent impact, no safety impact, and not actively exploited in CISA KEV / `E:A`), CWE-derived baseline `R` and `E` are bounded (`R <= 2` when `C:N`, `R <= 3` when `C:L`, baseline `E <= 3` prior to mission/registry/scope elevation).
 9. **Manifest & AST Dependency Reachability Pruning:** On local checkouts, if an affected dependency is confined exclusively to `devDependencies` / optional dev-test groups or test-only imports, `A` and `E` cap at `<= 2` (`A-DEV-DEP-ONLY`, `E-DEV-DEP-ONLY`). If declared in runtime dependencies for a scanned language ecosystem (`pypi`, `npm`, `cargo`, `go`) with zero live runtime imports, `A` is dampened by `-1` and capped at `<= 3` (`A-PKG-UNIMPORTED`).
-10. **2D Tempo Gate & Pre-Exploit Tempo Deficit:** When `SSVC` is `TRACK`/`TRACK*` (no active/PoC exploitation yet) on a reachable non-sandbox asset ($A \ge 4, C \ge 3$) whose defender tempo is severely overrun ($\rho \le 0.25\times$, `BEHIND`), `pre_exploit_tempo_deficit = true` flags the structural patch-queue deficit before a PoC drops, and `--fail-on-tempo BEHIND|CONTESTED` enforces OODA tempo gates independently of static SSVC.
+10. **SSVC-Primary Precedence & Pre-Exploit Tempo Readiness Advisory:** SSVC is the **single primary remediation action** (`priority_tier`, `operational_dispatch`, `recommended_sla`). When `SSVC` is `TRACK`/`TRACK*` on a reachable non-sandbox asset ($A \ge 4, C \ge 3$) whose defender tempo is severely overrun ($\rho \le 0.25\times$, `BEHIND`), `pre_exploit_tempo_deficit = true` emits a separate secondary `readiness_advisory` without contradicting the primary SSVC patch timeline. Opt-in `--fail-on-tempo BEHIND|CONTESTED` gates enforce OODA tempo policies independently when desired.
 
 ---
 

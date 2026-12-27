@@ -176,6 +176,7 @@ def evaluate_split(
     split_data: Dict[str, List[Dict[str, Any]]],
     repo_paths: Dict[str, str],
     show_outliers: bool = False,
+    ablate_intel: bool = False,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     default_repo = repo_paths["MT4_CI_SERVICE"]
@@ -202,9 +203,9 @@ def evaluate_split(
                 exposure=exp,
                 mission_tier=mtier,
                 data_sensitivity=dcls,
-                epss=item.get("epss"),
-                in_kev=True if item.get("in_kev") else None,
-                has_poc=True if item.get("has_poc") else None,
+                epss=None if ablate_intel else item.get("epss"),
+                in_kev=False if ablate_intel else (True if item.get("in_kev") else None),
+                has_poc=False if ablate_intel else (True if item.get("has_poc") else None),
                 offline=True,
                 use_cache=False,
                 precollected_repo=precollected.get(repo_key, precollected["MT4_CI_SERVICE"]),
@@ -258,9 +259,9 @@ def evaluate_split(
                     exposure=exp,
                     mission_tier=mtier,
                     data_sensitivity=dcls,
-                    epss=item.get("epss"),
-                    in_kev=True if item.get("in_kev") else None,
-                    has_poc=True if item.get("has_poc") else None,
+                    epss=None if ablate_intel else item.get("epss"),
+                    in_kev=False if ablate_intel else (True if item.get("in_kev") else None),
+                    has_poc=False if ablate_intel else (True if item.get("has_poc") else None),
                     offline=True,
                     use_cache=False,
                     precollected_repo=precollected.get(repo_key, precollected["MT4_CI_SERVICE"]),
@@ -379,6 +380,13 @@ def evaluate_split(
     within1_parity = sum(1 for p in paired_parity if p["rank_diff"] <= 1)
 
     summary = {
+        "mode": "structural_only_ablated" if ablate_intel else "with_live_threat_intel",
+        "ablate_intel": ablate_intel,
+        "inputs_provided_to_scorer": (
+            ["cwe", "cvss", "repo_profile", "exposure", "mission_tier", "data_sensitivity"]
+            if ablate_intel
+            else ["cwe", "cvss", "repo_profile", "exposure", "mission_tier", "data_sensitivity", "in_kev", "has_poc", "epss"]
+        ),
         "total_cases": len(records_out),
         "elapsed_sec": round(elapsed, 3),
         "cases_per_sec": round(len(records_out) / max(elapsed, 1e-6), 1),
@@ -447,18 +455,36 @@ def evaluate_split(
 
 
 def main() -> None:
+    import hashlib
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", choices=["calibration", "holdout", "bulk_replay"], required=True)
     ap.add_argument("--outliers", action="store_true", help="Include detailed outlier diagnostics (calibration only).")
+    ap.add_argument("--ablate-intel", action="store_true", help="Withhold in_kev, has_poc, and epss from scorer (structural signals only).")
+    ap.add_argument("--reproduce", action="store_true", help="Verify local corpora.json SHA-256 matches committed benchmarks/results/corpus_manifest.json.")
     ap.add_argument("--out", default=None, help="Optional JSON output path.")
     args = ap.parse_args()
+
+    if args.reproduce:
+        manifest_path = Path(__file__).resolve().parent / "results" / "corpus_manifest.json"
+        if not manifest_path.is_file():
+            raise SystemExit(f"Missing corpus manifest: {manifest_path}")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        expected_sha = manifest.get("corpora_json", {}).get("sha256")
+        if not CORPORA_PATH.is_file():
+            raise SystemExit(f"Missing local corpus {CORPORA_PATH}; cannot verify --reproduce without matching snapshot.")
+        actual_sha = hashlib.sha256(CORPORA_PATH.read_bytes()).hexdigest()
+        if expected_sha and actual_sha != expected_sha:
+            raise SystemExit(
+                f"Corpus drift detected for --reproduce: local {CORPORA_PATH} sha256={actual_sha} != manifest sha256={expected_sha}"
+            )
 
     corpora = json.loads(CORPORA_PATH.read_text(encoding="utf-8"))
     split_data = corpora[args.split]
 
     with tempfile.TemporaryDirectory() as tmp:
         repo_paths = _build_fixture_repos(Path(tmp))
-        summary = evaluate_split(split_data, repo_paths, show_outliers=args.outliers)
+        summary = evaluate_split(split_data, repo_paths, show_outliers=args.outliers, ablate_intel=args.ablate_intel)
 
     if args.out:
         out_p = Path(args.out)

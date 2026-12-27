@@ -9,7 +9,7 @@
 - [2.4 The 7 Axes of `CARVER-V/MT` (`C`, `A`, `R`, `V`, `E`, `Rz`, `MT`)](#24-the-7-axes-of-carver-vmt)
 - [2.5 Multi-Language AST Code Inspection & Anti-Gaming Invariants](#25-multi-language-ast-code-inspection--anti-gaming-invariants)
 - [2.6 CVSS v3.0 / v3.1 / v4.0 (`EQ1–EQ6`) & Numeric `CBS` Modes](#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
-- [2.7 207-CWE Guardrail Feasibility Catalog & 254 Bugcrowd VRT Mappings](#27-207-cwe-guardrail-feasibility-catalog--254-bugcrowd-vrt-mappings)
+- [2.7 207-CWE Guardrail Feasibility Catalog & 32 Bugcrowd VRT CLI Presets](#27-207-cwe-guardrail-feasibility-catalog--32-bugcrowd-vrt-cli-presets)
 - [2.8 Official 36-Row 4-Factor CISA SSVC Decision Tree](#28-official-36-row-4-factor-cisa-ssvc-decision-tree)
 
 ---
@@ -111,10 +111,10 @@ Adapted from U.S. Special Operations (`FM 34-36`) and DHS infrastructure targeti
 
 ---
 
-## 2.7 207-CWE Guardrail Feasibility Catalog & 254 Bugcrowd VRT Mappings
+## 2.7 207-CWE Guardrail Feasibility Catalog & 32 Bugcrowd VRT CLI Presets
 
-- **`207` Leaf CWEs (`src/delta_t/cwe.py`):** Covers **`96.78%`** of real-world CVEs (`2017–2026`). Abstract MITRE umbrella Pillars (`CWE-707`, `CWE-1286`, `CWE-310`) are intentionally excluded so co-tagged low-impact leaf CWEs (`CWE-601` Open Redirect) are never inflated (`RT-12`). Every CWE declares explicit compatible guardrail classes (`edge-waf`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`, `rate-limit`, or `code-rebuild-only`) so an edge WAF never falsely credits `MT:5` to a local kernel/memory or CLI symlink flaw.
-- **`254` Official Bugcrowd VRT Leaves (`src/delta_t/vrt.py`):** Maps `P1`–`P5` priorities, full VRT taxonomy paths, and short aliases (`idor`, `sqli`, `ssrf`, `rce`, `xxe`, `cswsh`, `jwt_alg_none`, etc.) to calibrated CWE + baseline CVSS vectors.
+- **`207` Leaf CWEs (`src/delta_t/cwe.py`):** Hand-authored domain priors covering **`96.78%`** of explicit CWE tags in the 2017–2026 NVD census. Four CARVER-V axes (`R`, `V`, `E`, `Rz`) initialize from this table before CVSS, threat-intel, and context adjustments. Abstract MITRE umbrella Pillars (`CWE-707`, `CWE-1286`, `CWE-310`) are intentionally excluded (`RT-12`). Every CWE declares explicit compatible guardrail classes (`edge-waf`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`, `rate-limit`, or `code-rebuild-only`).
+- **`32` Built-In Bugcrowd VRT CLI Presets (`src/delta_t/vrt.py`):** Ships `5` priority tiers (`P1`–`P5`) plus `27` specific VRT classes and short aliases (`idor`, `sqli`, `ssrf`, `rce`, `xxe`, `cswsh`, `jwt_alg_none`, etc.) mapped to baseline CWE + CVSS vectors. *(The `deltat.dev` historical ledger separately indexes all `254` official Bugcrowd VRT taxonomy leaves.)*
 
 ---
 
