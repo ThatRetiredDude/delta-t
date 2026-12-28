@@ -13,7 +13,7 @@
 
 ## 4.1 Reusable GitHub Action (`action.yml`) Reference
 
-`ThatRetiredDude/delta-t@main` runs natively on GitHub-hosted and self-hosted runners with zero third-party `pip` dependencies, posting sticky Markdown PR summaries, exporting SARIF v2.1.0, and enforcing 2D SSVC + OODA tempo gates. For PR supply-chain safety, `action.yml` executes inside an isolated runner script (`python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"`) that skips `site` initialization and strips `""`/`.` from `sys.path` before stdlib/package imports—preventing untrusted PR checkouts from shadowing `delta_t/`, `json.py`, `os.py`, or `sitecustomize.py`—and passes all Action inputs via environment variables rather than raw shell interpolation.
+`ThatRetiredDude/delta-t@v0` runs natively on GitHub-hosted and self-hosted runners with zero third-party `pip` dependencies, posting sticky Markdown PR summaries, exporting SARIF v2.1.0, and enforcing 2D SSVC + OODA tempo gates. For PR supply-chain safety, `action.yml` executes inside an isolated runner script (`python3 -S "${GITHUB_ACTION_PATH}/scripts/run_action.py"`) that skips `site` initialization and strips `""`/`.` from `sys.path` before stdlib/package imports—preventing untrusted PR checkouts from shadowing `delta_t/`, `json.py`, `os.py`, or `sitecustomize.py`—and passes all Action inputs via environment variables rather than raw shell interpolation.
 
 ### Example Workflow (Trivy Scan → `delta-t` Batch Gate → GitHub Code Scanning)
 ```yaml
@@ -41,17 +41,19 @@ jobs:
           format: json
           output: trivy-results.json
 
-      - name: Evaluate Δt, CARVER-V & CISA SSVC
+      - name: Evaluate Δt, CARVER-V & SSVC
         id: delta_t
-        uses: ThatRetiredDude/delta-t@main
+        uses: ThatRetiredDude/delta-t@v0
         with:
           target-repo: "."
           scanner-report: "trivy-results.json"
           exposure: "internet"
           mission-tier: "prod"
+          ssvc-role: "deployer"
+          mission-impact: "mission_failure"
           comment: "true"
           sarif-file: "delta-t.sarif"
-          fail-on-ssvc: "ACT"
+          fail-on-ssvc: "IMMEDIATE"
           fail-on-tempo: "BEHIND"
 
       - name: Upload SARIF v2.1.0 to GitHub Security Tab
@@ -76,7 +78,10 @@ jobs:
 | `mission-tier` | `"auto"` | `auto` · `hvasset` · `prod` · `internal` · `sandbox` |
 | `data-sensitivity` | `"auto"` | `auto` · `secrets-pii` · `regulated` · `standard` · `public` |
 | `epss` / `kev` / `poc` / `waf` | `""` | Explicit telemetry/guardrail overrides (`"true"` / `"false"` or float) |
+| `contact-observed` | `""` | Assert an observed exploit attempt in local/perimeter telemetry (`"true"` / `"false"`, even if blocked/unsuccessful) |
+| `clock-origin` | `""` | Operational OODA clock-start regime: `unknown` · `defect-introduction` · `private-discovery` · `public-disclosure` · `contact-observed` |
 | `kev-file` | `""` | Local CISA KEV JSON catalog path for air-gapped runners |
+| `intel-mirror` | `""` | Optional Δt Cloudflare D1 mirror base URL (e.g. `https://deltat.dev`) for sub-10ms KEV/EPSS/advisory lookup |
 | `mt-overlay-mode` | `"hybrid"` | Numeric `CBS` formatting mode: `hybrid` · `prefix` · `compat` |
 | `cvss-version` | `"3.1"` | Version prefix used only with `mt-overlay-mode: compat` (`3.0` · `3.1` · `4.0`) |
 | `mt-only` / `offline` | `"false"` | Standalone `/MT` output mode / zero-network air-gapped mode |
@@ -95,6 +100,10 @@ jobs:
 ### Action Outputs
 `carver-vector`, `cvss-mt-vector`, `mt-overlay`, `mt-score`, `delta-t-human`, `rho`, `ooda-status`, `ssvc-decision`, `raw-total`, `normalized-index`, `recommended-sla`, `sarif-path`, `json-path`.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ThatRetiredDude/delta-t/main/assets/delta-t-ci-gate.png" alt="delta-t GitHub Action PR summary in CERT/CC Deployer v1.0.0 mode, SARIF v2.1.0, and CI policy gate" width="900">
+</p>
+
 ---
 
 ## 4.2 2D Policy Gates (`--fail-on` SSVC + `--fail-on-tempo` OODA)
@@ -109,21 +118,29 @@ jobs:
 ## 4.3 SARIF v2.1.0 & GitHub Code Scanning Integration
 
 `--format sarif` and `--sarif-out <file>` emit strict **OASIS SARIF v2.1.0** documents (`src/delta_t/sarif.py`):
-- Maps `CISA SSVC` decisions to GitHub Security alert severities (`ACT` → `error` / security-severity `9.5`, `ATTEND` → `warning` / `7.5`, `TRACK*` → `note` / `5.0`, `TRACK` → `note` / `2.5`).
-- Anchors results to real repository manifest/entrypoint files (validating nested paths and rejecting non-existent paths) and embeds full `delta_t`, `carver_v`, `ssvc`, and `recommended_80pct_action` properties.
+- Maps both Coordinator and Deployer SSVC decisions to SARIF alert levels (`ACT`, `ATTEND`, `IMMEDIATE`, `OUT-OF-CYCLE` → `error`; `TRACK*`, `SCHEDULED` → `warning`; `TRACK`, `DEFER` → `note`) and emits `security-severity` from the normalized `0.0–10.0` CARVER-V index (`cv.normalized_index`).
+- Anchors results to real repository manifest/entrypoint files (validating nested paths and rejecting traversal/non-existent paths) and embeds full `delta_t`, `carver_v_vector`, `ssvc_decision_tree`, `mt_evidence_level`, `clock_origin`, `contact_observed` (with `ooda/contact-observed` tag when asserted), and `recommended_sla` properties.
 
 ---
 
 ## 4.4 Multi-Scanner Batch Ingestion & `devDependency` Reachability Pruning
 
-`delta-t batch --from <report>` auto-detects **7 scanner formats** with zero plugins:
+`delta-t batch --from <report>` auto-detects **9 scanner & SBOM formats** with zero plugins:
 1. **Aqua Trivy** JSON (`Results[].Vulnerabilities[]`)
 2. **Anchore Grype** JSON (`matches[]`)
 3. **Google OSV-Scanner** JSON (`results[].packages[].vulnerabilities[]`)
 4. **GitHub Dependabot** REST/CLI JSON alerts
-5. **PyPA `pip-audit`** JSON
+5. **PyPA `pip-audit`** / `npm-audit` JSON
 6. **SARIF v2.1.0** (`runs[].results[]`)
-7. **JSONL / Plaintext CVE/GHSA lists** (one ID per line)
+7. **CycloneDX JSON SBOM** (`bomFormat: "CycloneDX"`)
+8. **SPDX JSON SBOM** (`spdxVersion: "SPDX-*"`)
+9. **JSONL / Plaintext CVE/GHSA lists** (one ID per line)
+
+Supports monorepo workspace resolution (`pnpm-workspace.yaml`, `package.json`, `Cargo.toml`, `go.work`), optional **OpenVEX v0.2.0 (`--vex-out`)** (`not_affected` for pruned `devDependencies`), and standalone **Executive HTML reports (`--html-out`)**.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ThatRetiredDude/delta-t/main/assets/delta-t-batch.png" alt="delta-t multi-scanner batch triage with devDependency reachability pruning" width="900">
+</p>
 
 ### Deterministic Reachability Pruning
 Before scoring, `delta-t` cross-references vulnerable package names against `package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml`, and `go.mod` plus live source imports:
@@ -136,8 +153,13 @@ Before scoring, `delta-t` cross-references vulnerable package names against `pac
 
 `delta-t` has **zero default phone-home**. For teams wanting sub-10ms edge threat-intel caching, a searchable historical observatory, dynamic README SVG badges, and encrypted artifact storage, [`cloudflare-companion/`](../../cloudflare-companion/README.md) deploys on Cloudflare Workers (`D1` + private `R2` + Cron Triggers):
 
-- **Live All-Time Historical Findings Explorer (`1999–2026`, `428,094` Entries):** https://deltat.dev
+- **Live Multi-Page Observatory & All-Time Historical Findings Explorer (`1999–2026`, `428,094` Entries):** https://deltat.dev ([Overview](https://deltat.dev/) · [Live Triage](https://deltat.dev/triage) · [428k Ledger](https://deltat.dev/ledger) · [API & Docs](https://deltat.dev/docs))
   - Sub-5ms SQLite `FTS5` search across **Hall of Infamy (`43`)**, **current-snapshot threat-intel-assisted ledger groupings** of **Silent Killers (`551` `CVSS < 7.0` KEVs)** and **Paper Tigers (`8,146` `CVSS >= 9.0` low-EPSS `TRACK` findings)** (reflecting current CISA KEV / FIRST EPSS feeds rather than absolute proofs of non-exploitation or zero-intel prospective predictions), **Ransomware KEVs**, and **`254` Bugcrowd VRT** classes across `Prod (MT:4)` vs. `Federal HVA / Legacy (MT:2)`.
+  - Strict cross-runtime Edge API (`/api/v1/assess`, GET or POST JSON): enforces exact Python CVSS v3.0/v3.1/v4.0 validation, strict HTTP `400` enum/boolean/conflict validation (including `contact_observed` & `clock_origin`), bounded streaming JSON body limits (`HTTP 413`), and conservative unknown-is-not-verified GitHub repository telemetry.
 - **Opt-In 1-Round-Trip Intel Mirror:** `delta-t assess --repo owner/repo --cve CVE-2025-29927 --intel-mirror https://deltat.dev`
 - **Dynamic SVG Tempo Badges:** `https://deltat.dev/badge/<owner>/<repo>/<CVE>.svg`
 - **Private Encrypted R2 Vault (`/api/v1/vault/*`):** Public `r2.dev` disabled; protected by constant-time Web Crypto SHA-256 `timingSafeEqual` Bearer authentication.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ThatRetiredDude/delta-t/main/assets/delta-t-ledger.png" alt="deltat.dev live 428k historical findings ledger explorer" width="900">
+</p>

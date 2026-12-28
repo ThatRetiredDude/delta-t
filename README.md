@@ -2,7 +2,7 @@
 **Bridging the gap between two very different kinds of assholes: legacy compliance triage and warfighter tempo.**
 
 > **Can your 80% containment guardrail land *before* an automated adversary exploits the bug?**
-> **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and CISA SSVC scoring — pure zero-dependency Python stdlib.**
+> **Target-centric `CARVER-V` vulnerability triage, standalone `MT` (Mitigation Tempo) CVSS overlay, and vendored CISA/CERT/CC SSVC scoring — pure zero-dependency Python stdlib.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Status: Pre-Beta 0.4.4](https://img.shields.io/badge/Status-Pre--Beta%200.4.4-orange.svg)](SPEC.md)
@@ -22,7 +22,7 @@
 - [CLI Subcommands & Exit Codes](#cli-subcommands--exit-codes)
 - [Quickstart & Operating Modes (`1–7`)](#quickstart-zero-external-dependencies--pure-python-310)
   - [6. Local-First Δt Fusion Center (`.env`, BYO-API Styles, DeepSeek & Effort Levels)](#6-local-first-δt-fusion-center-exploit-chain-discovery-byo-api-verifier--v2-escalation-alerts)
-  - [7. Optional Cloudflare Edge Companion & `428,094`-Entry Historical Explorer](#7-optional-cloudflare-edge-companion-d1--private-r2-vault--dynamic-badges)
+  - [7. Optional Cloudflare Edge Companion & `428,094`-Entry Historical Explorer](#7-optional-cloudflare-edge-companion-httpsdeltatdev--multi-page-observatory-d1--private-r2-vault)
 - [Documentation & Standards](#documentation--standards)
 
 ---
@@ -98,7 +98,7 @@ CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:5   [30/30 -> CISA SSVC: ACT | Δt=+15m
 
 - **Local-First Δt Fusion Center (`delta-t ingest`, `delta-t fuse`, `delta-t ledger`):** Organizes incoming bug-bounty, AppSec, or full scanner reports (`--from-scanner`) in local SQLite by **`company → app → repo → surface`**, auto-triggers **LLM-Gated Exploit-Chain Fusion** every `N` submissions (`Step 1`: `$0` anti-gaming CWE/CVSS math prefilter; `Step 2`: **mandatory** BYO-API LLM handoff proof loaded from `.env` or prompted interactively in the terminal; `Step 3`: deterministic CVSS v4.0 + `CARVER-V` math re-scoring), rewrites affected reports from **`v1 → v2`** with immutable audit-trail diffs, exports self-contained dark-mode **Executive HTML Dossiers (`--export-html`)** with inline SVG `Δt` scatter plots, and triggers a **bold red escalation alert** only on LLM-verified escalations.
 - **Native Multi-Scanner, SBOM & OpenVEX Triage (`delta-t batch --from ...`):** Auto-detects **Trivy, Grype, OSV-Scanner, GitHub Dependabot, `pip-audit`, SARIF v2.1.0, CycloneDX & SPDX SBOMs, and JSONL/CVE lists** — scans the repo once (including monorepo workspaces: `pnpm-workspace.yaml`, `package.json`, `Cargo.toml`, `go.work`), batch-queries FIRST.org EPSS + CISA KEV, collapses low-EPSS/unreachable noise, exports **OpenVEX v0.2.0 (`--vex-out`)** (`not_affected` for pruned deps) + **HTML reports (`--html-out`)**, and ranks findings operationally.
-- **CISA SSVC Decision Tree + Dependency Reachability Pruning:** Cross-checks manifests and live AST imports so `devDependencies` / test-only / unimported packages get deterministically pruned (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`), dampens sample/cookbook repos (`C-SAMPLE-REPO-DAMPEN`), and implements exact 36/36 CISA Coordinator v2.0.3 decision-tree parity.
+- **Vendored SSVC Decision Trees + Dependency Reachability Pruning:** Cross-checks manifests and live AST imports so `devDependencies` / test-only / unimported packages get deterministically pruned (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`), dampens sample/cookbook repos (`C-SAMPLE-REPO-DAMPEN`), and implements exact cell-for-cell parity against both vendored trees (`36/36` CISA Coordinator v2.0.3 + `72/72` CERT/CC Deployer v1.0.0 with the `16/16` Human Impact composite).
 - **2D Policy Gates (`--fail-on` + `--fail-on-tempo`), Operational Contact/Clock-Start (`--contact-observed`, `--clock-origin`), 5-Tier `mt_evidence_level` (`evidence_provenance`) & Explicit Org Calibration (`--config` / `--tau-d-minutes`):** Exposes deterministic telemetry-completeness sensitivity bands (`tempo_band_human`), operational $t_0$ clock-start tracking (`--clock-origin`) and immediate contact escalation (`--contact-observed` — forcing `V=5`, `Rz=5`, SSVC `Exploitation = active` via `operator_contact_observed`, and $\tau_A$ collapse even on blocked/unsuccessful attempts without waiting for CISA KEV), canonical 5-tier mitigation evidence (`static` | `configured` | `tested` | `operational-measured` | `effectiveness-verified`, backed by `--mt-evidence-ref` and `--eta`) paired with explicit **`evidence_provenance`** (`static_analysis` for `static`; **`operator_asserted`** for all higher tiers, which are operator declarations not independently verified by `delta-t`), explicit opt-in org calibration via descriptor-safe `--config <path>` (never auto-loaded from untrusted scanned repos) or `--tau-d-minutes`, Deployer `--mission-impact` and `--strict-ssvc` guardrails with per-factor `input_provenance` and role-neutral `ssvc_decision`, CISA KEV ransomware 15m velocity floors, and a secondary `readiness_advisory` when a reachable `MT:1–2` repo is `SSVC: TRACK` today but structurally `BEHIND` (`ρ <= 0.25x`) once a PoC drops. By default, `--fail-on-tempo` caps static-only repo evidence (`evidence_level == "static"`) at **`MT:3` (`48h` / `2,880m`)** so unverified repo files cannot bypass CI tempo gates unless explicitly opted in (`--allow-static-tempo-gate`) or operator-confirmed (`--waf` / `--tau-d-minutes` / `--config`).
 - **207-CWE Catalog + 32 Built-In Bugcrowd VRT CLI Presets (`--vrt P1..P5 | idor | sqli | ...`):** Ships `207` hand-authored CWE profiles and `32 built-in CLI` Bugcrowd VRT presets (`27 classes + 5 priority tiers`). Evaluated across `451,790` 2017–2026 census runs (`339,423` unique CVEs, `0` parser crashes), `428,094` 1999–2026 historical ledger entries (`856,188` dual-posture runs including `254` Bugcrowd VRT taxonomy leaves), and a `192,879`-CVE `2024-01-01` retrospective time-cohort evaluation (`475` strictly post-publication KEVs, `30d`/`90d`/`180d` right-censoring-free horizons, CVSS `E:*` stripped, tie-aware expected metrics) — see [`benchmarks/README.md`](benchmarks/README.md) for full ablated vs. with-intel results and corpus reconciliation.
 - **Exact FIRST.org CVSS v4.0 MacroVector Engine (`EQ1–EQ6`)** + exact CVSS v3.0/v3.1 scoring, **SARIF v2.1.0** (`--format sarif` / `--sarif-out`), and reusable **GitHub Action (`action.yml`)** — 100% zero external dependencies.
@@ -160,27 +160,28 @@ python -m pip install -e .
 ### 1. Live Point-and-Shoot by CVE or GHSA
 ```bash
 delta-t assess \
-  --repo owner/service-repo \
+  --repo apache/logging-log4j2 \
   --cve CVE-2021-44228 \
   --exposure internet \
   --mission-tier hvasset
 ```
 
-### 2. Local / Air-Gapped Enclave Mode (Zero Outbound Network Calls)
+### 2. Local / Air-Gapped Enclave Mode & Operational Contact (`--offline`, `--clock-origin`, `--contact-observed`)
 ```bash
 delta-t assess \
-  --repo /path/to/monorepo \
-  --path services/auth-gateway \
+  --repo ./auth-gateway \
   --cwe CWE-89 \
   --cvss "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AU:Y" \
+  --exposure internet \
   --mission-tier hvasset \
   --data secrets-pii \
-  --kev-file /opt/feeds/known_exploited_vulnerabilities.json \
+  --clock-origin private-discovery \
+  --contact-observed \
   --offline
 ```
 
 <p align="center">
-  <img src="assets/delta-t-offline.png" alt="delta-t offline air-gapped CVSS v4.0 assessment" width="900">
+  <img src="assets/delta-t-offline.png" alt="delta-t offline air-gapped CVSS v4.0 and operational contact assessment" width="900">
 </p>
 
 ### 3. Standalone `MT` Overlay (and Optional Full SARIF Export)
@@ -215,13 +216,15 @@ delta-t assess \
     exposure: "internet"
     mission-tier: "prod"
     ssvc-role: "deployer"
+    mission-impact: "mission_failure"
     comment: "true"
     sarif-file: "delta-t.sarif"
-    fail-on-ssvc: "ACT"
+    fail-on-ssvc: "IMMEDIATE"
+    fail-on-tempo: "BEHIND"
 ```
 
 <p align="center">
-  <img src="assets/delta-t-ci-gate.png" alt="delta-t GitHub Action PR summary, SARIF v2.1.0, and CI policy gate" width="900">
+  <img src="assets/delta-t-ci-gate.png" alt="delta-t GitHub Action PR summary in CERT/CC Deployer v1.0.0 mode, SARIF v2.1.0, and CI policy gate" width="900">
 </p>
 
 ### 5. Multi-Scanner, SBOM, OpenVEX & Bugcrowd VRT Mode
@@ -237,12 +240,16 @@ delta-t batch \
   --sarif-out delta-t-batch.sarif \
   --vex-out delta-t.vex.json \
   --html-out delta-t-batch.html \
-  --fail-on ACT \
+  --fail-on IMMEDIATE \
   --fail-on-tempo BEHIND
 
 # Score a bug-bounty / pentest finding directly by Bugcrowd VRT ID or P1-P5 tier:
 delta-t assess --repo . --vrt idor --exposure internet --mission-tier prod --ssvc-role deployer
 ```
+
+<p align="center">
+  <img src="assets/delta-t-batch.png" alt="delta-t multi-scanner batch triage with devDependency reachability pruning" width="900">
+</p>
 
 ### 6. Local-First Δt Fusion Center (Exploit-Chain Discovery, BYO-API Verifier & `v2` Escalation Alerts)
 Modern vulnerability triage fails when two `Medium` findings submitted days apart combine into an unauthenticated `Critical` compromise. The **Δt Fusion Center** persists every incoming submission locally in SQLite (`~/.local/share/delta-t/fusion.db` or `--db <path>`, zero outbound traffic by default) across four asset scopes:
@@ -293,6 +300,10 @@ delta-t fuse \
 delta-t ledger --repo owner/payments-api --escalated-only --export-html fusion-dossier.html
 ```
 
+<p align="center">
+  <img src="assets/delta-t-fusion.png" alt="delta-t Fusion Center LLM-verified v1 to v2 exploit-chain escalation alert" width="900">
+</p>
+
 ### 7. Optional Cloudflare Edge Companion (`https://deltat.dev` — Multi-Page Observatory, `D1` & Private `R2` Vault)
 `delta-t` ships as a **100% standalone zero-dependency CLI & GitHub Action** with **zero default phone-home**. For teams wanting sub-10ms edge threat-intel lookups, browser-based OODA triage, shareable CVE permalinks, dynamic README badges, and encrypted private artifact archiving, see [`cloudflare-companion/`](cloudflare-companion/README.md):
 
@@ -308,6 +319,10 @@ delta-t ledger --repo owner/payments-api --escalated-only --export-html fusion-d
   ```
 - **Private R2 Vault (`/api/v1/vault/*`):** Public `r2.dev` access disabled; gated by constant-time SHA-256 `timingSafeEqual` Bearer key verification for signed SARIF/calibration bundles.
 
+<p align="center">
+  <img src="assets/delta-t-observatory.png" alt="deltat.dev live Cloudflare Edge Observatory and 428k historical ledger" width="900">
+</p>
+
 ---
 
 ## Documentation & Standards
@@ -315,7 +330,7 @@ delta-t ledger --repo owner/payments-api --escalated-only --export-html fusion-d
 - **Live Observatory & 428k Historical Explorer:** https://deltat.dev
 - **Operational Doctrine, Core Assumptions & $t_0$ Clock-Start:** [`DOCTRINE.md`](DOCTRINE.md)
 - **Comprehensive Wiki & Operator Manual (Live GitHub Wiki + Offline Mirror):** https://github.com/ThatRetiredDude/delta-t/wiki · [`docs/wiki/Home.md`](docs/wiki/Home.md)
-  - [`00 — Doctrine & OODA Clock`](docs/wiki/00-Doctrine-Assumptions-and-OODA-Clock.md) · [`01 — Quickstart Guide`](docs/wiki/01-Quickstart-Guide.md) · [`02 — Math & CARVER-V Engine`](docs/wiki/02-Math-and-CARVER-V-Engine.md) · [`03 — Fusion Center & BYO-LLM`](docs/wiki/03-Fusion-Center-and-BYO-LLM.md) · [`04 — CI/CD, Batch & Cloudflare`](docs/wiki/04-CI-CD-Batch-and-Cloudflare-Companion.md) · [`05 — Complete A–Z & Rule Index`](docs/wiki/05-CLI-Env-and-Rule-Index.md)
+  - [`00 — Doctrine & OODA Clock`](docs/wiki/00-Doctrine-Assumptions-and-OODA-Clock.md) · [`01 — Quickstart Guide`](docs/wiki/01-Quickstart-Guide.md) · [`02 — Math & CARVER-V Engine`](docs/wiki/02-Math-and-CARVER-V-Engine.md) · [`03 — Fusion Center & BYO-LLM`](docs/wiki/03-Fusion-Center-and-BYO-LLM.md) · [`04 — CI/CD, Batch & Cloudflare`](docs/wiki/04-CI-CD-Batch-and-Cloudflare-Companion.md) · [`05 — Complete A–Z & 118-Rule Index`](docs/wiki/05-CLI-Env-and-Rule-Index.md)
 - **Contributor, Agent & Maintainer Rules:** [`AGENTS.md`](AGENTS.md)
 - **Formal Draft Standard:** [`SPEC.md`](SPEC.md)
 - **Security & Coordinated Disclosure Policy:** [`SECURITY.md`](SECURITY.md) ([Report Privately](https://github.com/ThatRetiredDude/delta-t/security/advisories/new))

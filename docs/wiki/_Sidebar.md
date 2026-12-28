@@ -1,6 +1,11 @@
 ### **Δt (`delta-t`) Wiki**
 
 * **[Home & Master TOC](Home.md)**
+* **[00 — Operational Doctrine & OODA Clock](00-Doctrine-Assumptions-and-OODA-Clock.md)**
+  * [What Δt Is & Is Not](00-Doctrine-Assumptions-and-OODA-Clock.md#01-what-δt-is--and-what-it-is-not)
+  * [7 Core Assumptions](00-Doctrine-Assumptions-and-OODA-Clock.md#02-seven-core-operational-assumptions-intelligence-realism)
+  * [When the Clock Starts ($t_0$)](00-Doctrine-Assumptions-and-OODA-Clock.md#03-when-does-the-ooda-clock-actually-start-t_0-regimes)
+  * [`--contact-observed` Examples](00-Doctrine-Assumptions-and-OODA-Clock.md#04-cli--edge-api-examples)
 * **[01 — Quickstart Guide](01-Quickstart-Guide.md)**
   * [Install (Zero Deps)](01-Quickstart-Guide.md#11-installation--zero-dependency-guarantee)
   * [Live CVE / GHSA](01-Quickstart-Guide.md#12-live-cve--ghsa-point-and-shoot-assessment)
@@ -11,11 +16,11 @@
   * [Fusion Center Setup](01-Quickstart-Guide.md#17-3-command-fusion-center-setup-ingest--fuse--ledger)
 * **[02 — Math & CARVER-V Engine](02-Math-and-CARVER-V-Engine.md)**
   * [Clock Math ($\tau_D, \tau_A, \Delta t, \rho$)](02-Math-and-CARVER-V-Engine.md#21-core-clock-equations)
-  * [EPSS Hazard ($\lambda_{\text{day}}, \eta$)](02-Math-and-CARVER-V-Engine.md#22-epss-survival-hazard--14-day-guardrail-risk-reduction)
+  * [EPSS Activity Prior ($\lambda_{\text{day}}, \eta$)](02-Math-and-CARVER-V-Engine.md#22-constant-hazard-epss-exploitation-activity-prior--modeled-exposure-reduction)
   * [7 `CARVER-V/MT` Axes](02-Math-and-CARVER-V-Engine.md#24-the-7-axes-of-carver-vmt)
   * [AST Anti-Gaming](02-Math-and-CARVER-V-Engine.md#25-multi-language-ast-code-inspection--anti-gaming-invariants)
   * [CVSS v3/v4 & `CBS`](02-Math-and-CARVER-V-Engine.md#26-cvss-v30--v31--v40-eq1eq6--numeric-cbs-modes)
-  * [36-Row CISA SSVC Tree](02-Math-and-CARVER-V-Engine.md#28-official-36-row-4-factor-cisa-ssvc-decision-tree)
+  * [Vendored SSVC Trees (`36` + `72`)](02-Math-and-CARVER-V-Engine.md#28-vendored-ssvc-trees-36-row-cisa-coordinator--72-row-certcc-deployer)
 * **[03 — Fusion Center & BYO-LLM](03-Fusion-Center-and-BYO-LLM.md)**
   * [4-Tier Asset Scope](03-Fusion-Center-and-BYO-LLM.md#32-4-tier-asset-scope-hierarchy-company--app--repo--surface)
   * [3-Step Chain Sandwich](03-Fusion-Center-and-BYO-LLM.md#33-fail-closed-3-step-chain-sandwich)
@@ -26,10 +31,10 @@
 * **[04 — CI/CD, Batch & Cloudflare](04-CI-CD-Batch-and-Cloudflare-Companion.md)**
   * [GitHub Action (`action.yml`)](04-CI-CD-Batch-and-Cloudflare-Companion.md#41-reusable-github-action-actionyml-reference)
   * [2D Policy Gates & SARIF](04-CI-CD-Batch-and-Cloudflare-Companion.md#42-2d-policy-gates---fail-on-ssvc----fail-on-tempo-ooda)
-  * [Reachability Pruning](04-CI-CD-Batch-and-Cloudflare-Companion.md#44-multi-scanner-batch-ingestion--devdependency-reachability-pruning)
-  * [Cloudflare 428k Explorer](04-CI-CD-Batch-and-Cloudflare-Companion.md#45-optional-cloudflare-edge-companion)
-* **[05 — Complete A–Z & Rule Index](05-CLI-Env-and-Rule-Index.md)**
+  * [Batch & Reachability Pruning](04-CI-CD-Batch-and-Cloudflare-Companion.md#44-multi-scanner-batch-ingestion--devdependency-reachability-pruning)
+  * [Cloudflare 428k Observatory](04-CI-CD-Batch-and-Cloudflare-Companion.md#45-optional-cloudflare-edge-companion)
+* **[05 — Complete A–Z & 118-Rule Index](05-CLI-Env-and-Rule-Index.md)**
   * [A–Z Concept Index](05-CLI-Env-and-Rule-Index.md#51-az-concept--terminology-index)
   * [All CLI Flags](05-CLI-Env-and-Rule-Index.md#52-complete-cli-subcommand--flag-reference)
   * [All `.env` Variables](05-CLI-Env-and-Rule-Index.md#53-complete-env--environment-variable-reference)
-  * [All 96 `audit_trail` IDs](05-CLI-Env-and-Rule-Index.md#55-complete-audit_trail-rule-id-index-all-96-deterministic-rules)
+  * [All 118 `audit_trail` IDs](05-CLI-Env-and-Rule-Index.md#55-complete-audit_trail-rule-id-index-all-118-deterministic-rules)

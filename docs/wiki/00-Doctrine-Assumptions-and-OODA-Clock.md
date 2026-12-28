@@ -66,4 +66,8 @@ delta-t assess \
 curl -s "https://deltat.dev/api/v1/assess?repo=owner/repo&cwe=CWE-89&cvss=8.8&clock_origin=private-discovery&contact_observed=true" | jq '{delta_t, ssvc: .carver_v.ssvc_decision_tree}'
 ```
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ThatRetiredDude/delta-t/main/assets/delta-t-offline.png" alt="delta-t offline air-gapped CVSS v4.0 assessment with --clock-origin private-discovery and --contact-observed" width="900">
+</p>
+
 Next: **[01 — Quickstart Guide](01-Quickstart-Guide.md)** · **[Home](Home.md)**
