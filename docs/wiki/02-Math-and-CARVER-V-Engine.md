@@ -51,7 +51,7 @@ $$T_A = \frac{A + V + Rz}{3}$$
 | `2.0` | `14,400` | `10d` | Low-velocity or high-privilege internal path |
 | `3.0` | `2,880` | `48h` | Standard weaponization window |
 | `4.0` | `240` | `4h` | Fast PoC / scanner-exposed endpoint |
-| `5.0` | `60` | `1h` | Active **CISA KEV** (`A >= 4`) compresses further to **`30m`**; confirmed **KEV Ransomware** (`A >= 4`) compresses to **`15m`** |
+| `5.0` | `60` | `1h` | Active **CISA KEV** (`A >= 4`) compresses further to **`30m`**; confirmed **KEV Ransomware** (`A >= 4`) compresses to **`15m`** (`30m` for `A = 3`); **`--contact-observed`** (even on blocked/unsuccessful attempts) compresses to **`15m`** (`A >= 4`), **`30m`** (`A = 3`), or **`60m`** (`A <= 2`), preserving the exact `18 τ_A / 86 Δt` cardinality (see [Chapter 00](00-Doctrine-Assumptions-and-OODA-Clock.md)) |
 
 ### OODA Loop Dominance Regimes ($\rho = \tau_A / \tau_D$) & `--fail-on-tempo` Safety Floor
 - **`INSIDE` ($\rho \ge 1.50\times$):** Defender lands an 80% containment guardrail comfortably inside the adversary's exploit cycle.
@@ -91,13 +91,13 @@ Over CISA BOD 22-01's 14-day (`20,160`-minute) remediation window $T = 20160$ (w
 
 Adapted from U.S. Special Operations (`FM 34-36`) and DHS infrastructure targeting into a deterministic software matrix (`CARVER-V:1.0/C:c/A:a/R:r/V:v/E:e/Rz:rz/MT:mt`):
 
-1. **`C` — Criticality (`1–5`):** Mission tier (`hvasset` → `5`, `prod` → `3+`, `sandbox` → `1` unless holding real `secrets-pii`), AST-verified crown jewels (`auth`, `kms`, `billing`, `iam`, `pii`), physical/safety impact (`CVSS v4.0 S:P / MSI:S / MSA:S`), and verified package registry adoption.
-2. **`A` — Accessibility (`1–5`):** Attack surface reachability from CVSS `AV` (`N/A/L/P`), `PR`, `UI`, runtime `--exposure`, and dependency import reachability (`devDependency`-only drops to `A <= 2`). **Hard invariant:** `AV:L` and `AV:P` are capped at `A <= 3` even on `--exposure internet` hosts.
-3. **`R` — Recuperability (`1–5`, where `5` = hardest to recover / irreversible):** Burned signing keys, credential/PII exfiltration, supply-chain backdoors (`CWE-506`), or `CVSS v4.0 R:I` → `5`; pure stateless Availability DoS (`C:N/I:N/A:H`, ReDoS `CWE-1333`) → `1–2`.
-4. **`V` — Vulnerability / Weaponization Velocity (`1–5`):** CWE weaponization prior, `AC`/`AT`/`AU`, live **CISA KEV** (`5`), **KEV Ransomware** (`5`), **EPSS** (`>= 0.50` or `>= 95th` percentile → `+2`; `< 0.01` without KEV/PoC → `-1` dampening), and PoC evidence.
-5. **`E` — Effect / Blast Radius (`1–5`):** Archetype-aware (`service` uses mission tier + data sensitivity; `library` uses 30-day PyPI/npm/crates.io downloads + clones/forks), cross-boundary scope change (`S:C` / `SC,SI,SA:H`), and safety impact.
-6. **`Rz` — Recognizability (`1–5`):** Scanner/LLM discoverability prior, repository visibility (`public` `+1`, `private` `-1`, `unknown` `0`), KEV/PoC threat-feed indexing (`5`), and clone/view traffic.
-7. **`MT` — Mitigation Tempo (`1–5`):** Base `2`, lifted by AST-verified automated tests (`+1`), CI workflows executing real test runners (`+1`), CD deploy pipelines, recent release warmth, and **CWE-compatible** verified containment guardrails (`edge-waf`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`, `rate-limit`) — capped when a CWE is `code-rebuild-only` (`MT <= 4`, or `MT <= 3` without automated CI tests).
+1. **`C` — Criticality (`1–5`):** Mission tier (`hvasset` → `5`, `prod` → `4`, `internal` → `3`, `sandbox` → `1` or `cap=2` when holding `secrets-pii`), AST-verified crown jewels (`auth`, `kms`, `billing`, `iam`, `pii`), physical/safety impact (`CVSS v4.0 S:P / MSI:S / MSA:S` → `5`), sample/cookbook repo dampening (`C-SAMPLE-REPO-DAMPEN`, `cap=3` when `mission_tier=auto`), and verified package registry adoption (`>= 50k` → `floor=4`, `>= 1M` → `floor=5`).
+2. **`A` — Accessibility (`1–5`):** Attack surface reachability from CVSS `AV` (`N:5 / A:3 / L:2 / P:1`), `PR`, `UI`, runtime `--exposure`, and dependency import reachability (`devDependency`-only drops to `A <= 2`, unimported runtime deps drop `-1` capped at `<= 3`). **Hard invariant:** `--exposure internet` NEVER promotes `AV:L` above `A <= 2`, `AV:P` above `A = 1`, or `AV:A` above `A <= 3`, and never overrides CVSS `PR`/`UI` barriers.
+3. **`R` — Recuperability (`1–5`, where `5` = hardest to recover / irreversible):** Burned signing keys, credential/PII exfiltration (`C:H + I:H` or `secrets-pii`), supply-chain backdoors (`CWE-506`), or `CVSS v4.0 R:I` → `5`; `C:H` alone → `floor=4`; pure stateless Availability DoS (`C:N/I:N/A:H`, ReDoS `CWE-1333`) or `R:A` → `cap=2`.
+4. **`V` — Vulnerability / Weaponization Velocity (`1–5`):** CWE weaponization prior, `AC:H`/`AT:P` (`-1`), `CVSS v4.0 AU:Y` (`floor=5`) / `AU:N` (`-1`), live **CISA KEV** (`5`), **KEV Ransomware** (`5`), **`--contact-observed`** (`5`), **EPSS** (`>= 0.50` → `floor=5`; `>= 0.15` or `>= 95th` percentile & `>= 0.03` → `floor=4`; `< 0.01` without KEV/PoC/contact → `-1` dampening), and PoC evidence (`floor=3/4/5`).
+5. **`E` — Effect / Blast Radius (`1–5`):** Archetype-aware (`service` uses mission tier + data sensitivity; `library` uses 30-day PyPI/npm/crates.io downloads `>= 1M -> 5` / `>= 50k -> 4`, while unverified forks/clones cap at `<= 4`), cross-boundary scope change (`S:C` w/ High CIA or `SC/SI/SA:H` → `floor=5`), and safety impact (`5`).
+6. **`Rz` — Recognizability (`1–5`):** Scanner/LLM discoverability prior, repository visibility (`public` → `floor=4`, high public traffic/downloads → `5`; `private` → `-1`; `unknown` offline → `0`), and KEV / ransomware / `--contact-observed` / high EPSS (`>= 0.30`) indexing (`5`).
+7. **`MT` — Mitigation Tempo (`1–5`):** Base `2`, lifted by CI workflows executing real test runners (`+1`), AST-/comment-stripped verified automated tests (`+1`), and **CWE-compatible** verified containment guardrails (`edge-waf`, `gateway-auth`, `feature-flag`, `iam-egress`, `secret-rotation`, `app-middleware`, `rate-limit`, `+1`), with dormant `> 180d` repos penalized (`-1`). Memory-safety CWEs without explicit `--waf`, `code-rebuild-only` CWEs without a verified compatible guardrail, and `CVSS v4.0 RE:H` cap at `MT <= 3`.
 
 ---
 
@@ -105,7 +105,8 @@ Adapted from U.S. Special Operations (`FM 34-36`) and DHS infrastructure targeti
 
 `src/delta_t/code_inspector/` inspects **Python (via `ast`), JavaScript/TypeScript, Go, Rust, Ruby, Java, C#, PHP, Swift, GitHub Actions, YAML/K8s/Ingress, Terraform HCL, and Cloudflare Wrangler configs** while defeating adversarial repo spoofing:
 - **Zero String-Literal / Comment Spoofing:** Mentioning `"waf"`, `"stripe"`, or `"kms"` inside comments, docs, or string constants cannot inflate Crown Jewels (`C`) or Guardrails (`MT`).
-- **Stub-Test Rejection:** Empty `def test_ok(): assert True` decoy files are rejected by Python AST inspection (`RT2-05`).
+- **Stub-Test Rejection:** Empty `pass` / `...` / docstring-only / `assert True` decoy tests are rejected by Python AST inspection (`RT2-05`) and comment-/string-stripped non-empty test-body checks across JS/TS/Go/Rust/JVM.
+- **Sample / Cookbook Dampening (`C-SAMPLE-REPO-DAMPEN`):** Tutorial, example, demo, and cookbook repositories are automatically dampened to `C <= 3` when `mission_tier=auto` (override with `--mission-tier prod|hvasset`).
 - **CI Execution Verification:** `.github/workflows/*.yml` only earns `MT-CI-TESTS` when `run:` steps invoke real test runners (`pytest`, `unittest`, `cargo test`, `go test`, `npm test`, `vitest`, `jest`), never `echo "tests passed"`.
 - **Zero Meme-Star Inflation:** A `0`-star private Federal HVA (`hvasset`) deterministically outranks a `50,000`-star meme/sandbox repo.
 - **Symlink & Subpath Confinement:** `--path` rejects `..` traversal and out-of-tree symlinks (`RT-06`).

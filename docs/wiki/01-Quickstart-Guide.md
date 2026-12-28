@@ -66,11 +66,16 @@ delta-t assess \
 What you get back immediately:
 - **$\Delta t = \tau_A - \tau_D$** signed clock margin (e.g. `+15m` or `-44h`) + deterministic `tempo_band` sensitivity band (`T_A` vs. `MT`)
 - **$\rho = \tau_A / \tau_D$** OODA dominance ratio (`INSIDE`, `CONTESTED`, or `BEHIND`)
-- **Full `CARVER-V/MT` vector** (`CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:4`) + canonical 5-tier `mt_evidence_level` (`static`, `configured`, `tested`, `operational-measured`, `effectiveness-verified`)
+- **Full `CARVER-V/MT` vector** (`CARVER-V:1.0/C:5/A:5/R:5/V:5/E:5/Rz:5/MT:4`) + canonical 5-tier `mt_evidence_level` (`static`, `configured`, `tested`, `operational-measured`, `effectiveness-verified`) and explicit `evidence_provenance` (`static_analysis` vs. `operator_asserted`)
+- **Operational $t_0$ Clock-Start & Contact Escalation:** Optional `--clock-origin` and `--contact-observed` (forcing `Exploitation = active` via `operator_contact_observed` and collapsing $\tau_A$ even on blocked/unsuccessful exploit attempts; see [Chapter 00](00-Doctrine-Assumptions-and-OODA-Clock.md))
 - **Authentic Vendored SSVC Decision** (`coordinator`: `TRACK`/`TRACK*`/`ATTEND`/`ACT`; `deployer`: `DEFER`/`SCHEDULED`/`OUT-OF-CYCLE`/`IMMEDIATE` with optional `--mission-impact`, `--safety-impact`, `--ssvc-exposure`, and `--strict-ssvc`, plus per-factor `input_provenance` and role-neutral `ssvc_decision`)
 - **Explicit Org Calibration (`--config`):** Optional `.delta-t.toml` overrides (such as `--tau-d-minutes`, `--mt-evidence-ref`, and `--eta`) apply **only** when passed explicitly via `--config <path>` — never auto-loaded from untrusted scanned repos!
 - **Recommended 80% Containment Guardrail** matched to the CWE and verified repo primitives
 - **Line-by-Line Audit Trail** showing every deterministic rule ID that fired
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ThatRetiredDude/delta-t/main/assets/delta-t-demo.png" alt="delta-t live terminal assessment on apache/logging-log4j2 CVE-2021-44228" width="900">
+</p>
 
 ---
 
@@ -131,20 +136,25 @@ delta-t assess \
   --cvss "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" \
   --mt-only
 
-# Numeric-only CVSS Base Score -> emits CBS:8.8/MT:4 (never fabricates unknown CIA metrics!)
+# Numeric-only CVSS Base Score -> emits CBS:8.8/MT:5 (never fabricates unknown CIA metrics!)
 delta-t assess \
   --repo . \
   --cwe CWE-89 \
   --cvss 8.8 \
   --mt-overlay-mode hybrid \
-  --mt-only
+  --mt-only \
+  --offline
 ```
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ThatRetiredDude/delta-t/main/assets/delta-t-mt-only.png" alt="delta-t standalone MT overlay with numeric CBS" width="900">
+</p>
 
 ---
 
 ## 1.6 Multi-Scanner Batch Triage (`delta-t batch`)
 
-Feed an entire **Trivy**, **Grype**, **OSV-Scanner**, **GitHub Dependabot**, **`pip-audit`**, **SARIF v2.1.0**, **JSONL**, or plain **CVE list** file into `delta-t batch`. It inspects the codebase once, prunes `devDependencies` and unimported libraries (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`), batch-fetches EPSS & KEV, and ranks findings warfighter-first:
+Feed an entire **Trivy**, **Grype**, **OSV-Scanner**, **GitHub Dependabot**, **`pip-audit`**, **SARIF v2.1.0**, **CycloneDX JSON SBOM**, **SPDX JSON SBOM**, **JSONL**, or plain **CVE list** file into `delta-t batch`. It inspects the codebase once, prunes `devDependencies` and unimported libraries (`A-DEV-DEP-ONLY`, `A-PKG-UNIMPORTED`), batch-fetches EPSS & KEV, exports optional **OpenVEX v0.2.0 (`--vex-out`)** + **executive HTML (`--html-out`)**, and ranks findings warfighter-first:
 
 ```bash
 delta-t batch \
@@ -152,8 +162,11 @@ delta-t batch \
   --from trivy-report.json \
   --exposure internet \
   --mission-tier prod \
+  --ssvc-role deployer \
   --sarif-out delta-t-batch.sarif \
-  --fail-on ACT \
+  --vex-out delta-t.vex.json \
+  --html-out delta-t-batch.html \
+  --fail-on IMMEDIATE \
   --fail-on-tempo BEHIND
 ```
 

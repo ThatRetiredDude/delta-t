@@ -36,8 +36,8 @@ company / org          (e.g., "acme-corp", "anthropics", "openai")
            └── surface (e.g., "/v1/oauth/callback" or "src/http/client.py")
 ```
 
-- `delta-t ingest` auto-extracts `company`, `repo`, and `surface` from GitHub URLs, local `.git/config` remotes, or HTTPS endpoint URLs, and accepts explicit `--company`, `--app`, `--repo`, and `--surface` overrides.
-- Users choose which hierarchy tier triggers automatic batch fusion via `--fuse-scope surface|repo|app|company` and `--fuse-every N` (default `N=5`; `1` = real-time on every submission; `0` = manual `delta-t fuse` only).
+- `delta-t ingest` supports single findings, Markdown advisories (`--from-advisory`, with optional `--strip-chains`), and **entire multi-finding scanner/SBOM reports (`--from-scanner trivy-results.json`)** — auto-extracting `company`, `repo`, and `surface` from GitHub URLs, local `.git/config` remotes, or HTTPS endpoint URLs, and accepting explicit `--company`, `--app`, `--repo`, `--surface`, and `--ssvc-role coordinator|deployer` overrides.
+- Users choose which hierarchy tier triggers automatic batch fusion via `--fuse-scope surface|repo|app|company` and `--fuse-every N` (default `N=5`; `1` = real-time on every submission; `0` = manual `delta-t fuse` only), and can export a self-contained dark-mode **Executive HTML Fusion Dossier** via `delta-t ledger --export-html fusion-dossier.html`.
 
 ---
 
@@ -136,6 +136,10 @@ When an LLM-verified chain worsens a participating submission's **`CVSS`**, **`C
 2. A new active **`v2` (or `vN`)** revision is written containing `chain_id`, `chained_with`, `v_diff` (`from` → `to` across all 5 metrics), and `audit_trail["FUSION"]`.
 3. If `--report-dir ./reports` is set, `SUB-0001.v2.json` is exported alongside `SUB-0001.v1.json`.
 4. `delta-t` prints a high-visibility **ANSI Bold Red (`\033[1;31m`) Escalation Banner** (or `[!CAUTION]` Markdown callout), posts a `#EF4444` alert payload to `--notify-webhook` / `DELTA_T_NOTIFY_WEBHOOK` (Slack, Discord, Teams, generic JSON), and exits with code **`3`** if `--fail-on-escalation` is enabled.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ThatRetiredDude/delta-t/main/assets/delta-t-fusion.png" alt="delta-t Fusion Center LLM-verified v1 to v2 exploit-chain escalation alert" width="900">
+</p>
 
 ---
 

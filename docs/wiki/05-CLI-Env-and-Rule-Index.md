@@ -1,4 +1,4 @@
-# 05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All Audit Rule IDs)
+# 05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All 118 Audit Rule IDs)
 
 [← CI/CD, Batch & Cloudflare](04-CI-CD-Batch-and-Cloudflare-Companion.md) · [Back to Wiki Home](Home.md)
 
@@ -7,7 +7,7 @@
 - [5.2 Complete CLI Subcommand & Flag Reference](#52-complete-cli-subcommand--flag-reference)
 - [5.3 Complete `.env` & Environment Variable Reference](#53-complete-env--environment-variable-reference)
 - [5.4 Exit Code Reference (`0`–`3`)](#54-exit-code-reference-03)
-- [5.5 Complete `audit_trail` Rule ID Index](#55-complete-audit_trail-rule-id-index)
+- [5.5 Complete `audit_trail` Rule ID Index (All 118 Deterministic Rules)](#55-complete-audit_trail-rule-id-index-all-118-deterministic-rules)
 
 ---
 
@@ -68,7 +68,7 @@
 | `--data` | `auto\|secrets-pii\|regulated\|standard\|public` | Data classification processed by target |
 | `--epss` | `0.0..1.0` | Explicit FIRST EPSS 30-day probability override |
 | `--kev` / `--ransomware` | flag | Confirm CISA KEV listing / KEV ransomware campaign use |
-| `--poc` / `--waf` | flag | Confirm public/verified PoC / confirm edge WAF or feature-flag guardrail (`configured`) |
+| `--poc` / `--waf` / `--no-waf` | flag | Confirm public/verified PoC / confirm edge WAF or feature-flag guardrail (`configured`) / explicitly deny WAF guardrail credit |
 | `--contact-observed` | flag | Assert an observed exploit attempt in local/perimeter telemetry (even if blocked/unsuccessful); forces `V=5`, `Rz=5`, SSVC `Exploitation=active` (`operator_contact_observed`), and collapses $\tau_A$ (`assess`, `batch`, `manual`) |
 | `--clock-origin` | `unknown\|defect-introduction\|private-discovery\|public-disclosure\|contact-observed` | Record when the defender's OODA clock started (`contact-observed` implies `--contact-observed`; `assess`, `batch`, `manual`) |
 | `--ssvc-role` | `coordinator\|deployer` | Select vendored 36-row CISA Coordinator (default) or 72-row CERT/CC Deployer tree (explicit CLI flag overrides `--config`) |
@@ -106,6 +106,7 @@
 | :--- | :---: | :--- |
 | `--db <path>` | `ingest`, `fuse`, `ledger` | SQLite ledger path (default: `~/.local/share/delta-t/fusion.db`) |
 | `--from-advisory <md>` | `ingest` | Parse CWE, CVSS, VRT, repo, surface, title, and summary from Markdown advisory |
+| `--from-scanner <file>` | `ingest` | Batch-ingest an entire Trivy, Grype, OSV-Scanner, Dependabot, `pip-audit`, SARIF, CycloneDX/SPDX SBOM, or CVE list report into the Fusion Center |
 | `--strip-chains` | `ingest` | Strip pre-written `Exploit Chain` sections from `--from-advisory` (blind triage) |
 | `--id <sub_id>` | `ingest`, `ledger` | Custom submission ID on `ingest`; full revision audit inspection on `ledger` |
 | `--external-ref <ref>` | `ingest` | External bug-bounty / PR / ticket identifier |
@@ -128,6 +129,7 @@
 | `--notify-webhook <url>` | `ingest`, `fuse` | Send `#EF4444` escalation payload to Slack/Discord/Teams/generic webhook |
 | `--fail-on-escalation` | `ingest`, `fuse` | Exit `3` when an LLM-verified chain rewrites a report to `v2+` with worsened risk |
 | `--escalated-only` | `ledger` | Filter ledger view to submissions rewritten to `v2+` |
+| `--export-html <file>` | `ledger` | Export a self-contained dark-mode Executive HTML Fusion Dossier with inline SVG `Δt` scatter plots |
 | `--color` | `ingest`, `fuse`, `ledger` | `always` (default) · `auto` · `never` for ANSI Bold Red escalation alerts |
 
 ---
@@ -169,33 +171,33 @@
 
 ---
 
-## 5.5 Complete `audit_trail` Rule ID Index
+## 5.5 Complete `audit_trail` Rule ID Index (All 118 Deterministic Rules)
 
-Every `delta-t` JSON report records exact rule firings under `audit_trail`:
+Every `delta-t` JSON report records exact rule firings under `audit_trail` (`16 C + 14 A + 12 R + 13 V + 14 E + 8 Rz + 21 MT + 12 SSVC + 8 FUSION = 118` unique deterministic rule IDs):
 
-### `C` — Criticality (`15` Rules)
-`C-BASE` (baseline `2`), `C-CROWN` (AST-verified auth/kms/billing/iam/pii crown jewels), `C-DATA-PII` (`secrets-pii` floor `4`), `C-DATA-REG` (`regulated` floor `4`), `C-HVA` (Federal HVA `5`), `C-INT` (internal asset baseline), `C-LIB-REACH` (high GitHub dependent reach), `C-PROD` (production service floor `3`), `C-PUB-LIB` (public library baseline `3`), `C-REG-HIGH` (`>= 1M` 30d registry downloads → `5`), `C-REG-MED` (`>= 50k` 30d downloads → `4`), `C-SAFETY` (`CVSS v4.0` physical/safety impact → `5`), `C-SAFETY-OVERRIDE` (safety overrides sandbox cap), `C-SANDBOX` (sandbox cap `1`), `C-SANDBOX-PII` (sandbox holding real secrets/PII floor `3`).
+### `C` — Criticality (`16` Rules)
+`C-BASE` (baseline `2`), `C-CROWN` (AST-verified auth/kms/billing/iam/pii crown jewels `floor=3..5`), `C-DATA-PII` (`secrets-pii` `set=5`), `C-DATA-REG` (`regulated` `floor=4`), `C-HVA` (Federal HVA `set=5`), `C-INT` (internal operational tier `set=3`), `C-LIB-REACH` (library downstream forks/14d clones `floor=4`), `C-PROD` (production tier `set=4`), `C-PUB-LIB` (public library `floor=3`), `C-REG-HIGH` (`>= 1M` 30d registry downloads `floor=5`), `C-REG-MED` (`>= 50k` 30d downloads `floor=4`), `C-SAFETY` (`CVSS v4.0` physical/safety impact `set=5`), `C-SAFETY-OVERRIDE` (physical safety overrides sandbox cap `set=5`), `C-SAMPLE-REPO-DAMPEN` (sample/cookbook/demo repo dampened to `cap=3` when `mission_tier=auto`), `C-SANDBOX` (sandbox tier `set=1`), `C-SANDBOX-PII` (secrets/PII reported in sandbox `cap=2`).
 
 ### `A` — Accessibility (`14` Rules)
-`A-CBS-EST` (numeric `CBS` exposure fallback), `A-CVSS-AV` (base Attack Vector `N/A/L/P`), `A-CVSS-PRH` (`PR:H` `-1`), `A-CVSS-PRL-UI` (`PR:L` + `UI` cap `3`), `A-CVSS-UI` (`UI:R/A` `-1`), `A-CVSS-UIP` (`PR:N` + `UI:P` cap `4`), `A-DEV-DEP-ONLY` (`devDependency`-only cap `2`), `A-EXP-AIRGAP` (air-gapped cap `1`), `A-EXP-AUTH` (authenticated internet cap `4`), `A-EXP-INET` (internet reachability), `A-EXP-INT` (internal network cap `3`), `A-INV-ADJ` (`AV:A` cap `4`), `A-INV-LOCAL` (`AV:L/P` hard cap `3`), `A-PKG-UNIMPORTED` (unimported dependency `-1`).
+`A-CBS-EST` (numeric `CBS` exposure fallback `base=2..4`), `A-CVSS-AV` (base Attack Vector `N:5/A:3/L:2/P:1`), `A-CVSS-PRH` (`PR:H` `-1`), `A-CVSS-PRL-UI` (`PR:L` + active/required `UI:R/A` compound barrier `-1`), `A-CVSS-UI` (`UI:R/A` `-1`), `A-CVSS-UIP` (passive `CVSS v4.0 UI:P` `-1`), `A-DEV-DEP-ONLY` (`devDependency`/test-only import `cap=2`), `A-EXP-AIRGAP` (air-gapped enclave `set=1`), `A-EXP-AUTH` (authenticated internet `cap=4`), `A-EXP-INET` (internet ingress `verified` for full CVSS or `floor=5` for numeric CBS), `A-EXP-INT` (internal segmented network `cap=3`), `A-INV-ADJ` (`AV:A` hard `cap=3` even on internet host), `A-INV-LOCAL` (`AV:L` `cap=2` / `AV:P` `cap=1` even on internet host), `A-PKG-UNIMPORTED` (unimported runtime dependency `-1 (cap=3)`).
 
 ### `R` — Recuperability (`12` Rules)
-`R-CBS-PRESERVE` (numeric `CBS` preserves CWE DoS vs exfil floor), `R-CVSS-AVAIL` (pure Availability DoS cap `2`), `R-CVSS-CH` (`C:H` irreversible exfil `5`), `R-CVSS-CIH` (`C:H`+`I:H` full compromise `5`), `R-CVSS-LOW-CIA` (`Low`-only CIA cap `2`), `R-CVSS-LOW-NOCONF` (`C:N` + `I:L` cap `2`), `R-CVSS-ZERO` (zero CIA impact `1`), `R-CVSS4-RA` (`R:A` automatic recovery `-1`), `R-CVSS4-RI` (`R:I` irrecoverable `5`), `R-CVSS4-RU` (`R:U` user recovery floor `4`), `R-CWE` (CWE recuperability prior), `R-DATA-PII` (`secrets-pii` exfil floor `5`).
+`R-CBS-PRESERVE` (numeric `CBS` preserves CWE DoS vs exfil floor `no-change`), `R-CVSS-AVAIL` (Availability-only DoS `cap=2`), `R-CVSS-CH` (`C:H` irreversible exfil `floor=4`), `R-CVSS-CIH` (`C:H`+`I:H` full compromise `floor=5`), `R-CVSS-LOW-CIA` (`Low`-only CIA `cap=3`), `R-CVSS-LOW-NOCONF` (`Low` non-confidentiality `cap=2`), `R-CVSS-ZERO` (zero CIA impact `set=1`), `R-CVSS4-RA` (`R:A` automatic recovery `cap=2`), `R-CVSS4-RI` (`R:I` irrecoverable `set=5`), `R-CVSS4-RU` (`R:U` user-assisted recovery `floor=3`), `R-CWE` (CWE recuperability prior), `R-DATA-PII` (`secrets-pii` credential/data rotation `set=5`).
 
 ### `V` — Vulnerability (`13` Rules)
-`V-ACTIVE` (CISA KEV or `E:A/H/F` → `5`), `V-CONTACT-OBSERVED` (operator-observed exploit attempt in local/perimeter telemetry — even if blocked/unsuccessful — → `5`), `V-CVSS-COMPLEX` (`AC:H` or `AT:P` `-1`), `V-CVSS-ZERO` (zero CIA `1`), `V-CVSS4-AUN` (`AU:N` non-automatable cap), `V-CVSS4-AUY` (`AU:Y` automatable `+1`), `V-CWE` (CWE weaponization prior), `V-EPSS-ELEV` (`EPSS >= 0.15` floor `4`), `V-EPSS-HIGH` (`EPSS >= 0.50` floor `5`), `V-EPSS-LOW` (`EPSS < 0.01` without KEV/PoC/contact `-1`), `V-EPSS-PCT95` (`>= 95th` EPSS percentile floor `4`), `V-KEV-RANSOMWARE` (confirmed ransomware KEV → `5` + `15m` velocity floor), `V-POC` (verified PoC floor `3`/`4`/`5`).
+`V-ACTIVE` (CISA KEV or `CVSS E:A` `set=5`), `V-CONTACT-OBSERVED` (operator-observed exploit attempt in local/perimeter telemetry — even if blocked/unsuccessful — `set=5`), `V-CVSS-COMPLEX` (`AC:H` or `AT:P` `-1`), `V-CVSS-ZERO` (zero CIA `set=1`), `V-CVSS4-AUN` (`AU:N` non-automatable `-1`), `V-CVSS4-AUY` (`AU:Y` automatable `floor=5`), `V-CWE` (CWE weaponization prior), `V-EPSS-ELEV` (`EPSS >= 0.15` `floor=4`), `V-EPSS-HIGH` (`EPSS >= 0.50` `floor=5`), `V-EPSS-LOW` (`EPSS < 0.01` without KEV/PoC/contact `-1`), `V-EPSS-PCT95` (`>= 95th` EPSS percentile & `>= 0.03` `floor=4`), `V-KEV-RANSOMWARE` (confirmed ransomware KEV `set=5` + `15m` velocity cap), `V-POC` (verified PoC `floor=3/4/5`).
 
 ### `E` — Effect (`14` Rules)
-`E-CVSS-LOW-CIA` (minor `Low`-only CIA cap `2`), `E-CVSS-ZERO` (zero CIA `1`), `E-CWE` (CWE blast floor), `E-DEV-DEP-ONLY` (`devDependency`-only cap `2`), `E-HVA` (Federal HVA service `5`), `E-PROD-DATA` (regulated/secrets prod floor `4`), `E-REG-HIGH` (`>= 1M` 30d library downloads `5`), `E-REG-MED` (`>= 50k` 30d downloads `4`), `E-SAFETY` (physical/safety impact `5`), `E-SANDBOX` (sandbox cap `1`), `E-SCOPE` (`S:C` or `SC/SI/SA:H` cross-boundary `+1`), `E-SUB-LOW` (minor subsequent `SC:L` guard), `E-SUPPLY-HIGH` (high clone/fork library reach), `E-SUPPLY-MED` (moderate library reach).
+`E-CVSS-LOW-CIA` (`Low`-only CIA `cap=3`), `E-CVSS-ZERO` (zero CIA `set=1`), `E-CWE` (CWE blast-radius prior), `E-DEV-DEP-ONLY` (`devDependency`-only `cap=2`), `E-HVA` (Federal HVA blast radius `floor=4/5`), `E-PROD-DATA` (`prod` w/ regulated or secrets-pii `floor=4`), `E-REG-HIGH` (`>= 1M` 30d library downloads `floor=5`), `E-REG-MED` (`>= 50k` 30d downloads `floor=4`), `E-SAFETY` (physical/safety impact `set=5`), `E-SANDBOX` (sandbox blast radius `cap=2`, or `cap=3` w/ secrets-pii), `E-SCOPE` (high-impact `S:C` or `SC/SI/SA:H` cross-boundary `floor=5`), `E-SUB-LOW` (low subsequent-system impact `+1 (max 4)`), `E-SUPPLY-HIGH` (high clone/fork fan-out without verified registry downloads `floor=4`), `E-SUPPLY-MED` (moderate clone/fork fan-out `floor=3`).
 
 ### `RZ` — Recognizability (`8` Rules)
-`RZ-CONTACT-OBSERVED` (operator-observed exploit attempt confirms active targeting → `5`), `RZ-CWE` (CWE scanner/LLM discoverability prior), `RZ-FEED` (public KEV/PoC threat-feed indexing → `5`), `RZ-PRIVATE` (private repo `-1`), `RZ-PUBLIC` (public repo `+1`), `RZ-RANSOMWARE` (ransomware kit indexing `5`), `RZ-TRAFFIC` (high public clone/star visibility `+1`), `RZ-VIS-UNK` (offline local checkout unknown visibility `0`).
+`RZ-CONTACT-OBSERVED` (operator-observed exploit attempt confirms active targeting `set=5`), `RZ-CWE` (CWE scanner/LLM discoverability prior), `RZ-FEED` (public KEV or `EPSS >= 0.30` threat-feed indexing `set=5`), `RZ-PRIVATE` (private repo `-1`), `RZ-PUBLIC` (public source repo `floor=4`), `RZ-RANSOMWARE` (active ransomware campaign KEV `set=5`), `RZ-TRAFFIC` (high public clone/view/download velocity `set=5`), `RZ-VIS-UNK` (offline/local unknown visibility `no-change`).
 
-### `MT` — Mitigation Tempo (`14` Rules)
-`MT-BASE` (baseline `2`), `MT-CAP-MEM` (memory-safety CWE cap `3` without rapid canary), `MT-CAP-REBUILD` (`code-rebuild-only` CWE cap `4`, or `3` without CI tests), `MT-CD` (verified CD deploy workflow `+1`), `MT-CI-NO-TESTS` (CI workflow present without test runner execution `0`), `MT-CI-TESTS` (verified CI test execution `+1`), `MT-COLD` (`> 180d` dormant repo `-1`), `MT-CVSS4-REH` (`CVSS v4.0 RE:H` high response effort `-1`), `MT-GUARD-MISMATCH` (repo has guardrails incompatible with this CWE `0`), `MT-GUARDRAIL` (verified CWE-compatible guardrail `+1` / floor `4–5`), `MT-RECENCY-UNK` (offline unknown push recency `0`), `MT-TESTS` (AST-verified test suite `+1`), `MT-WAF-OVERRIDE` (explicit `--waf` compatible with CWE), `MT-WARM` (recent push/release cadence).
+### `MT` — Mitigation Tempo (`21` Rules)
+`MT-BASE` (baseline `2`), `MT-CAP-MEM` (memory-safety CWE `cap=3` without explicit `--waf`), `MT-CAP-REBUILD` (`code-rebuild-only` CWE without verified compatible guardrail `cap=3`), `MT-CD` (automated CD/release pipeline `verified`), `MT-CI-NO-TESTS` (CI workflow present without verified test runner `+0`), `MT-CI-TESTS` (verified CI test execution `+1`), `MT-COLD` (`> 180d` dormant repo `-1`), `MT-CONFIG-LADDER` (custom `--config` `tau_d_ladder` anchor override), `MT-CVSS4-REH` (`CVSS v4.0 RE:H` high response effort `cap=3`), `MT-EVIDENCE-DECLARED` (operator-declared `--mt-evidence-level`), `MT-EVIDENCE-MEASURED` (timing override backed by `--mt-evidence-ref` → `operational-measured`), `MT-EVIDENCE-STATIC-CAP` (pure static repo inspection + generic CI tests capped at `evidence=static`), `MT-EVIDENCE-UNREFERENCED` (`operational-measured` declared without `--mt-evidence-ref`), `MT-GUARD-MISMATCH` (detected guardrails incompatible with this CWE `+0`), `MT-GUARDRAIL` (verified CWE-compatible guardrail `+1`), `MT-OPERATIONAL-TAU-D` (explicit `--tau-d-minutes` / `--config` latency override), `MT-RECENCY-UNK` (offline/unavailable push recency `+0`), `MT-TAU-D-OPERATOR-ESTIMATE` (unreferenced timing override treated as `evidence=configured`), `MT-TESTS` (AST-/comment-stripped verified test suite `+1`), `MT-WAF-OVERRIDE` (explicit `--waf` declared), `MT-WARM` (active commit pipeline `<= 14d` `verified`).
 
-### `SSVC` — Provenance & Decision-Point Rules
-`SSVC-EXP-CONTACT-OBSERVED` (operator-observed exploit attempt forces `Exploitation=active` via `operator_contact_observed`), `SSVC-EXP-EPSS-INFERRED` (EPSS threshold prior inferred Exploitation), `SSVC-EXP-EXPLICIT`, `SSVC-EXP-SMALL`, `SSVC-EXP-CTRL`, `SSVC-EXP-OPEN`, `SSVC-EXP-AV-INFERRED`, `SSVC-SI-EXPLICIT`, `SSVC-SI-CVSS4`, `SSVC-SI-DEFAULT`, `SSVC-MI-EXPLICIT`, `SSVC-HI-COMPOSITE`.
+### `SSVC` — Provenance & Decision-Point Rules (`12` Rules)
+`SSVC-EXP-AV-INFERRED` (`exposure=auto` CVSS `AV` fallback), `SSVC-EXP-CONTACT-OBSERVED` (operator-observed exploit attempt forces `Exploitation=active` via `operator_contact_observed`), `SSVC-EXP-CTRL` (`exposure=internal` → `controlled`), `SSVC-EXP-EPSS-INFERRED` (EPSS threshold prior inferred Exploitation), `SSVC-EXP-EXPLICIT` (explicit `--ssvc-exposure`), `SSVC-EXP-OPEN` (`exposure=internet|auth-internet` or fallback → `open`), `SSVC-EXP-SMALL` (`exposure=airgapped` → `small`), `SSVC-HI-COMPOSITE` (16-row CERT/CC Human Impact composite `SI × MI`), `SSVC-MI-EXPLICIT` (explicit `--mission-impact`), `SSVC-SI-CVSS4` (CVSS v4.0 safety indicator mapped to `SI=critical`), `SSVC-SI-DEFAULT` (unverified default `SI=negligible`), `SSVC-SI-EXPLICIT` (explicit `--safety-impact`).
 
 ### `FUSION` — Exploit-Chain Catalyst Rules (`8` Rules)
 `CHAIN-BYPASS-TO-LEAK`, `CHAIN-BYPASS-TO-SINK`, `CHAIN-LEAK-TO-BYPASS`, `CHAIN-LEAK-TO-SINK`, `CHAIN-MULTI-BYPASS`, `CHAIN-PIVOT-TO-BYPASS`, `CHAIN-PIVOT-TO-LEAK`, `CHAIN-PIVOT-TO-SINK`.

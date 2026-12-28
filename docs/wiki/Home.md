@@ -46,12 +46,12 @@
    - [4.3 SARIF v2.1.0 & GitHub Code Scanning Integration](04-CI-CD-Batch-and-Cloudflare-Companion.md#43-sarif-v210--github-code-scanning-integration)
    - [4.4 Multi-Scanner Batch Ingestion & `devDependency` Reachability Pruning](04-CI-CD-Batch-and-Cloudflare-Companion.md#44-multi-scanner-batch-ingestion--devdependency-reachability-pruning)
    - [4.5 Optional Cloudflare Edge Companion (`D1`, Private `R2` Vault, SVG Badges & `428,094`-Entry Explorer)](04-CI-CD-Batch-and-Cloudflare-Companion.md#45-optional-cloudflare-edge-companion)
-5. **[05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All Audit Rule IDs)](05-CLI-Env-and-Rule-Index.md)**
+5. **[05 — Complete A–Z Index (Concepts, CLI Flags, `.env` Vars & All 118 Audit Rule IDs)](05-CLI-Env-and-Rule-Index.md)**
    - [5.1 A–Z Concept & Terminology Index](05-CLI-Env-and-Rule-Index.md#51-az-concept--terminology-index)
    - [5.2 Complete CLI Subcommand & Flag Reference](05-CLI-Env-and-Rule-Index.md#52-complete-cli-subcommand--flag-reference)
    - [5.3 Complete `.env` & Environment Variable Reference](05-CLI-Env-and-Rule-Index.md#53-complete-env--environment-variable-reference)
    - [5.4 Exit Code Reference (`0`–`3`)](05-CLI-Env-and-Rule-Index.md#54-exit-code-reference-03)
-   - [5.5 Complete `audit_trail` Rule ID Index](05-CLI-Env-and-Rule-Index.md#55-complete-audit_trail-rule-id-index)
+   - [5.5 Complete `audit_trail` Rule ID Index (All 118 Deterministic Rules)](05-CLI-Env-and-Rule-Index.md#55-complete-audit_trail-rule-id-index-all-118-deterministic-rules)
 
 ---
 
@@ -92,6 +92,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | Score one known CVE or GHSA against a repo | `delta-t assess --repo owner/repo --cve CVE-2024-3094` | Queries NVD/OSV/GHSA + FIRST EPSS + CISA KEV (or `--intel-mirror`) |
 | Score a brand-new 0-day / pentest bug offline | `delta-t assess --repo . --cwe CWE-89 --cvss "CVSS:4.0/..." --offline` | **100% air-gapped** (`0` packets) |
+| Escalate an observed exploit attempt (even if blocked) | `delta-t assess --repo . --cwe CWE-89 --cvss "..." --clock-origin private-discovery --contact-observed --offline` | **100% air-gapped**; forces `Exploitation=active` & collapses $\tau_A$ |
 | Score by Bugcrowd VRT priority or ID | `delta-t assess --repo . --vrt idor --exposure internet --offline` | **100% air-gapped** (`0` packets) |
 | Append `/MT:<1-5>` onto an existing CVSS pipeline | `delta-t assess --repo . --cwe CWE-78 --cvss 9.8 --mt-only` | **100% air-gapped** when CWE+CVSS supplied |
 | Triage an entire Trivy / Grype / Dependabot scan | `delta-t batch --repo . --from trivy.json --fail-on ACT` | Batch EPSS (100 CVEs/call) + KEV (or `--offline`) |
@@ -103,6 +104,6 @@ flowchart LR
 
 - **`428,094` historical CVEs & Bugcrowd VRT leaves (`856,188` dual-posture assessments)** indexed on `deltat.dev` across 28 years (`61,228` CVSS v4.0, `251,550` CVSS v3.1, `43,084` CVSS v3.0, `71,978` CVSS v2.0 `CBS`, and `254` VRT leaves), plus **`451,790`** 2017–2026 census evaluations (`0` parser crashes) and a **`192,879`-CVE `2024-01-01` retrospective time-cohort evaluation** (`475` strictly post-publication KEVs, `30d`/`90d`/`180d` right-censoring-free horizons, CVSS `E:*` stripped, tie-aware expected metrics).
 - **Transparent Ablated & Temporal Benchmarks:** See [`benchmarks/README.md`](../../benchmarks/README.md) for side-by-side *With Live Threat Intel* vs. *Structural-Only Ablation* (`--ablate-intel`) and equal-alert-volume `2024-01-01` temporal results.
-- **Exact Standards Parity:** `36/36` official CISA SSVC Coordinator v2.0.3 cells and exact FIRST.org CVSS v3.0/v3.1/v4.0 MacroVector scoring.
+- **Exact Standards Parity:** `36/36` official CISA SSVC Coordinator v2.0.3 cells, `72/72` CERT/CC Deployer Patch Application Priority v1.0.0 cells, `16/16` CERT/CC Human Impact v1.0.0 cells, and exact FIRST.org CVSS v3.0/v3.1/v4.0 MacroVector scoring.
 - **`99.28%` metric-aligned `CVSS v3.1 ↔ v4.0` SSVC parity** across `31,167` dual-scored pairs.
 - Explore the live searchable historical ledger: https://deltat.dev
