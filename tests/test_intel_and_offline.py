@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.parse
 
 from delta_t.calculator import assess_vulnerability
 from delta_t.intel import RegistryTelemetry, check_cisa_kev, enrich_advisory
@@ -85,13 +86,14 @@ class TestIntelAndOffline(unittest.TestCase):
         fake_kev = {"vulnerabilities": [{"cveID": "CVE-2025-99999", "dateAdded": "2026-12-01", "dueDate": "2026-12-22", "knownRansomwareCampaignUse": "Unknown"}]}
 
         def _fake_http(url, **kwargs):
-            if "services.nvd.nist.gov" in url:
+            host = (urllib.parse.urlsplit(url).hostname or "").lower().rstrip(".")
+            if host == "services.nvd.nist.gov":
                 return fake_nvd
-            if "api.first.org" in url:
+            if host == "api.first.org":
                 return fake_epss
-            if "cisa.gov" in url:
+            if host == "cisa.gov" or host.endswith(".cisa.gov"):
                 return fake_kev
-            if "pypistats.org" in url:
+            if host == "pypistats.org" or host.endswith(".pypistats.org"):
                 return {"data": {"last_month": 2_500_000}}
             return None
 

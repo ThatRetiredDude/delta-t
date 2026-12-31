@@ -1,9 +1,9 @@
-# Δt / CARVER-V/MT Specification (`v1.1-draft`, pre-release `0.4.4`)
+# Δt / CARVER-V/MT Specification (`v1.1-draft`, pre-release `0.4.5`)
 
 **Status:** Pre-Beta Draft Specification (`carver-v/1.1-draft`)
 **Author:** ThatRetiredDude
 **License:** Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
-**Reference Implementation:** `delta-t` (`0.4.4`, zero-dependency Python stdlib)
+**Reference Implementation:** `delta-t` (`0.4.5`, zero-dependency Python stdlib)
 **Operational Doctrine & Assumptions:** [`DOCTRINE.md`](DOCTRINE.md)
 **JSON Schema:** [`schemas/carver-v-1.0.schema.json`](schemas/carver-v-1.0.schema.json) (`schema_version = "carver-v/1.1-draft"`)
 

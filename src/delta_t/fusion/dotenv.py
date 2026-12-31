@@ -350,8 +350,16 @@ def prompt_llm_credentials_interactive(
     in_s = input_stream or sys.stdin
     out_s = output_stream or sys.stderr
 
-    def _ask(prompt_text: str, secret: bool = False) -> str:
-        if secret and input_stream is None and sys.stdin.isatty():
+    def _ask_text(prompt_text: str) -> str:
+        out_s.write(prompt_text)
+        out_s.flush()
+        line = in_s.readline()
+        if not line:
+            return ""
+        return line.strip()
+
+    def _ask_secret(prompt_text: str) -> str:
+        if input_stream is None and sys.stdin.isatty():
             try:
                 return getpass.getpass(prompt_text, stream=out_s).strip()
             except (EOFError, KeyboardInterrupt):
@@ -369,7 +377,7 @@ def prompt_llm_credentials_interactive(
     )
     out_s.flush()
 
-    endpoint_in = _ask(
+    endpoint_in = _ask_text(
         "LLM endpoint URL or provider (anthropic / openai / deepseek / gemini / http://localhost:11434): "
     )
     if not endpoint_in:
@@ -386,7 +394,7 @@ def prompt_llm_credentials_interactive(
 
     chosen_style = "auto"
     if is_custom_url and not any(low.rstrip("/").endswith(sfx) for sfx in ("/messages", "/responses", "/chat/completions")):
-        style_in = _ask(
+        style_in = _ask_text(
             "Wire protocol style [openai-chat / openai-responses / anthropic / gemini] (Enter for openai-chat): "
         ).lower().strip()
         chosen_style = style_in if style_in in ("openai-chat", "openai-responses", "anthropic", "gemini") else "openai-chat"
@@ -396,7 +404,7 @@ def prompt_llm_credentials_interactive(
         if is_local_ollama
         else "API key (hidden): "
     )
-    api_key = _ask(key_prompt, secret=True)
+    api_key = _ask_secret(key_prompt)
 
     updates: Dict[str, str] = {}
     resolved_provider: Optional[str] = None
@@ -481,15 +489,18 @@ def prompt_llm_credentials_interactive(
             updates["DELTA_T_LLM_API_KEY"] = api_key
         resolved_provider = "custom"
     else:
-        out_s.write(f"[Δt Fusion Center] Unrecognized provider or endpoint {endpoint_in!r}.\n")
+        out_s.write(
+            "[Δt Fusion Center] Unrecognized provider or endpoint "
+            "(expected anthropic, openai, deepseek, gemini, ollama, or an http(s):// URL).\n"
+        )
         return None
 
-    effort_in = _ask("Reasoning effort [auto / none / low / medium / high / max] (Enter for auto): ").lower().strip()
+    effort_in = _ask_text("Reasoning effort [auto / none / low / medium / high / max] (Enter for auto): ").lower().strip()
     if effort_in in ("none", "low", "medium", "high", "max"):
         os.environ["DELTA_T_LLM_EFFORT"] = effort_in
         updates["DELTA_T_LLM_EFFORT"] = effort_in
 
-    save_ans = _ask("Save endpoint & key to .env (chmod 0600) for future runs? [Y/n]: ")
+    save_ans = _ask_text("Save endpoint & key to .env (chmod 0600) for future runs? [Y/n]: ")
     if save_ans.lower() in ("", "y", "yes"):
         target_env = Path(env_file) if env_file else (Path.cwd() / ".env")
         _upsert_dotenv_values(target_env, updates)
