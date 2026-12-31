@@ -27,13 +27,13 @@ delta-t --version
 **macOS, Linux & Windows (`uv` / `pipx` / `pip` from GitHub Release — no `git` required):**
 ```bash
 # Isolated install with uv (creates native `delta-t` / `delta-t.exe` shim):
-uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.4/delta_t-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.5/delta_t-0.4.5-py3-none-any.whl
 
 # Or with pipx:
-pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.4/delta_t-0.4.4-py3-none-any.whl
+pipx install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.5/delta_t-0.4.5-py3-none-any.whl
 
 # Or directly with pip:
-python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.4/delta_t-0.4.4-py3-none-any.whl
+python -m pip install https://github.com/ThatRetiredDude/delta-t/releases/download/v0.4.5/delta_t-0.4.5-py3-none-any.whl
 ```
 
 **From Source (Contributors / `dev` Branch):**

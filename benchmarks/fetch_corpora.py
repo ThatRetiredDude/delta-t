@@ -34,6 +34,26 @@ CORPORA_OUT = CACHE_DIR / "corpora.json"
 SEED = 20261225
 UA = "delta-t-calibration-harness/0.2.0"
 
+_POC_HOST_SUFFIXES = (
+    "exploit-db.com",
+    "packetstormsecurity.com",
+    "packetstormsecurity.org",
+    "packetstormsecurity.net",
+    "packetstorm.news",
+)
+
+
+def _is_poc_ref_url(url: str) -> bool:
+    if not url:
+        return False
+    parsed = urllib.parse.urlsplit(url.strip())
+    if (parsed.scheme or "").lower() not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    return any(host == dom or host.endswith(f".{dom}") for dom in _POC_HOST_SUFFIXES)
+
 _CWE_RE = re.compile(r"^CWE-(\d+)$")
 
 
@@ -121,9 +141,7 @@ def fetch_nvd_v30_and_v31(kev_set: set[str]) -> Tuple[List[Dict[str, Any]], List
             metrics = cve.get("metrics", {})
             refs = [r.get("url", "") for r in cve.get("references", [])]
             has_poc = any(
-                "Exploit" in (r.get("tags") or [])
-                or "exploit-db.com" in (r.get("url") or "").lower()
-                or "packetstorm" in (r.get("url") or "").lower()
+                "Exploit" in (r.get("tags") or []) or _is_poc_ref_url(r.get("url") or "")
                 for r in cve.get("references", [])
             )
             if "cvssMetricV30" in metrics and cid not in v30_by_id:

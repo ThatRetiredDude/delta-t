@@ -28,8 +28,35 @@ import sys
 import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
+import urllib.parse
 import urllib.request
 import zipfile
+
+_POC_HOST_SUFFIXES = (
+    "exploit-db.com",
+    "packetstormsecurity.com",
+    "packetstormsecurity.org",
+    "packetstormsecurity.net",
+    "packetstorm.news",
+)
+
+
+def _is_poc_ref_url(url: str) -> bool:
+    if not url:
+        return False
+    parsed = urllib.parse.urlsplit(url.strip())
+    if (parsed.scheme or "").lower() not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if any(host == dom or host.endswith(f".{dom}") for dom in _POC_HOST_SUFFIXES):
+        return True
+    if host in ("github.com", "raw.githubusercontent.com"):
+        path_segments = [seg for seg in (parsed.path or "").lower().split("/") if seg]
+        if "nuclei-templates" in path_segments:
+            return True
+    return False
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -272,10 +299,7 @@ def index_all_time_entries(paths: Dict[str, Path]) -> List[Dict[str, Any]]:
 
             refs = cve.get("references") or []
             has_poc = any(
-                "Exploit" in (r.get("tags") or [])
-                or "exploit-db.com" in (r.get("url") or "").lower()
-                or "packetstorm" in (r.get("url") or "").lower()
-                or "nuclei-templates" in (r.get("url") or "").lower()
+                "Exploit" in (r.get("tags") or []) or _is_poc_ref_url(r.get("url") or "")
                 for r in refs
             )
             epss_val, epss_pct = epss_map.get(cid, (0.0004, 0.10))

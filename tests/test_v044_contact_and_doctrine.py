@@ -384,7 +384,7 @@ globalThis.fetch = async () => new Response(JSON.stringify({{ message: "Not Foun
   headers: {{ "Content-Type": "application/json" }},
 }});
 
-const env = {{ APP_VERSION: "0.4.4" }};
+const env = {{ APP_VERSION: "0.4.5" }};
 
 assert.deepEqual(CLOCK_ORIGIN_VALUES, [
   "unknown",

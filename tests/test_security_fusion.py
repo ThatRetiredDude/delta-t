@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 from unittest import mock
+import urllib.parse
 
 from delta_t.calculator import assess_vulnerability
 from delta_t.cli import _render_ledger_text, _render_markdown, main as cli_main
@@ -26,6 +27,7 @@ from delta_t.fusion import (
     discover_candidate_chains,
     load_dotenv,
     parse_advisory_markdown,
+    prompt_llm_credentials_interactive,
     render_red_escalation_banner,
     send_escalation_webhook,
     verify_chain_with_llm,
@@ -606,7 +608,7 @@ class TestFusionSecurityHardening(unittest.TestCase):
             def _fake_open(req, timeout=30):
                 called_urls.append(req.full_url)
                 resp = mock.MagicMock()
-                if "hooks.example.com" in req.full_url:
+                if (urllib.parse.urlsplit(req.full_url).hostname or "").lower().rstrip(".") == "hooks.example.com":
                     resp.read.return_value = b'{"ok": true}'
                 else:
                     resp.read.return_value = json.dumps({
@@ -725,6 +727,97 @@ class TestFusionSecurityHardening(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_codeql_9_interactive_prompt_never_echoes_secret_or_unrecognized_input(self) -> None:
+        """CodeQL #9 regression: unrecognized endpoint input (e.g. a mis-pasted API key) is never echoed."""
+        leaked_tokens = [
+            "sk-proj-SUPERSECRETKEY999888777",
+            "user:hunter2-secret-pass@internal-proxy.local",
+        ]
+        with mock.patch.dict(os.environ, self._clean_env(), clear=True):
+            for bad_input in leaked_tokens:
+                out_buf = io.StringIO()
+                res = prompt_llm_credentials_interactive(
+                    input_stream=io.StringIO(f"{bad_input}\n"),
+                    output_stream=out_buf,
+                )
+                self.assertIsNone(res)
+                rendered = out_buf.getvalue()
+                self.assertIn("Unrecognized provider or endpoint", rendered)
+                self.assertNotIn(bad_input, rendered)
+                self.assertNotIn("SUPERSECRETKEY999888777", rendered)
+                self.assertNotIn("hunter2-secret-pass", rendered)
+
+            # Valid interactive setup must still work cleanly and never echo the API key.
+            with tempfile.TemporaryDirectory() as tmp:
+                env_path = Path(tmp) / ".env"
+                out_buf = io.StringIO()
+                secret_key = "sk-test-DO-NOT-ECHO-123456"
+                res = prompt_llm_credentials_interactive(
+                    env_file=env_path,
+                    input_stream=io.StringIO(f"openai\n{secret_key}\n\nn\n"),
+                    output_stream=out_buf,
+                )
+                self.assertEqual(res, "openai")
+                self.assertEqual(os.environ.get("OPENAI_API_KEY"), secret_key)
+                self.assertNotIn(secret_key, out_buf.getvalue())
+
+        # Structural regression check: secret prompting must stay separated from plain-text prompting.
+        dotenv_src = (Path(__file__).resolve().parents[1] / "src" / "delta_t" / "fusion" / "dotenv.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("def _ask_text(", dotenv_src)
+        self.assertIn("def _ask_secret(", dotenv_src)
+        self.assertNotIn("{endpoint_in!r}", dotenv_src)
+
+    def test_codeql_1_to_3_benchmark_poc_url_host_validation(self) -> None:
+        """CodeQL #1-#3 regression: benchmark PoC URL detection uses parsed hostnames, not raw substrings."""
+        import importlib.util
+
+        repo_root = Path(__file__).resolve().parents[1]
+        scripts = [
+            ("build_historical_ledger", repo_root / "benchmarks" / "build_historical_ledger.py", True),
+            ("fetch_corpora", repo_root / "benchmarks" / "fetch_corpora.py", False),
+            ("run_full_census", repo_root / "benchmarks" / "run_full_census.py", True),
+        ]
+        for mod_name, script_path, supports_nuclei in scripts:
+            spec = importlib.util.spec_from_file_location(f"_test_bench_{mod_name}", script_path)
+            self.assertIsNotNone(spec)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            fn = mod._is_poc_ref_url
+
+            # Legitimate PoC reference URLs
+            self.assertTrue(fn("https://www.exploit-db.com/exploits/51234"), mod_name)
+            self.assertTrue(fn("https://exploit-db.com/exploits/42"), mod_name)
+            self.assertTrue(fn("https://packetstormsecurity.com/files/170000/poc.txt"), mod_name)
+            self.assertTrue(fn("https://dl.packetstormsecurity.net/2401-exploits/poc.txt"), mod_name)
+            self.assertTrue(fn("https://packetstorm.news/files/id/180000"), mod_name)
+            if supports_nuclei:
+                self.assertTrue(
+                    fn("https://github.com/projectdiscovery/nuclei-templates/blob/main/http/cves/2024/CVE-2024-1234.yaml"),
+                    mod_name,
+                )
+                self.assertTrue(
+                    fn("https://raw.githubusercontent.com/projectdiscovery/nuclei-templates/main/cves/2024/test.yaml"),
+                    mod_name,
+                )
+
+            # Spoofed / substring-confusion URLs must NOT match
+            for bad_url in (
+                "",
+                "https://evil.example/exploit-db.com/exploits/1",
+                "https://not-exploit-db.com/exploits/1",
+                "https://exploit-db.com.evil.example/exploits/1",
+                "https://evil.example/?q=packetstormsecurity.com",
+                "https://fakepacketstormsecurity.com/files/1",
+                "https://evil.example/projectdiscovery/nuclei-templates/blob/main/a.yaml",
+                "https://github.com/evil/not-nuclei-templates/blob/main/a.yaml",
+                "javascript:exploit-db.com",
+                "file:///tmp/exploit-db.com",
+            ):
+                self.assertFalse(fn(bad_url), f"{mod_name} should reject {bad_url!r}")
 
 
 if __name__ == "__main__":
